@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
-import { Check, CalendarDays, Clock, FileUp, MapPin, MessageCircle } from "lucide-react";
+import { Check, CalendarDays, ClipboardList, Clock, FileUp, MapPin, MessageCircle } from "lucide-react";
 import { useBooking } from "../../context/BookingContext";
 import { formatINR } from "../../services/bookingApi";
 import { selectionRows } from "../../utils/selectionRows";
-import { visibleInstructorName } from "../../config/journey";
+import { LANE_APP_URL, visibleInstructorName } from "../../config/journey";
 
 const APP_SIGNUP_URL = "https://inlane.in/signup";
 // The support WhatsApp number used across the site (see the thank-you page).
@@ -96,7 +96,7 @@ export default function BookingSuccess() {
   // Read once, on the first render, before reset() below clears the booking: only used to greet the customer by name.
   const [firstName] = useState(() => String(form?.customer?.name || "").trim().split(/\s+/)[0] || "");
   // What the customer chose, also read once before reset(): shown under "Your booking" (only what they actually chose).
-  const [rows] = useState(() => selectionRows(form).filter((r) => r.key !== "service"));
+  const [rows] = useState(() => selectionRows(form));
   const rtoOnly = state.rtoOnly === true;
   // No licence yet: the request goes to the LL -> DL pipeline, the learner's licence is made first, classes follow.
   const licenceFirst = state.licenceFirst === true;
@@ -215,6 +215,21 @@ export default function BookingSuccess() {
             ) : null}
           </div>
         )}
+
+        {/* The onboarding form lives in the Lane app: the customer fills it within a week for smooth classes. */}
+        <a
+          href={LANE_APP_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="onboarding-button"
+          className="lane-btn-secondary mb-6 flex h-auto w-full items-center justify-start gap-3 py-3 text-left"
+        >
+          <ClipboardList className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">
+            <span className="block text-[14px] font-extrabold leading-[1.3] text-lane-ink">Onboarding form in the Lane app</span>
+            <span className="block text-[12px] font-normal leading-[1.35] text-lane-grey">Fill it within 1 week for smooth classes.</span>
+          </span>
+        </a>
 
         {/* The reference design is just the first class, the payment and the three checks. The guidance below is only for a
             booking with no first class to show (RTO only, licence first, or no lesson details). */}

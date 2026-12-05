@@ -132,7 +132,7 @@ test("the summary shows exactly what was chosen", () => {
 });
 test("missing information is left out, never invented", () => {
   assert.deepEqual(selectionRows({}), []);
-  assert.deepEqual(selectionRows({ service: "RTO_ONLY" }).map((r) => r.key), ["service"]);
+  assert.deepEqual(selectionRows({ service: "RTO_ONLY" }).map((r) => r.key), [], "the old \"You chose\" row is gone");
   const rows = selectionRows({ licences: { "4W": { status: "dl" } }, learnerPrefs: { flexible: true } });
   assert.deepEqual(rows.map((r) => r.key), ["licence", "days", "times"]);
 });

@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { Check, ClipboardList, Loader2, Lock } from "lucide-react";
-import { LANE_APP_URL } from "../../config/journey";
+import { Check, Loader2, Lock } from "lucide-react";
 import { formatINR } from "../../services/bookingApi";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
 import BookingErrorNotice from "./BookingErrorNotice";
@@ -164,19 +163,6 @@ export default function PaymentSection({
         )}
       </button>
 
-      <a
-        href={LANE_APP_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        data-testid="onboarding-button"
-        className="lane-btn-secondary lane-btn-block h-auto justify-start gap-3 py-3 text-left"
-      >
-        <ClipboardList className="h-5 w-5 shrink-0" aria-hidden="true" />
-        <span className="min-w-0">
-          <span className="block text-[14px] font-extrabold leading-[1.3] text-lane-ink">Onboarding form in the Lane app</span>
-          <span className="block text-[12px] font-normal leading-[1.35] text-lane-grey">Fill it within 1 week for smooth classes.</span>
-        </span>
-      </a>
     </>
   );
 

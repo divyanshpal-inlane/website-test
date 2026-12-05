@@ -14,7 +14,6 @@ export function selectionRows(form, { rtoNames = [] } = {}) {
     rows.push({ key, label, value: Array.isArray(value) ? value.join(", ") : String(value) });
   };
 
-  add("service", "You chose", SERVICE_LABEL[form?.service] || "");
   add("course", "Course", form?.courseName || "");
   add("rto", "RTO services", rtoNames);
   add("location", "Pickup location", displayLocation(form));
