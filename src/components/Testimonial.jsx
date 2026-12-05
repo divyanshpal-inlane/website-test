@@ -173,7 +173,7 @@ const Testimonial = () => {
           top: isSticky ? "80px" : 0,
           zIndex: 9,
           display: "inline-block",
-          backgroundImage: "url('src/assets/images/Tag5.svg')",
+          backgroundImage: "url('/Tag5.svg')",
           backgroundRepeat: "no-repeat",
           backgroundSize: "contain",
           backgroundPosition: "center",
