@@ -1,283 +1,284 @@
-import { useEffect, useRef, useState, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
-import { MapPin, Loader2, XCircle, CheckCircle2, Navigation, Search } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Headset, Loader2, MapPin, Rocket } from "lucide-react";
+import { loadMapsApi, geocodeText } from "../../lib/googleMapsLoader";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
-import { loadMapsApi, geocodeText, geocodeLatLng } from "../../lib/googleMapsLoader";
-import { checkLocationServiceability } from "../../services/bookingApi";
 import { useBooking } from "../../context/BookingContext";
+import { checkLocationServiceability } from "../../services/bookingApi";
 
-const DEFAULT_CENTER = { lat: 12.9716, lng: 77.5946 };
-const PICK_ZOOM = 15;
+// Roughly the Bengaluru urban area. It only BIASES the suggestions (Bengaluru places first); it must not restrict them,
+// or outskirts such as Hoskote, Harohalli or Dobbaspet disappear, which page 1's search (no bounds) still offers.
+const BENGALURU_BOUNDS = { south: 12.72, west: 77.38, north: 13.25, east: 77.85 };
 
+/**
+ * The homepage hero's location check (Figma "01 Home"): a Google Places autocomplete that favours Bengaluru that also
+ * accepts a free-typed apartment name, a green "Check available slots" button that submits it, and "Talk to an expert".
+ *
+ * Layout (one component, two looks):
+ *   - desktop (lg and up): one row. A white pill holds the input with the green button inside its right end, and
+ *     "Talk to an expert" is a separate white pill to its right.
+ *   - smaller screens: one white rounded card holding a full-width input and a full-width button stacked, with the
+ *     "Not sure yet? Talk to an expert" link underneath.
+ *
+ * The visitor's location is resolved to a point here and handed to the booking funnel (`/book`). The activation-zone
+ * check itself runs there, once the visitor's name and phone are in (sign-up comes first), so nothing is checked or
+ * tracked before that. No raw text or coordinates are tracked.
+ */
 export default function HomepageLocationSearch() {
   const navigate = useNavigate();
   const { setForm } = useBooking();
   const inputRef = useRef(null);
   const autoRef = useRef(null);
+  const pickedRef = useRef(null); // { lat, lng, label, text } from a suggestion or the GPS button
 
+  // undefined = loading, null = failed / no key, object = ready
   const [maps, setMaps] = useState(undefined);
-  const [checking, setChecking] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [geoError, setGeoError] = useState(null);
-  const [selected, setSelected] = useState(null);
 
-  // Load the Maps JS API once
+  // The stacked (smaller-screen) look uses the shorter placeholder from the mobile reference.
+  const [compact, setCompact] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const onChange = () => setCompact(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     loadMapsApi().then((gm) => {
       if (!cancelled) setMaps(gm);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const checkAndUpdate = useCallback(async (latitude, longitude, locationName, inputSource = "search") => {
-    setChecking(true);
-    setError(null);
-    const fail = () => {
-      setForm({
-        areaId: null,
-        areaName: null,
-        latitude: null,
-        longitude: null,
-        locationName,
-        serviceable: false,
-        startDate: null,
-        preferredSlots: [],
-        planPreview: null,
-      });
-    };
-    try {
-      const result = await checkLocationServiceability({ latitude, longitude, input_source: inputSource });
-      const areaLabel = result.areaName || "Not serviceable";
-      console.log(`%c[homepage location] ${locationName || "(map pin)"} - ${areaLabel}`, "color:#00ce84;font-weight:bold");
-
-      if (result.serviceable) {
-        const update = {
-          areaId: result.areaId || null,
-          areaName: result.areaName || result.areaLabel || locationName || null,
-          latitude,
-          longitude,
-          locationName,
-          serviceable: true,
+  // Hand the point to the funnel. Everything about the zone check is cleared so /book runs it fresh after sign-up.
+  // A point OUTSIDE our activation zone goes straight to the "not in your area" page: there is nothing to sign up for.
+  const goToFunnel = useCallback(
+    async (point) => {
+      if (point) {
+        setForm({
+          areaId: null,
+          areaName: null,
+          latitude: point.lat,
+          longitude: point.lng,
+          locationName: point.label,
+          placeName: null,
+          serviceable: false,
+          inActivationZone: false,
+          dpOffer: null,
           startDate: null,
           preferredSlots: [],
           planPreview: null,
-        };
-        setForm(update);
-        setSelected({ lat: latitude, lng: longitude, label: update.areaName || locationName });
-      } else {
-        fail();
+        });
+        try {
+          const zone = await checkLocationServiceability({ latitude: point.lat, longitude: point.lng, input_source: "homepage", location_label: point.label });
+          if (zone && zone.serviceable !== true && zone.whiteZone !== true) {
+            // The point has now been checked and is outside: forget the coordinates (keep the typed place for the page). Left in the
+            // form they look like an UNCHECKED point to /book, which would check it again and bounce straight back here.
+            setForm({ latitude: null, longitude: null, areaId: null, areaName: null });
+            navigate("/book/not-in-area");
+            return;
+          }
+        } catch (_e) {
+          // The check could not be made (network): do not block the visitor, /book runs it again after sign-up.
+        }
       }
-    } catch (e) {
-      console.error("[homepage location] serviceability check failed:", e);
-      setError(
-        e?.code === "validation_error" && typeof e?.message === "string"
-          ? e.message
-          : "We couldn't verify your location right now. Please check your connection and try again.",
-      );
-      fail();
-    } finally {
-      setChecking(false);
-    }
-  }, [setForm]);
+      navigate("/book");
+    },
+    [navigate, setForm],
+  );
 
-  const labelFor = useCallback(async (lat, lng) => {
-    const gm = window.google?.maps;
-    const guess = gm ? await geocodeLatLng(gm, lat, lng) : null;
-    return guess || inputRef.current?.value?.trim() || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-  }, []);
-
-  // Attach Places Autocomplete
+  // Places autocomplete, biased to Bengaluru (not restricted to it).
   useEffect(() => {
-    if (!maps || !inputRef.current || autoRef.current) return;
+    if (!maps || !inputRef.current || autoRef.current) return undefined;
     try {
       const ac = new maps.places.Autocomplete(inputRef.current, {
         componentRestrictions: { country: "IN" },
+        bounds: BENGALURU_BOUNDS,
+        strictBounds: false,
         fields: ["name", "formatted_address", "geometry"],
       });
       ac.addListener("place_changed", () => {
         const place = ac.getPlace();
         const loc = place?.geometry?.location;
         if (!loc) return;
-        const lat = loc.lat();
-        const lng = loc.lng();
         const label = place.formatted_address || place.name || inputRef.current?.value || "";
         if (inputRef.current) inputRef.current.value = place.name || label;
-        checkAndUpdate(lat, lng, label);
+        pickedRef.current = { lat: loc.lat(), lng: loc.lng(), label, text: inputRef.current?.value?.trim() || "" };
+        setError(null);
       });
       autoRef.current = ac;
     } catch (err) {
       console.error("Failed to initialize Google Maps Autocomplete:", err);
     }
-    return () => { autoRef.current?.unbindAll(); autoRef.current = null; };
-  }, [maps, checkAndUpdate]);
+    return () => {
+      autoRef.current?.unbindAll();
+      autoRef.current = null;
+    };
+  }, [maps]);
 
-  // Text search fallback (Enter key)
-  const runSearch = useCallback(async () => {
-    const text = inputRef.current?.value?.trim();
-    if (!text) return;
-    setGeoError(null);
+  const submit = useCallback(
+    async (e) => {
+      e?.preventDefault();
+      if (busy) return;
+      const text = inputRef.current?.value?.trim() || "";
+      if (!text) {
+        setError("Type your area or apartment to check available slots.");
+        return;
+      }
+      setError(null);
 
-    if (!maps) {
-      setGeoError(maps === null ? "Google Maps isn't configured — please try again." : "Still loading the map — try again in a moment.");
-      return;
-    }
-    const pt = await geocodeText(maps, text);
-    if (pt) {
-      checkAndUpdate(pt.lat, pt.lng, text);
-    } else {
-      setGeoError(`Couldn't find "${text}". Try a different area or select a suggestion.`);
-    }
-  }, [maps, checkAndUpdate]);
+      // A suggestion that is still what's in the box.
+      if (pickedRef.current && pickedRef.current.text === text) {
+        setBusy(true);
+        try {
+          await goToFunnel(pickedRef.current);
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
+      // Maps is not available: don't block the visitor, the booking page has the map and its own search.
+      if (!maps) {
+        goToFunnel(null);
+        return;
+      }
+      // Free text (e.g. an apartment name): resolve it to a point.
+      setBusy(true);
+      try {
+        const pt = await geocodeText(maps, text);
+        if (pt) {
+          await goToFunnel({ lat: pt.lat, lng: pt.lng, label: text });
+        } else {
+          setError(`We couldn't find "${text}". Try the area name, or pick a suggestion.`);
+        }
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, maps, goToFunnel],
+  );
 
-  // Current location via the small icon inside the input
-  const handleUseCurrentLocation = useCallback(() => {
+  const useCurrentLocation = useCallback(() => {
     if (!navigator.geolocation) {
-      setError("Geolocation is not supported by your browser. Please search for your location instead.");
+      setError("Your browser can't share its location. Please type your area instead.");
       return;
     }
-    setChecking(true);
+    setBusy(true);
     setError(null);
     navigator.geolocation.getCurrentPosition(
       (position) => {
         const { latitude, longitude } = position.coords;
-        checkAndUpdate(latitude, longitude, "Current location (GPS)", "gps");
+        if (inputRef.current) inputRef.current.value = "Current location";
+        pickedRef.current = { lat: latitude, lng: longitude, label: "Current location (GPS)", text: "Current location" };
+        setBusy(false);
       },
       (err) => {
-        let msg = "Couldn't get your location. ";
-        switch (err.code) {
-          case err.PERMISSION_DENIED:
-            msg += "Permission denied. Please enable location access or search for your location instead.";
-            break;
-          case err.POSITION_UNAVAILABLE:
-            msg += "Location unavailable. Please try again or search for your location.";
-            break;
-          case err.TIMEOUT:
-            msg += "Request timed out. Please try again or search for your location.";
-            break;
-          default:
-            msg += "Please search for your location instead.";
-        }
-        setError(msg);
-        setChecking(false);
+        setError(
+          err.code === err.PERMISSION_DENIED
+            ? "Location access is off. Turn it on, or type your area instead."
+            : "We couldn't get your location. Please type your area instead.",
+        );
+        setBusy(false);
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
     );
-  }, [checkAndUpdate]);
+  }, []);
 
-  // Navigate to booking flow when location is confirmed
-  const handleContinue = useCallback(() => {
-    const text = inputRef.current?.value?.trim();
-    if (!text && !selected) {
-      setGeoError("Please enter a location or select a suggestion first.");
-      return;
-    }
-    if (checking) return;
-
-    // If we have a selected place from autocomplete, use it
-    if (selected) {
-      void trackFunnelEvent("location_entered", {
-        source: "homepage_hero",
-        area_name: selected.label,
-        input_source: "search",
-      });
-      navigate("/book");
-      return;
-    }
-
-    // Otherwise, try to geocode the text input
-    void runSearch();
-    // runSearch will call checkAndUpdate which sets selected, then we can navigate
-    // But we need to wait for it - let's use a small delay or just let the user click again
-  }, [selected, checking, navigate, runSearch]);
-
-  const isReady = (selected || inputRef.current?.value?.trim()) && !checking;
+  const placeholder = compact ? "Apartment or nearest landmark" : "Your apartment or nearest landmark";
 
   return (
-    <div className="w-full max-w-xl mx-auto">
-      <div className="text-center mb-6">
-        <h2 className="font-['Bricolage_Grotesque'] font-bold text-[#3C4856] text-[22px] sm:text-[28px] md:text-[32px]">
-          Where would you like to learn to drive?
-        </h2>
-        <p className="mt-2 text-gray-500 text-[14px] sm:text-[16px] max-w-md mx-auto">
-          Enter your pickup location to find driving lessons near you.
-        </p>
-      </div>
-
-      {/* Search input with icons inside */}
-      <div className="relative mb-4">
-        <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400 pointer-events-none" aria-hidden="true" />
-        <input
-          ref={inputRef}
-          type="text"
-          autoComplete="off"
-          placeholder="Search your location (e.g., Indiranagar, Koramangala)"
-          className="w-full rounded-[12px] border border-gray-200 bg-white pl-12 pr-12 py-4 text-base outline-none
-                       hover:border-[#00ce84] focus:border-[#00ce84] focus:ring-2 focus:ring-[#00ce84]/20"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              handleContinue();
-            }
-          }}
-        />
-        {checking ? (
-          <div className="absolute right-4 top-1/2 -translate-y-1/2 text-[#00ce84]">
-            <Loader2 className="h-5 w-5 animate-spin" />
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={handleUseCurrentLocation}
-            disabled={checking}
-            className="absolute right-3 top-1/2 -translate-y-1/2 p-2 text-gray-400 hover:text-[#00ce84] hover:bg-[#00ce84]/10 rounded-full transition-all duration-200 disabled:opacity-50"
-            aria-label="Use my current location"
+    <form onSubmit={submit} className="w-full" data-testid="hero-location-form" noValidate>
+      <div className="mx-auto flex w-full max-w-[460px] flex-col items-center gap-[18px] lg:max-w-none lg:flex-row lg:justify-center lg:gap-[17px]">
+        {/* Location input + "Check available slots": one white card (stacked) / one white pill (desktop) */}
+        <div className="relative z-10 w-full lg:w-[648px] lg:max-w-full lg:shrink">
+          <div
+            className="flex flex-col gap-[11px] rounded-[26px] border border-[#E7E4CF] bg-white p-[10px]
+                       shadow-[0_12px_30px_rgba(60,72,86,0.12)]
+                       lg:h-[68px] lg:flex-row lg:items-center lg:gap-0 lg:rounded-full lg:py-0 lg:pl-[27px] lg:pr-[9px]
+                       lg:focus-within:border-[#00CE84]"
           >
-            <Navigation className="h-5 w-5" />
-          </button>
-        )}
+            <div className="relative min-w-0 flex-1">
+              {/* The green pin is also the "use my current location" button (no extra icon, as in the reference). */}
+              <button
+                type="button"
+                onClick={useCurrentLocation}
+                disabled={busy}
+                className="absolute left-[11px] top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full text-[#00CE84] transition hover:bg-[#00CE84]/10 disabled:opacity-50 lg:-left-[9px]"
+                aria-label="Use my current location"
+                title="Use my current location"
+              >
+                <MapPin className="h-5 w-5 lg:h-[18px] lg:w-[18px]" aria-hidden="true" />
+              </button>
+              <input
+                ref={inputRef}
+                type="text"
+                autoComplete="off"
+                enterKeyHint="search"
+                aria-label="Your apartment or nearest landmark in Bengaluru"
+                placeholder={placeholder}
+                onChange={() => setError(null)}
+                data-testid="hero-location-input"
+                className="h-[55px] w-full min-w-0 rounded-full border-[1.5px] border-transparent bg-[#F4F2E8] pl-[52px] pr-5
+                           font-['Bricolage_Grotesque'] text-[17px] text-[#141414] outline-none transition
+                           placeholder:text-[#8E8B78] focus:border-[#00CE84]
+                           lg:h-[50px] lg:border-0 lg:bg-transparent lg:pl-[31px] lg:pr-2"
+              />
+            </div>
+
+            <div className="relative lg:shrink-0">
+              <button
+                type="submit"
+                disabled={busy}
+                data-testid="hero-check-slots"
+                className="flex h-[56px] w-full items-center justify-center gap-2.5 overflow-hidden whitespace-nowrap rounded-full
+                           bg-gradient-to-b from-[#00D68A] to-[#00C37C] px-6 transition-all duration-300
+                           hover:brightness-95 active:translate-y-[1px] disabled:opacity-70
+                           lg:h-[50px] lg:w-[264px] lg:border-2 lg:border-white lg:px-0
+                           lg:shadow-[0_6px_14px_rgba(0,206,132,0.28)]"
+              >
+                {busy ? (
+                  <Loader2 className="h-[18px] w-[18px] animate-spin text-white" aria-hidden="true" />
+                ) : (
+                  <Rocket className="h-[18px] w-[18px] text-white" strokeWidth={2.4} aria-hidden="true" />
+                )}
+                <span className="font-['Bricolage_Grotesque'] text-[17px] font-bold text-white">Check available slots</span>
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+        {/* Talk to an expert: a white pill beside the input on desktop, an underlined link below the card otherwise */}
+        <div className="relative z-10">
+          <Link
+            to="/signup"
+            onClick={() =>
+              void trackFunnelEvent("expert_contact_requested", {
+                cta_location: "hero",
+                page_type: "home",
+              })
+            }
+            className="inline-flex items-center justify-center gap-2 whitespace-nowrap font-['Bricolage_Grotesque'] text-[16px] text-[#4B5563]
+                       lg:h-[56px] lg:gap-3 lg:rounded-full lg:bg-white lg:px-7 lg:text-[17px]
+                       lg:border lg:border-[#E7E4CF] lg:shadow-[0_12px_30px_rgba(60,72,86,0.12)] lg:transition-all lg:duration-300 lg:hover:scale-[1.02]"
+          >
+            <Headset className="h-5 w-5 shrink-0 text-black lg:h-[18px] lg:w-[18px]" strokeWidth={2.2} aria-hidden="true" />
+            <span className="lg:hidden">Not sure yet?</span>
+            <span className="font-bold text-black underline underline-offset-[3px] lg:no-underline">Talk to an expert</span>
+          </Link>
+        </div>
       </div>
 
-      {/* Primary CTA button - full width */}
-      <button
-        type="button"
-        disabled={!isReady}
-        onClick={handleContinue}
-        className="w-full rounded-[12px] bg-gradient-to-b from-[#00CE84] to-[#00BC78]
-                   shadow-[0_4px_16px_rgba(0,206,132,0.35)]
-                   transition-all duration-200 hover:shadow-[0_8px_24px_rgba(0,206,132,0.45)]
-                   hover:-translate-y-[1px] active:translate-y-[0] active:shadow-[0_2px_8px_rgba(0,206,132,0.35)]
-                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00CE84]/50
-                   disabled:opacity-50 disabled:cursor-not-allowed
-                   h-[56px] sm:h-[60px] px-6
-                   flex items-center justify-center gap-2"
-      >
-        <span className="font-['Bricolage_Grotesque'] font-semibold text-white text-[16px] sm:text-[17px] whitespace-nowrap">
-          Find My Driving Lessons
-        </span>
-        <MapPin color="#FFFFFF" size={20} strokeWidth={2.2} aria-hidden="true" />
-      </button>
-
-      {/* Validation / Error messages */}
-      {(geoError || error) && (
-        <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-gray-700 text-center">
-          {geoError || error}
-        </div>
-      )}
-
-      {/* Success state - location confirmed */}
-      {selected && !checking && !error && !geoError && (
-        <div className="mt-4 rounded-2xl border border-[#D9FF7A] bg-[#F7FFE0] p-4 text-sm flex items-center justify-center gap-2">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-[#00ce84]" />
-          <p className="font-semibold text-gray-900">Great — we teach in <span className="text-[#00B97A]">{selected.label}</span>.</p>
-        </div>
-      )}
-
-      {checking && (
-        <div className="mt-3 flex items-center justify-center gap-2 text-sm text-gray-500">
-          <Loader2 className="h-4 w-4 animate-spin" /> Checking availability at this location…
-        </div>
-      )}
-    </div>
+      {error ? (
+        <p role="alert" className="mt-3 text-center font-['Bricolage_Grotesque'] text-[13px] font-semibold text-[#B42318]" data-testid="hero-location-error">
+          {error}
+        </p>
+      ) : null}
+    </form>
   );
 }

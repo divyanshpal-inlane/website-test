@@ -24,6 +24,7 @@ import {
 import { findLeadByPhone } from "../_shared/funnelStore.ts";
 import { phoneToLast10 } from "../_shared/funnelTaxonomy.ts";
 import { routeBooking } from "../_shared/opsRouting.ts";
+import { runAfterBookingPaid } from "../_shared/licenceActions.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -73,6 +74,8 @@ async function emitBookingConfirmed(
   },
 ): Promise<void> {
   await routeToOps(client, args.bookingId);
+  // Outcome A side effects (Cratio lead + sales-call task): queued, idempotent, never able to fail the confirmation.
+  await runAfterBookingPaid({ client, env: (n) => Deno.env.get(n), fetchFn: fetch }, args.bookingId);
   try {
     await emitServerEvent(client as never, {
       eventName: "booking_confirmed",
@@ -166,6 +169,7 @@ serve(async (req) => {
 
     if (currentStatus === "confirmed") {
       await routeToOps(client, bookingId);
+      await runAfterBookingPaid({ client, env: (n) => Deno.env.get(n), fetchFn: fetch }, bookingId);
       return jsonResponse({
         success: true,
         alreadyConfirmed: true,

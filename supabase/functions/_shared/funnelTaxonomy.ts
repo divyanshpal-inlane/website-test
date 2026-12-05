@@ -81,6 +81,20 @@ export const LIFECYCLE_EVENTS = [
   "funnel_session_started",
   "serviceability_check_started",
   "lead_capture_started",
+  // Movement through the funnel (every page) and the "no preferred slot" path. Client-reported; none of
+  // them moves the lead state.
+  "page_viewed",
+  "no_slot_cta_clicked",
+  "slot_preferences_form_viewed",
+  "priority_hold_offer_viewed",
+  // Service selection (Classes only / Classes + RTO / RTO only) and the RTO ticks on page 2.
+  "service_selected",
+  "rto_services_changed",
+  // Journey analytics: a class start date picked, the time preference changed, a step back, and leaving the journey.
+  "start_date_selected",
+  "time_preference_changed",
+  "journey_back_clicked",
+  "journey_exited",
 ] as const;
 
 export type LifecycleEventName = (typeof LIFECYCLE_EVENTS)[number];
@@ -203,7 +217,7 @@ export const EVENT_PROPERTY_KEYS: Record<FunnelEventName, readonly string[]> = {
   dl_status_selected: ["dl_status"],
   course_list_viewed: ["course_count", "course_ids", "dl_status"],
   price_unlock_attempted: ["course_id", "course_code"],
-  lead_sheet_dismissed: ["form", "page_type"],
+  lead_sheet_dismissed: ["form", "page_type", "course_id"],
   lead_captured: [
     "form",
     "lead_source",
@@ -211,6 +225,8 @@ export const EVENT_PROPERTY_KEYS: Record<FunnelEventName, readonly string[]> = {
     "blocked_reason",
     "dl_status",
     "area_id",
+    "capture_source",
+    "course_id",
   ],
   expert_contact_requested: [
     "cta_location",
@@ -220,7 +236,19 @@ export const EVENT_PROPERTY_KEYS: Record<FunnelEventName, readonly string[]> = {
     "courses_viewed_count",
   ],
   slots_viewed: ["slot_count", "course_id", "course_code", "area_id", "scheduling_mode"],
-  slot_selected: ["course_id", "course_code", "slot_date", "slot_start"],
+  // The scheduler_* fields are written by get-booking-slots when the class scheduler built the plan:
+  // which fallback stage was used, how many classes are outside the preferred times / next month, and
+  // how many preferred times (1-3) the customer gave.
+  slot_selected: [
+    "course_id",
+    "course_code",
+    "slot_date",
+    "slot_start",
+    "scheduler_stage",
+    "breach_count",
+    "next_month_count",
+    "preferred_count",
+  ],
   course_selected: ["course_id", "course_code", "course_price"],
   plan_page_viewed: ["course_id", "course_code", "total_lessons", "plan_mode"],
   // `installment_mode` mirrors the existing `booking.installment_mode` /
@@ -257,6 +285,19 @@ export const EVENT_PROPERTY_KEYS: Record<FunnelEventName, readonly string[]> = {
   funnel_session_started: ["surface"],
   serviceability_check_started: ["input_source"],
   lead_capture_started: ["form", "page_type"],
+  // `page_key` is a stable name for the page (never the raw path); `nav_index` orders the views inside a
+  // session so a revisit (A -> B -> A) is three events, not two.
+  page_viewed: ["page_key", "page_type", "nav_index", "previous_page_key"],
+  no_slot_cta_clicked: ["course_id", "slot_count"],
+  slot_preferences_form_viewed: ["course_id"],
+  priority_hold_offer_viewed: ["course_id", "amount"],
+  service_selected: ["service"],
+  rto_services_changed: ["service", "rto_count", "mandatory_count", "total"],
+  // `page_key` is the journey step the customer was on (a stable name, never the raw path).
+  start_date_selected: ["page_key", "days_from_today"],
+  time_preference_changed: ["page_key", "slot_count", "flexible"],
+  journey_back_clicked: ["page_key", "target_page_key"],
+  journey_exited: ["page_key"],
 };
 
 /**

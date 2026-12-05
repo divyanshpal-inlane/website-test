@@ -8,6 +8,7 @@ const fmtSlot = (s) =>
     month: "short",
   })}, ${s.start} – ${s.end}`;
 
+// UI-only restyle: same props and totals.
 export default function BookingSummary({ config, form, heldSlots }) {
   const course = (config?.courses || []).find((c) => c.id === form.courseId);
   const addons = (config?.addons || []).filter((a) => (form.addonIds || []).includes(a.id));
@@ -37,58 +38,57 @@ export default function BookingSummary({ config, form, heldSlots }) {
     .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
 
   return (
-    <div className="rounded-2xl border border-gray-200 bg-white p-6">
-      <h3 className="text-lg font-semibold mb-4">Your plan</h3>
+    <div className="lane-card">
+      <p className="lane-eyebrow">Your plan</p>
+      <h3 className="lane-h2 mt-1 mb-4">Your plan</h3>
 
-      <div className="space-y-4 text-sm">
+      <div className="space-y-4 text-[14px]">
         {course ? (
           <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="font-semibold text-gray-900">{course.name}</p>
-              <p className="text-gray-500">
+            <div className="min-w-0">
+              <p className="font-bold text-lane-ink">{course.name}</p>
+              <p className="lane-meta">
                 {course.duration} hours · {course.totalLessons || course.duration || "—"} lessons
               </p>
             </div>
-            <p className="font-semibold">{formatINR(course.price)}</p>
+            <p className="shrink-0 font-bold tabular-nums text-lane-ink">{formatINR(course.price)}</p>
           </div>
         ) : (
-          <p className="font-semibold text-gray-900">—</p>
+          <p className="font-bold text-lane-ink">—</p>
         )}
 
         {addons.length > 0 && (
           <div>
             {addons.map((a) => (
               <div key={a.id} className="flex items-start justify-between gap-3">
-                <p className="text-gray-700">{a.name}</p>
-                <p className="font-medium">{formatINR(a.price)}</p>
+                <p className="text-lane-slate">{a.name}</p>
+                <p className="font-semibold tabular-nums text-lane-ink">{formatINR(a.price)}</p>
               </div>
             ))}
           </div>
         )}
 
         {included.length > 0 && (
-          <div className="rounded-xl bg-[#F1FFCF] p-3 text-gray-600">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-700 mb-1">
-              Included with your course
-            </p>
+          <div className="rounded-[14px] border border-lane-hairline bg-lane-palelime p-3">
+            <p className="lane-eyebrow mb-1">Included with your course</p>
             {included.map((a) => (
-              <p key={a.id} className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-[#00ce84]" />
+              <p key={a.id} className="flex items-center gap-1.5 text-lane-slate">
+                <CheckCircle2 className="h-3.5 w-3.5 text-lane-ink" aria-hidden="true" />
                 {a.name}
               </p>
             ))}
           </div>
         )}
 
-        <div className="h-px bg-gray-200" />
+        <div className="h-px bg-lane-hairline" />
 
         {slots.length > 0 ? (
           <div>
-            <p className="flex items-center gap-1.5 font-medium text-gray-900 mb-1.5">
-              <CalendarDays className="h-4 w-4 text-[#00ce84]" />
+            <p className="mb-1.5 flex items-center gap-1.5 font-bold text-lane-ink">
+              <CalendarDays className="h-4 w-4" aria-hidden="true" />
               Your lessons ({slots.length})
             </p>
-            <ul className="space-y-1 text-gray-600">
+            <ul className="space-y-1 text-lane-slate">
               {slots.map((s) => (
                 <li key={`${s.date}|${s.start}`}>
                   {typeof s.lesson === "number" ? `Lesson ${s.lesson} · ` : ""}
@@ -98,38 +98,38 @@ export default function BookingSummary({ config, form, heldSlots }) {
             </ul>
           </div>
         ) : (
-          <p className="rounded-xl bg-gray-50 p-3 text-gray-600">
+          <p className="rounded-[14px] bg-lane-inset p-3 text-lane-slate">
             Scheduling: our team will assign your trainer and book your lessons after payment.
           </p>
         )}
 
         {form.femalePreference && (
-          <p className="text-gray-600">
-            Preferred trainer: <span className="font-medium">female instructor</span>
+          <p className="text-lane-slate">
+            Preferred trainer: <span className="font-semibold text-lane-ink">female instructor</span>
           </p>
         )}
 
-        <div className="h-px bg-gray-200" />
+        <div className="h-px bg-lane-hairline" />
 
         {form.installmentMode === "first_half" ? (
           <div className="space-y-1">
             <div className="flex justify-between">
-              <span className="text-gray-600">First installment (today)</span>
-              <span className="font-semibold">{formatINR(Math.round(half))}</span>
+              <span className="text-lane-slate">First installment (today)</span>
+              <span className="font-semibold tabular-nums text-lane-ink">{formatINR(Math.round(half))}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-gray-600">Second installment (later)</span>
-              <span className="font-medium">{formatINR(total - Math.round(half))}</span>
+              <span className="text-lane-slate">Second installment (later)</span>
+              <span className="font-semibold tabular-nums text-lane-ink">{formatINR(total - Math.round(half))}</span>
             </div>
-            <div className="flex justify-between pt-1">
-              <span className="font-semibold">Plan total</span>
-              <span className="font-semibold">{formatINR(total)}</span>
+            <div className="flex justify-between border-t-[1.5px] border-lane-ink pt-2">
+              <span className="font-bold text-lane-ink">Plan total</span>
+              <span className="font-extrabold tabular-nums text-lane-ink">{formatINR(total)}</span>
             </div>
           </div>
         ) : (
-          <div className="flex justify-between text-base">
-            <span className="font-semibold">Total</span>
-            <span className="font-bold">{formatINR(total)}</span>
+          <div className="flex items-center justify-between">
+            <span className="text-[15px] font-bold text-lane-ink">Total</span>
+            <span className="text-[22px] font-extrabold tabular-nums text-lane-ink">{formatINR(total)}</span>
           </div>
         )}
       </div>

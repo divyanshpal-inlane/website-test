@@ -1,3 +1,4 @@
+import { visibleInstructorName } from "../../config/journey";
 import { useMemo, useState } from "react";
 import { CalendarDays, Clock, ListOrdered } from "lucide-react";
 
@@ -9,11 +10,12 @@ const fmtDateShort = (date) =>
 const RANK_LABEL = ["1st choice", "2nd choice", "3rd choice"];
 
 // ---------------------------------------------------------------------------
-// "3 preferred slots" flow: pick a Start Date, then rank up to 3 preferred
-// daily times from that date's offerings. Preference #1 is tried on every
-// course day from the Start Date onward; #2 and #3 are the fallback times for
-// a day where #1 is taken; a day where none of the picks are free is skipped
-// entirely rather than falling back to some other, un-chosen time.
+// Preferred times: pick a Start Date, then rank ONE, TWO or THREE preferred daily
+// times from that date's offerings (1st > 2nd > 3rd choice). The class scheduler
+// (server) picks the instructor who can give the most classes in those times,
+// starting from the Start Date, at most one class a day, and holds the whole plan.
+// If the preferred times can't cover the whole course in the first month it says so
+// (some classes outside the preferred times, or in the following month).
 // ---------------------------------------------------------------------------
 export default function SlotSelector({
   result,
@@ -69,10 +71,10 @@ export default function SlotSelector({
       </div>
       <p className="text-gray-500 text-sm mb-4">
         {result?.legend?.slotDurationMinutes && `Each lesson is ${result.legend.slotDurationMinutes} minutes. `}
-        Pick a start date, then rank up to 3 preferred times (1st, 2nd, 3rd choice). We'll try your
-        1st choice on every lesson day
-        {totalLessons ? ` of your ${totalLessons}-lesson course` : ""}; if it's ever taken we'll use
-        your 2nd or 3rd choice that day, or move that lesson to the next open day.
+        Pick a start date, then choose 1, 2 or 3 preferred times (1st, 2nd, 3rd choice). We'll find
+        the trainer who can give you{totalLessons ? ` your ${totalLessons}-lesson course` : " the most lessons"} in
+        your preferred times, with one lesson a day, and hold the whole schedule for you. Your 1st
+        choice counts most.
       </p>
 
       <div className="flex gap-2 overflow-x-auto pb-2 mb-4">
@@ -129,7 +131,7 @@ export default function SlotSelector({
                   {slot.start}
                 </span>
                 {/* TEMP-TEST (instructor name in slots) */}
-                {slot.instructorName && (
+                {visibleInstructorName(slot.instructorName) && (
                   <span
                     className={`text-[10px] font-normal leading-tight truncate max-w-full ${
                       picked ? "text-white/80" : "text-gray-500"
@@ -161,7 +163,7 @@ export default function SlotSelector({
         <div className="flex items-center gap-2 mb-2">
           <ListOrdered className="h-4 w-4 text-gray-500" />
           <p className="text-sm font-semibold text-gray-900">
-            {preferredSlots.length} of 3 preferred times picked
+            {preferredSlots.length === 0 ? "Choose 1 to 3 preferred times" : `${preferredSlots.length} of 3 preferred times picked`}
           </p>
         </div>
         {preferredSlots.length > 0 ? (

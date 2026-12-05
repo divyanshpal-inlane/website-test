@@ -37,6 +37,25 @@ import {
   emitServerEvent,
 } from "../_shared/funnelEvents.ts";
 import {
+  createSoftHold,
+  fetchLiveSoftHolds,
+  isUuid,
+  resolveSessionLead,
+  softHoldsToBlocks,
+} from "../_shared/slotHolds.ts";
+import {
+  editLearnerPlan,
+  planWithClassScheduler,
+  readClassSchedulerSettings,
+} from "../_shared/classSchedulerFunnel.ts";
+import { addMonthsIso } from "../_shared/classScheduler.ts";
+import { describeStageNotice } from "../_shared/classSchedulerAdapter.ts";
+import { customerNotice, loadUiFlags, nameIfShown } from "../_shared/uiFlags.ts";
+import { detectAssignmentShortage } from "../_shared/dpTriggers.ts";
+import { insideWindows, normalizeLearnerPrefs, type LearnerPrefs } from "../_shared/learnerWindows.ts";
+import { LEARNER_HORIZON_DAYS, LEARNER_MAX_START_AHEAD_DAYS } from "../_shared/learnerWindowScheduler.ts";
+import { dateToWeekdayLower } from "../_shared/validation.ts";
+import {
   addDaysISO,
   istTodayISO,
   isValidDateISO,
@@ -48,6 +67,10 @@ interface SlotsRequest {
   areaId?: string;
   courseId?: string;
   has_a_DL?: boolean;
+  /** "learner_v3": the learner's onboarding preferences (start date, comfortable windows, two-hour days) decide the plan. */
+  learnerPrefs?: unknown;
+  /** Service-selection flow: classes are part of the journey, so slots are offered without a 4W DL. */
+  scheduleNow?: boolean;
   from?: string;
   days?: number;
   femaleInstructorPreference?: boolean;
@@ -62,10 +85,76 @@ interface SlotsRequest {
   // times for that lesson; with editDate + editStart it applies the change and
   // returns the updated full plan.
   editLesson?: number | null;
+  /** learner_v3 plan edit: the held plan being changed. */
+  holdGroup?: string;
   editDate?: string;
   editStart?: string;
   /** Funnel session id (uuid4) supplied by the website. */
   client_session_id?: string | null;
+  /**
+   * Phase 3: hold the preferred-times plan for this session while the customer
+   * completes their details. Only valid with startDate + preferredTimes.
+   */
+  softHold?: boolean;
+  /**
+   * "class_v2": the instructor and the full plan are chosen by the class scheduler
+   * (classScheduler.ts) and held in one step. The old website never sends this, so its
+   * planner is unchanged. Kill switch: app_settings.class_scheduler {"enabled": false}.
+   */
+  scheduler?: string;
+}
+
+type SoftHoldPayload = {
+  holdGroup: string;
+  expiresAt: string;
+  holdMinutes: number;
+  reused: boolean;
+};
+
+/**
+ * Place a soft hold on one whole plan for the caller's session. Fails closed:
+ * no lead -> 422 lead_required; anything else that blocks -> 409 slot_conflict.
+ */
+async function holdPlanForSession(
+  client: unknown,
+  args: {
+    sessionId: string | null;
+    courseId: string;
+    instructorId: string | null;
+    lessons: Array<{ lesson?: number; date: string; start_time: string; end_time: string }>;
+    totalLessons: number;
+  },
+): Promise<SoftHoldPayload> {
+  const leadId = await resolveSessionLead(client, args.sessionId);
+  if (!args.instructorId || args.lessons.length !== args.totalLessons) {
+    throw new BookingError(
+      409,
+      "slot_conflict",
+      "We couldn't build a full schedule for these times. Please pick them again.",
+    );
+  }
+  const held = await createSoftHold(client as never, {
+    holdGroup: crypto.randomUUID(),
+    sessionId: String(args.sessionId),
+    leadId,
+    courseId: args.courseId,
+    instructorId: args.instructorId,
+    lessons: args.lessons.map((l, i) => ({
+      lesson: l.lesson ?? i + 1,
+      date: l.date,
+      start_time: l.start_time,
+      end_time: l.end_time,
+    })),
+  });
+  if (!held.ok) {
+    throw new BookingError(409, "slot_conflict", held.message);
+  }
+  return {
+    holdGroup: held.holdGroup,
+    expiresAt: held.expiresAt,
+    holdMinutes: held.holdMinutes,
+    reused: held.reused,
+  };
 }
 
 function toMinutes(time: string): number {
@@ -181,6 +270,7 @@ serve(async (req) => {
       .eq("key", "booking_flow")
       .maybeSingle();
     const config: BookingFlowConfig = readBookingFlowConfig(settingRow?.value);
+    const uiFlags = await loadUiFlags(client);
 
     // return jsonResponse({ debug: "config parsed", enabled: config.enabled });
 
@@ -206,6 +296,11 @@ serve(async (req) => {
 
     if (typeof body.has_a_DL !== "boolean") {
       throw new BookingError(422, "validation_error", "Missing learner licence status.");
+    }
+
+    const isLearnerV3 = body.scheduler === "learner_v3";
+    if (!isLearnerV3 && body.softHold === true && !(body.startDate && Array.isArray(body.preferredTimes) && body.preferredTimes.length > 0)) {
+      throw new BookingError(422, "validation_error", "Pick a start date and preferred times before holding a slot.");
     }
 
     // Roster columns live in one place: _shared/queries.ts
@@ -300,7 +395,8 @@ serve(async (req) => {
       // Plan mode - normal flow continues
     }
 
-    if (!body.has_a_DL) {
+    // Service-selection flow: a journey with classes books slots even when the customer holds no 4W DL.
+    if (!body.has_a_DL && body.scheduleNow !== true) {
       return jsonResponse({
         enabled: true,
         schedulingMode: "assign_later",
@@ -341,7 +437,7 @@ serve(async (req) => {
       if (instr.id && instr.name) nameById.set(String(instr.id), String(instr.name));
     }
     const instructorNameOf = (id?: string | null): string | null =>
-      id == null ? null : nameById.get(String(id)) ?? null;
+      id == null ? null : nameIfShown(uiFlags, nameById.get(String(id)) ?? null);
     const withLessonNames = <T>(
       lessons: T[] | undefined,
       name: string | null,
@@ -365,7 +461,15 @@ serve(async (req) => {
     // Existing occupancy in the window (holds + fixed bookings + reschedules).
     // Paginated so availability is computed from the FULL row set (the
     // PostgREST default cap would silently under-count busy instructors).
-    const scheduleRows = await fetchAllScheduleWindow(client, dateFrom, dateTo);
+    // Only the eligible instructors' rows are needed: the engine reads blocks per
+    // instructor and ignores everyone else's. This roughly halves the work per request
+    // (answers verified identical to the unfiltered load on 57 production scenarios).
+    const scheduleRows = await fetchAllScheduleWindow(
+      client,
+      dateFrom,
+      dateTo,
+      instructors.map((i) => String(i.id)),
+    );
 
     const blocks: ScheduleBlock[] = (scheduleRows || []).map((r) => ({
       instructorId: String(r.instructor_id),
@@ -376,6 +480,23 @@ serve(async (req) => {
       bookingCreatedAt: (r.booking as { created_at?: string } | null)?.created_at ?? null,
       ownerBookingId: r.booking_id == null ? null : String(r.booking_id),
     }));
+
+    // Phase 3: other customers' live soft holds are busy time. The caller's own
+    // holds are left out, so re-selecting a time never conflicts with itself.
+    // Fail closed: if holds cannot be read, slots could be offered that are held.
+    let liveHolds;
+    try {
+      liveHolds = await fetchLiveSoftHolds(
+        client,
+        dateFrom,
+        dateTo,
+        isUuid(body.client_session_id) ? body.client_session_id : null,
+      );
+    } catch (e) {
+      console.error("get-booking-slots: soft holds failed", e);
+      throw new BookingError(500, "service_unavailable", "We couldn't check availability right now. Please try again in a moment.");
+    }
+    blocks.push(...softHoldsToBlocks(liveHolds));
 
     const engineInput = {
       instructors,
@@ -405,13 +526,25 @@ serve(async (req) => {
     // the SAME day; if none are free that day it is skipped entirely and the
     // same preferences are retried the next day (at most one lesson/day).
     // -------------------------------------------------------------------------
+    // learner_v3: the start date and the comfortable windows come from the learner's own preferences (the same
+    // fields as the learner app's onboarding), not from a pick of instructor slots.
+    let learnerPrefs: LearnerPrefs | null = null;
+    if (isLearnerV3) {
+      const maxStart = addDaysISO(dateFrom, LEARNER_MAX_START_AHEAD_DAYS);
+      const parsed = normalizeLearnerPrefs(body.learnerPrefs, todayIso, maxStart);
+      if (!parsed.ok) throw new BookingError(422, "validation_error", parsed.message);
+      // Classes start tomorrow at the earliest.
+      learnerPrefs = parsed.value.startDate < dateFrom ? { ...parsed.value, startDate: dateFrom } : parsed.value;
+      body.startDate = learnerPrefs.startDate;
+      body.preferredTimes = [];
+    }
     const preferredStartDate = body.startDate;
     const preferredTimesRaw = Array.isArray(body.preferredTimes) ? body.preferredTimes : null;
     if (preferredStartDate && preferredTimesRaw) {
       if (!isValidDateISO(String(preferredStartDate))) {
         throw new BookingError(422, "validation_error", "The picked start date is invalid.");
       }
-      if (preferredTimesRaw.length === 0 || preferredTimesRaw.length > 3) {
+      if (!isLearnerV3 && (preferredTimesRaw.length === 0 || preferredTimesRaw.length > 3)) {
         throw new BookingError(
           422,
           "validation_error",
@@ -433,7 +566,7 @@ serve(async (req) => {
       if (new Set(preferredMinutes).size !== preferredMinutes.length) {
         throw new BookingError(422, "validation_error", "Preferred times must be distinct.");
       }
-      const inWindow = String(preferredStartDate) >= dateFrom && String(preferredStartDate) <= dateTo;
+      const inWindow = isLearnerV3 || (String(preferredStartDate) >= dateFrom && String(preferredStartDate) <= dateTo);
       if (!inWindow) {
         throw new BookingError(422, "validation_error", "The picked start date is outside the bookable range.");
       }
@@ -449,6 +582,229 @@ serve(async (req) => {
         gapMinutes: engineInput.gapMinutes,
         blocksCount: engineInput.blocks?.length,
       });
+      // Phase 3: a hold needs a captured lead. Checked before any planning, so an
+      // uncaptured customer always gets the same clear answer, whatever the plan.
+      if (body.softHold === true) {
+        await resolveSessionLead(client, body.client_session_id ?? null);
+      }
+
+      // ---------------------------------------------------------------------
+      // Class scheduler (v2): when the client asks for it, the scheduler chooses the
+      // instructor and the whole plan and holds it. The legacy planner below is only
+      // reached by the old website, or when the kill switch is off.
+      // ---------------------------------------------------------------------
+      if (body.scheduler === "class_v2" || isLearnerV3) {
+        const { data: schedulerSetting } = await client
+          .from("app_settings")
+          .select("value")
+          .eq("key", "class_scheduler")
+          .maybeSingle();
+        const schedulerSettings = readClassSchedulerSettings(schedulerSetting?.value, config.booking_days_ahead);
+        if (schedulerSettings.enabled) {
+          if (body.softHold !== true) {
+            throw new BookingError(422, "validation_error", "Your times are held while you finish booking. Please try again.");
+          }
+          const sessionId = String(body.client_session_id);
+          const leadId = await resolveSessionLead(client, sessionId);
+          if (body.editLesson != null) {
+            // Change ONE lesson of the plan this session holds: candidates (editLesson alone) or the change itself
+            // (editLesson + editDate + editStart). Only the learner scheduler's plans can be edited this way.
+            const editNo = Number(body.editLesson);
+            if (!isLearnerV3 || !Number.isInteger(editNo) || editNo < 1 || editNo > courseTotalLessons || typeof body.holdGroup !== "string") {
+              throw new BookingError(422, "validation_error", "We couldn't find the lesson you want to change. Please try again.");
+            }
+            const wantsApply = typeof body.editDate === "string" && typeof body.editStart === "string";
+            if (wantsApply && (!isValidDateISO(String(body.editDate)) || !isValidTime(String(body.editStart)))) {
+              throw new BookingError(422, "validation_error", "The picked lesson time is invalid.");
+            }
+            const edit = await editLearnerPlan({
+              client,
+              engineInput,
+              sessionId,
+              leadId,
+              courseId: String(course.id),
+              holdGroup: body.holdGroup,
+              editLesson: editNo,
+              pick: wantsApply ? { date: String(body.editDate), start: String(body.editStart).slice(0, 5) } : null,
+              startDate: String(preferredStartDate),
+              dateFrom,
+              learner: learnerPrefs ?? null,
+            });
+            if (!edit.ok) throw new BookingError(edit.status, edit.code, edit.message);
+            const editCommon = {
+              enabled: true,
+              schedulingMode: "direct",
+              femaleInstructorAvailable: femaleInstructorsAvailable(engineInput),
+              dateFrom,
+              dateTo,
+              days,
+              totalLessons: courseTotalLessons,
+              startDate: preferredStartDate,
+            };
+            const trainer = instructorNameOf(edit.instructorId);
+            if (edit.kind === "candidates") {
+              return jsonResponse({
+                ...editCommon,
+                planEdit: {
+                  lesson: editNo,
+                  instructorName: trainer,
+                  slots: withLessonNames(edit.candidates, trainer),
+                },
+                message: edit.candidates.length === 0 ? "There are no other free times for this lesson right now. Please try again shortly." : undefined,
+              });
+            }
+            const monthOneEnd = addDaysISO(addMonthsIso(edit.startDate, 1), -1);
+            return jsonResponse({
+              ...editCommon,
+              plan: {
+                ok: true,
+                totalLessons: courseTotalLessons,
+                instructorName: trainer,
+                lessons: withLessonNames(edit.lessons.map((l) => ({ ...l, day: dateToWeekdayLower(l.date) })), trainer),
+              },
+              softHold: { holdGroup: edit.hold.holdGroup, expiresAt: edit.hold.expiresAt, holdMinutes: edit.hold.holdMinutes, reused: false },
+              scheduler: {
+                version: "learner_v3",
+                classes: edit.lessons.map((l) => {
+                  const ranges = edit.windows?.get(new Date(l.date + "T00:00:00Z").getUTCDay());
+                  const inside = edit.windows ? insideWindows(ranges, timeToMinutes(l.start_time), timeToMinutes(l.end_time)) : true;
+                  return { lesson: l.lesson, rank: 1, breached: !inside, monthOffset: l.date > monthOneEnd ? 1 : 0 };
+                }),
+              },
+            });
+          }
+          const outcome = await planWithClassScheduler({
+            client,
+            engineInput,
+            sessionId,
+            leadId,
+            courseId: String(course.id),
+            totalLessons: courseTotalLessons,
+            startDate: String(preferredStartDate),
+            preferredMinutes,
+            dateFrom,
+            dateTo,
+            // The date picker stays at booking_days_ahead; the scheduler may look further (read lazily).
+            // The learner scheduler looks at most two months past the start date (never further); the older scheduler
+            // keeps its configured horizon.
+            horizonTo: addDaysISO(dateFrom, (isLearnerV3 ? LEARNER_HORIZON_DAYS : schedulerSettings.horizonDays) - 1),
+            holdMinutes: config.hold_minutes,
+            geo: location,
+            ...(learnerPrefs ? { learner: learnerPrefs } : {}),
+          });
+          const common = {
+            enabled: true,
+            schedulingMode: "direct",
+            femaleInstructorAvailable: femaleInstructorsAvailable(engineInput),
+            dateFrom,
+            dateTo,
+            days,
+            totalLessons: courseTotalLessons,
+            startDate: preferredStartDate,
+            preferredTimes: preferredTimesRaw,
+          };
+          if (outcome.ok) {
+            const instrName = instructorNameOf(outcome.plan.instructorId);
+            await emitSlotsFunnelEvent(client, body, req.headers.get("user-agent"), {
+              eventName: "slot_selected",
+              properties: {
+                course_id: String(course.id ?? ""),
+                course_code: course.code == null ? null : String(course.code),
+                slot_date: String(preferredStartDate),
+                slot_start: preferredTimesRaw[0] != null ? String(preferredTimesRaw[0]) : null,
+                scheduler_stage: outcome.plan.stage,
+                breach_count: outcome.plan.breachCount,
+                next_month_count: outcome.plan.nextMonthCount,
+                preferred_count: preferredTimesRaw.length,
+              },
+              clientEventId: await deriveHashedClientEventId(
+                "preferred-slot",
+                course.id ?? "",
+                String(preferredStartDate),
+                preferredTimesRaw.join(","),
+              ),
+            });
+            return jsonResponse({
+              ...common,
+              plan: {
+                ok: true,
+                totalLessons: courseTotalLessons,
+                instructorName: instrName,
+                lessons: withLessonNames(outcome.plan.lessons, instrName),
+              },
+              softHold: {
+                holdGroup: outcome.hold.holdGroup,
+                expiresAt: outcome.hold.expiresAt,
+                holdMinutes: outcome.hold.holdMinutes,
+                reused: false,
+              },
+              scheduler: {
+                version: isLearnerV3 ? "learner_v3" : "class_v2",
+                stage: outcome.plan.stage,
+                breachCount: outcome.plan.breachCount,
+                nextMonthCount: outcome.plan.nextMonthCount,
+                classes: outcome.plan.classes,
+              },
+              message:
+                customerNotice(
+                  outcome.plan.stage,
+                  describeStageNotice(
+                    outcome.plan.stage,
+                    outcome.plan.breachCount,
+                    outcome.plan.nextMonthCount,
+                    courseTotalLessons,
+                  ),
+                ) ?? undefined,
+            });
+          }
+          const failure = outcome.failure;
+          // Phase 4, Case B: the scheduler returned ok=false because the COMPLETE course cannot be assigned
+          // (INSUFFICIENT_SLOTS / NO_AVAILABILITY). Only those two are a shortage: CONTENTION, ALREADY_ASSIGNED,
+          // INVALID_REQUEST and NO_INSTRUCTOR are not. The record also emits the funnel's supply_gap_logged event.
+          const dp = await detectAssignmentShortage({
+            client,
+            failureReason: failure.reason,
+            failureDetail: failure.detail as Record<string, unknown>,
+            sessionId,
+            userAgent: req.headers.get("user-agent"),
+            location: {
+              label: area?.name ?? null,
+              areaId: area?.id ?? null,
+              areaName: area?.name ?? null,
+              latitude: location?.lat ?? null,
+              longitude: location?.lng ?? null,
+            },
+            course: {
+              id: String(course.id),
+              name: course.name == null ? null : String(course.name),
+              price: course.price == null ? null : Number(course.price),
+              lessons: courseTotalLessons,
+            },
+            availability: {
+              startDate: String(preferredStartDate),
+              preferredTimes: preferredTimesRaw.map((t) => String(t)),
+              femaleInstructorPreference: Boolean(body.femaleInstructorPreference),
+            },
+            licence: { hasFourWheelerDl: body.has_a_DL },
+            instructors: instructors.map((i) => ({ id: String(i.id), name: i.name ? String(i.name) : null })),
+          });
+          return jsonResponse({
+            ...common,
+            plan: { ok: false, totalLessons: courseTotalLessons, lessons: [] },
+            softHold: null,
+            scheduler: {
+              version: isLearnerV3 ? "learner_v3" : "class_v2",
+              reason: failure.reason,
+              retryable: failure.retryable,
+              detail: failure.detail,
+            },
+            failureCode: failure.reason,
+            message: failure.userMessage,
+            ...(dp ? { dp } : {}),
+          });
+        }
+      }
+
       const plan = computeCoursePlanPreferred(
         engineInput,
         String(preferredStartDate),
@@ -565,6 +921,15 @@ serve(async (req) => {
               applied.error || "That time is no longer free with your trainer.",
             );
           }
+          const editHold = body.softHold === true
+            ? await holdPlanForSession(client, {
+                sessionId: body.client_session_id ?? null,
+                courseId: String(course.id),
+                instructorId: applied.instructorId,
+                lessons: applied.lessons,
+                totalLessons: courseTotalLessons,
+              })
+            : null;
           return jsonResponse({
             enabled: true,
             schedulingMode: totalSlots > 0 ? "direct" : "assign_later",
@@ -582,6 +947,7 @@ serve(async (req) => {
             },
             startDate: preferredStartDate,
             preferredTimes: preferredTimesRaw,
+            ...(body.softHold === true ? { softHold: editHold } : {}),
           });
         }
         const candidates = computePlanEditCandidates(engineInput, primaryPlan, editLesson);
@@ -606,8 +972,20 @@ serve(async (req) => {
         });
       }
 
+      // Phase 3: hold the plan the customer is looking at. Happens before the
+      // slot_selected event so the event only records a selection that was held.
+      const softHold: SoftHoldPayload | null = body.softHold === true && primaryPlan.ok
+        ? await holdPlanForSession(client, {
+            sessionId: body.client_session_id ?? null,
+            courseId: String(course.id),
+            instructorId: primaryPlan.instructorId ?? null,
+            lessons: primaryPlan.lessons ?? [],
+            totalLessons: courseTotalLessons,
+          })
+        : null;
+
       // --- funnel instrumentation (never fatal) ---------------------------
-      if (plan.ok) {
+      if (plan.ok && (body.softHold !== true || softHold)) {
         await emitSlotsFunnelEvent(client, body, req.headers.get("user-agent"), {
           eventName: "slot_selected",
           properties: {
@@ -675,6 +1053,7 @@ serve(async (req) => {
         },
         startDate: preferredStartDate,
         preferredTimes: preferredTimesRaw,
+        ...(body.softHold === true ? { softHold } : {}),
         // Spec B / D / F5 / F6 — additive, privacy-safe scheduling explanation:
         // what was searched, why it failed, and the customer's next step.
         scheduling: schedulingSummary,

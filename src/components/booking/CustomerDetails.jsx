@@ -1,7 +1,9 @@
 import { useEffect } from "react";
-import { TextField, FormHelperText } from "@mui/material";
 import { UserRound, MapPin } from "lucide-react";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
+
+// UI-only restyle: same effects, values and onChange handlers.
+import { isPlaceName } from "../../utils/locationLabel";
 
 export default function CustomerDetails({ areaName, customer, onChange, locationName }) {
   // The customer-details form has been reached. Once per session per form: the
@@ -22,68 +24,80 @@ export default function CustomerDetails({ areaName, customer, onChange, location
     }
   }, [locationName, customer.address, onChange]);
 
-  return (
-    <section>
-      <div className="flex items-center gap-2 mb-1">
-        <UserRound className="h-5 w-5 text-[#00ce84]" />
-        <h2 className="text-xl font-semibold">Your details</h2>
-      </div>
-      <p className="text-gray-500 text-sm mb-4">
-        We use your phone number to reach you about lessons and tests.
-      </p>
+  const phoneInvalid = Boolean(customer.phone) && !/^\d{10}$/.test(customer.phone.replace(/\D/g, ""));
 
-      <div className="rounded-2xl border border-gray-200 bg-white p-5 text-sm text-gray-600 mb-5">
-        <span className="flex items-center gap-1.5">
-          <MapPin className="h-4 w-4 text-gray-400" />
-          <span>
-            <span className="font-medium text-gray-900">Area:</span> {areaName || "—"}
-          </span>
+  return (
+    <section className="lane-card">
+      <div className="flex items-start gap-3">
+        <span className="lane-roundel lane-roundel-lime">
+          <UserRound className="h-5 w-5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="lane-eyebrow">Your details</p>
+          <h2 className="lane-h2 mt-1">Your details</h2>
+          <p className="lane-body mt-1">
+            We use your phone number to reach you about lessons and tests.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-4 flex items-center gap-2 rounded-[14px] border border-lane-hairline bg-lane-inset px-4 py-3 text-[13px] text-lane-slate">
+        <MapPin className="h-4 w-4 shrink-0 text-lane-warm" aria-hidden="true" />
+        <span>
+          <span className="font-bold text-lane-ink">Area:</span> {isPlaceName(areaName) ? areaName : (locationName && isPlaceName(locationName) ? locationName : "—")}
         </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <TextField
-          label="Full name *"
-          value={customer.name}
-          onChange={(e) => onChange({ name: e.target.value })}
-          fullWidth
-          size="small"
-          autoComplete="name"
-        />
-        <TextField
-          label="Phone number *"
-          value={customer.phone}
-          onChange={(e) => onChange({ phone: e.target.value })}
-          fullWidth
-          size="small"
-          inputMode="numeric"
-          autoComplete="tel"
-          helperText={customer.phone && !/^\d{10}$/.test(customer.phone.replace(/\D/g, "")) ? (
-            <FormHelperText error>Enter a valid 10-digit number.</FormHelperText>
+      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <label className="block">
+          <span className="block text-[13px] font-bold text-lane-ink">Full name *</span>
+          <input
+            type="text"
+            autoComplete="name"
+            value={customer.name}
+            onChange={(e) => onChange({ name: e.target.value })}
+            className="lane-input mt-1"
+          />
+        </label>
+
+        <label className="block">
+          <span className="block text-[13px] font-bold text-lane-ink">Phone number *</span>
+          <input
+            type="tel"
+            inputMode="numeric"
+            autoComplete="tel"
+            value={customer.phone}
+            onChange={(e) => onChange({ phone: e.target.value })}
+            className={`lane-input mt-1 ${phoneInvalid ? "lane-input-error" : ""}`}
+            aria-invalid={phoneInvalid}
+          />
+          {phoneInvalid ? (
+            <span className="mt-1 block text-[12px] text-red-600">Enter a valid 10-digit number.</span>
           ) : null}
-        />
-        <TextField
-          label="Email *"
-          type="email"
-          value={customer.email}
-          onChange={(e) => onChange({ email: e.target.value })}
-          fullWidth
-          size="small"
-          autoComplete="email"
-        />
+        </label>
+
+        <label className="block">
+          <span className="block text-[13px] font-bold text-lane-ink">Email *</span>
+          <input
+            type="email"
+            autoComplete="email"
+            value={customer.email}
+            onChange={(e) => onChange({ email: e.target.value })}
+            className="lane-input mt-1"
+          />
+        </label>
       </div>
 
-      <TextField
-        label="Pickup address (optional)"
-        value={customer.address}
-        onChange={(e) => onChange({ address: e.target.value })}
-        fullWidth
-        multiline
-        minRows={2}
-        margin="normal"
-        size="small"
-        placeholder="E.g. 12, MG Road, near the park"
-      />
+      <label className="mt-4 block">
+        <span className="block text-[13px] font-bold text-lane-ink">Pickup address (optional)</span>
+        <textarea
+          rows={2}
+          value={customer.address}
+          onChange={(e) => onChange({ address: e.target.value })}
+          placeholder="E.g. 12, MG Road, near the park"
+          className="mt-1 w-full rounded-[16px] border-[1.5px] border-transparent bg-lane-inset px-4 py-3 text-[15px] text-lane-ink outline-none transition placeholder:text-lane-warm focus:border-lane-green focus:bg-white"
+        />
+      </label>
     </section>
   );
 }

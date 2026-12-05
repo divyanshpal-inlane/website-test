@@ -24,7 +24,8 @@ import {
   Home as HomeIcon,
 } from "@mui/icons-material";
 import React, { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { REFER_AND_EARN_URL } from "../config/journey";
 import CloseIcon from "@mui/icons-material/Close";
 import { ExpandLess, ExpandMore } from "@mui/icons-material";
 import { locations } from "../data/locations";
@@ -39,6 +40,9 @@ const Navbar2 = ({
   logo = "./LANE_LOGO.svg",
   burgerMenu = "/PurpleHamburger.png",
 }) => {
+  const { pathname } = useLocation();
+  // The booking-confirmed design shows a green "Refer & Earn" pill beside the hamburger (that page only).
+  const showRefer = pathname === "/book/success";
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -62,6 +66,14 @@ const Navbar2 = ({
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
+
+  // Tell the page when the bottom bar is tucked away, so the floating "Talk to an expert" button can drop down with it.
+  useEffect(() => {
+    document.documentElement.dataset.bottomBar = hideBottomBar ? "hidden" : "shown";
+    return () => {
+      delete document.documentElement.dataset.bottomBar;
+    };
+  }, [hideBottomBar]);
 
   const openBuySell = (event) => setBuySellAnchor(event.currentTarget);
   const closeBuySell = () => setBuySellAnchor(null);
@@ -462,7 +474,7 @@ const Navbar2 = ({
 
   return (
     <Box sx={{ flexGrow: 1 }}>
-      <AppBar position="static" elevation={0}>
+      <AppBar position="relative" elevation={0}>
         <Toolbar
           sx={{
             backgroundColor: backgroundColor,
@@ -494,7 +506,7 @@ const Navbar2 = ({
               }}
             >
               <img
-                src={logo}
+                src={typeof logo === "string" && logo.startsWith("./") ? logo.slice(1) : logo}
                 alt="Lane logo"
                 width={isMobile ? 42 : 60}
                 style={{ marginRight: theme.spacing(1), zIndex: 2 }}
@@ -630,26 +642,83 @@ const Navbar2 = ({
               </MenuItem>
             </Menu>
 
+            {showRefer ? (
+              <Box
+                component="a"
+                href={REFER_AND_EARN_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="refer-and-earn"
+                sx={{
+                  position: "absolute",
+                  right: isMobile ? 66 : 84,
+                  top: 19,
+                  zIndex: 100,
+                  height: 35,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  padding: isMobile ? "0 14px" : "0 22px",
+                  borderRadius: "999px",
+                  border: "1.5px solid #0f0f0f",
+                  backgroundColor: "#00CE84",
+                  color: "#0f0f0f",
+                  fontWeight: 700,
+                  fontSize: isMobile ? 12 : 13,
+                  textDecoration: "none",
+                  whiteSpace: "nowrap",
+                  boxShadow: "0 2px 0 #0f0f0f",
+                }}
+              >
+                Refer &amp; Earn
+              </Box>
+            ) : null}
+
             <IconButton
               size="large"
               aria-label="menu"
               aria-controls="menu-appbar"
               onClick={toggleDrawer}
               sx={{
-                position: "fixed",
-                right: 0,
+                position: "absolute",
+                top: "50%",
+                transform: "translateY(-50%)",
+                right: -16,
                 width: 80,
                 height: 73,
+                padding: 0,
                 fontWeight: "bold",
                 zIndex: 100,
               }}
             >
-              <img
-                src={burgerMenu}
-                alt="menu icon"
-                width={isMobile ? 35 : 40}
-                height={isMobile ? 25 : 25}
-              />
+              {/* Purple circle with three equal white bars (drawn in CSS; the whole circle is the button's click area). */}
+              <Box
+                component="span"
+                aria-hidden="true"
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: isMobile ? "4px" : "5px",
+                  width: isMobile ? 38 : 58,
+                  height: isMobile ? 38 : 58,
+                  flexShrink: 0,
+                  borderRadius: "50%",
+                  backgroundColor: "#CBA7FF",
+                  boxShadow: "0 3px 0 rgba(150, 110, 220, 0.45)",
+                  "& > span": {
+                    display: "block",
+                    width: isMobile ? 18 : 28,
+                    height: isMobile ? 3 : 4,
+                    borderRadius: "999px",
+                    backgroundColor: "#FFFFFF",
+                  },
+                }}
+              >
+                <span />
+                <span />
+                <span />
+              </Box>
             </IconButton>
           </Box>
 

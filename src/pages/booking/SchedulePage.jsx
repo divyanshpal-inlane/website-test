@@ -1,20 +1,42 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
-import { Button } from "@mui/material";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { ArrowLeft, BadgeCheck, MapPin } from "lucide-react";
 import { useBooking } from "../../context/BookingContext";
 import { useBookingConfig } from "../../hooks/useBookingConfig";
 import { useBookingSlots } from "../../hooks/useBookingSlots";
-import { getBookingSlots } from "../../services/bookingApi";
+import {
+  captureFunnelEntry,
+  SCHEDULER_VERSION,
+  getBookingSlots,
+  getDpConfig,
+  getSoftHoldStatus,
+  isLeadRequired,
+  isSlotConflictCode,
+  releaseSoftHold,
+} from "../../services/bookingApi";
 import { getBookingRules } from "../../services/bookingRules";
+import { getFunnelSessionId, trackFunnelEvent } from "../../utils/funnelTracking";
 import { bookingStep2Label, bookingStep2Headline } from "../../services/bookingSteps";
 import BookingStepper from "../../components/booking/BookingStepper";
 import InstructorPreference from "../../components/booking/InstructorPreference";
-import SlotSelector from "../../components/booking/SlotSelector";
+import LearnerOnboardingPreferences from "../../components/booking/LearnerOnboardingPreferences";
+import { emptyLearnerPrefs, toLearnerPayload, validateLearnerPrefs } from "../../utils/learnerPreferences";
 import CoursePlanList from "../../components/booking/CoursePlanList";
-import RtoServiceSelector from "../../components/booking/RtoServiceSelector";
+import CourseSelector from "../../components/booking/CourseSelector";
+import RtoServicesSection from "../../components/booking/RtoServicesSection";
+import PaymentSummary from "../../components/booking/PaymentSummary";
+import { useRtoQuote } from "../../hooks/useRtoQuote";
+import { buildQualification, includesClasses, needsLicenceFirst, qualificationComplete, usesSlots } from "../../utils/serviceSelection";
 import BookingErrorNotice from "../../components/booking/BookingErrorNotice";
-import AssistanceBanner from "../../components/booking/AssistanceBanner";
+import HoldTimer from "../../components/booking/HoldTimer";
+import LeadCaptureSheet from "../../components/booking/LeadCaptureSheet";
+import LicenceServiceSection, { BUNDLE_CODE } from "../../components/booking/LicenceServiceSection";
+import { AVAILABLE_NOTE, customerSafeNotice } from "../../utils/availabilityScenario";
+import { trackBack } from "../../utils/journeyEvents";
+import { displayLocation } from "../../utils/locationLabel";
+import { LL_SELF_ARRANGE_ENABLED } from "../../config/journey";
+import DpDialog from "../../components/booking/DpDialog";
+import PreferredSlotCallback from "../../components/booking/PreferredSlotCallback";
 
 // ---------------------------------------------------------------------------
 // Step 2 — universal "Select Add-on" (+ "Select Slot" for 4W licence
@@ -28,48 +50,126 @@ import AssistanceBanner from "../../components/booking/AssistanceBanner";
 export default function SchedulePage() {
   const navigate = useNavigate();
   const { config, loading: configLoading } = useBookingConfig();
-  const { form, setForm } = useBooking();
+  const { form, setForm, setCustomer } = useBooking();
+  const location = useLocation();
+  const notice = location.state?.notice;
+  const [holdSheetOpen, setHoldSheetOpen] = useState(false);
+  // One silent re-capture per attempt: when the server has lost the lead we already have the details for.
+  const silentRecapture = useRef(false);
   const [planLoading, setPlanLoading] = useState(false);
   const [planError, setPlanError] = useState(null);
+  // "Change" on one lesson of the held plan: which lesson, the other free times for it, and their loading / error state.
   const [editingLesson, setEditingLesson] = useState(null);
-  const [planEditSlots, setPlanEditSlots] = useState([]);
-  const [planEditLoading, setPlanEditLoading] = useState(false);
-  const [planEditError, setPlanEditError] = useState(null);
-  const [assistanceTrigger, setAssistanceTrigger] = useState(0);
+  const [candidates, setCandidates] = useState([]);
+  const [candidateLoading, setCandidateLoading] = useState(false);
+  const [candidateError, setCandidateError] = useState(null);
+  // Down payment popup: opened only when the server reports a genuine instructor shortage (the "dp" offer).
+  const [dpOffer, setDpOffer] = useState(null);
+  const [dpCfg, setDpCfg] = useState(null);
 
-  // Only 4W-licence holders select a concrete slot.
-  const direct = form.has_a_DL === true;
+  // Journey: classes (course + instructor slots), RTO services, or both. RTO only never touches slots or holds.
+  const wantsClasses = includesClasses(form);
+  // Slots only when classes can be scheduled now: not RTO only, and not for someone with no licence yet.
+  const direct = usesSlots(form);
+  const licenceFirst = needsLicenceFirst(form);
+  const rtoPicked = (form.rtoSelected || []).some((c) => c === "rto_4w_ll" || c === "rto_4w_ll_dl");
+  // RTO + Class: the licence step is done by picking an RTO service, or by saying the customer will arrange their own LL.
+  const rtoChoiceMade = rtoPicked || (LL_SELF_ARRANGE_ENABLED && licenceFirst && form.arrangesOwnLL === true);
+  // Inside the activation zone but no instructor covers the point: this page is the down payment, not the slots.
+  // ("RTO + Class" for a learner with no licence has no slots either, but outside the instructor polygon it takes the same down payment.)
+  const shortageOnly = form.inActivationZone === true && form.serviceable !== true && (direct || licenceFirst);
 
-  const needsTwoWheeler = form.has_a_DL === false;
-  const twoWheelerAnswered = needsTwoWheeler ? form.twoWheelerLicenseState != null : true;
-  const needsKaFor2W =
-    needsTwoWheeler &&
-    (form.twoWheelerLicenseState === "ll_only" || form.twoWheelerLicenseState === "active_dl");
-  const kaAnswered = needsKaFor2W ? form.kaLicence !== null && form.kaLicence !== undefined : true;
+  const hasInputs = qualificationComplete(form) && (!wantsClasses || form.serviceable === true || form.inActivationZone === true);
+  const qualification = buildQualification(form);
 
-  const hasInputs =
-    form.serviceable === true &&
-    Boolean(form.courseId) &&
-    typeof form.has_a_DL === "boolean" &&
-    twoWheelerAnswered &&
-    kaAnswered;
+  // The server's quote: which RTO services apply, which are mandatory, and every price.
+  const quoteCourseId = wantsClasses ? form.courseId || null : null;
+  const { quote, loading: quoteLoading, error: quoteError, retry: retryQuote } = useRtoQuote({
+    qualification: hasInputs ? qualification : null,
+    selected: form.rtoSelected || [],
+    courseId: quoteCourseId,
+  });
 
   const rules = getBookingRules(config);
 
+  // Sign-up comes first: without the entry details (name + phone) there is no zone check, so back to page 1.
+  const signedUp = form.entrySession === getFunnelSessionId();
   useEffect(() => {
-    if (!configLoading && config && !hasInputs) {
+    if (!configLoading && config && (!hasInputs || !signedUp)) {
       navigate("/book", { replace: true });
     }
-  }, [configLoading, config, hasInputs, navigate]);
+  }, [configLoading, config, hasInputs, signedUp, navigate]);
 
   const { result, loading, error, refetch } = useBookingSlots({
     areaId: form.areaId,
-    courseId: direct ? form.courseId : undefined,
+    courseId: undefined, // learner_v3: nothing is picked from an availability grid any more
     has_a_DL: form.has_a_DL,
+    scheduleNow: direct,
     femaleInstructorPreference: form.femalePreference,
     learnerLat: form.latitude,
     learnerLng: form.longitude,
   });
+
+  // After a reload the held plan may already be gone (expired, or released by
+  // another step). Ask the server before showing it as held.
+  useEffect(() => {
+    if (!form.softHold) return undefined;
+    let cancelled = false;
+    getSoftHoldStatus()
+      .then((res) => {
+        if (cancelled) return;
+        const live = res?.softHold;
+        if (!live || live.holdGroup !== form.softHold.holdGroup) {
+          setForm({ softHold: null, planPreview: null });
+          setPlanError("Those times were held for a short while and the hold has ended. Please pick your times again.");
+        } else if (live.expiresAt !== form.softHold.expiresAt) {
+          setForm({ softHold: { ...form.softHold, expiresAt: live.expiresAt } });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // Runs once per mount: the hold is re-checked when the page is (re)opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    getDpConfig().then((cfg) => {
+      if (!cancelled) setDpCfg(cfg);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // No 4W licence: 4W LL+DL is selected by default. The customer can take it off (a popup then offers 4W LL only, or bringing
+  // their own LL), so "nothing chosen" only exists for an instant, before this runs.
+  const bundleOffered = (quote?.offers || []).some((o) => o.code === BUNDLE_CODE);
+  useEffect(() => {
+    if (licenceFirst && bundleOffered && !rtoPicked && !form.arrangesOwnLL) setForm({ rtoSelected: [BUNDLE_CODE] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [licenceFirst, bundleOffered, rtoPicked, form.arrangesOwnLL]);
+
+  // The quote is the truth: stale ticks are dropped, and the add-on ids the review step sends follow its lines.
+  const quoteLineIds = (quote?.lines || []).filter((l) => !l.includedIn).map((l) => l.addonId).join(",");
+  useEffect(() => {
+    if (!quote) return;
+    const ids = quoteLineIds ? quoteLineIds.split(",") : [];
+    const current = form.addonIds || [];
+    if (ids.length !== current.length || ids.some((id) => !current.includes(id))) setForm({ addonIds: ids });
+    const gone = new Set((quote.dropped || []).map((d) => d.key));
+    const kept = (form.rtoSelected || []).filter((k) => !gone.has(k));
+    if (kept.length !== (form.rtoSelected || []).length) setForm({ rtoSelected: kept });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quote]);
+
+  // The down payment is never shown while the customer browses courses and RTO services. It is offered when they press
+  // "Continue to Review" (see goToReview). `shortfallDp` holds the offer when a schedule search could not fill the whole course.
+  const [shortfallDp, setShortfallDp] = useState(null);
+  const activeDpOffer = shortageOnly ? form.dpOffer : shortfallDp;
+
 
   const femalePreferenceAvailable =
     result?.femaleInstructorAvailable === true &&
@@ -79,78 +179,179 @@ export default function SchedulePage() {
     areaId: form.areaId,
     courseId: form.courseId,
     has_a_DL: form.has_a_DL,
+    scheduleNow: true,
     femaleInstructorPreference: Boolean(form.femalePreference),
     learnerLat: form.latitude,
     learnerLng: form.longitude,
   });
 
-  const pickStartDate = (date) => {
-    setEditingLesson(null);
-    setPlanEditSlots([]);
-    setPlanEditError(null);
-    setPlanError(null);
-    setForm({ startDate: date, preferredSlots: [], planPreview: null });
+  // Phase 3: the held plan belongs to the selection it was made for. Any change
+  // of date, times or instructor preference releases it.
+  const releaseHeld = () => {
+    const group = form.softHold?.holdGroup;
+    if (group) releaseSoftHold(group).catch(() => {});
   };
 
-  // `shownDate` is the day whose times the customer is looking at. The selector
-  // shows the first available day by default without saving it, so picking a time
-  // without first clicking a date tab must save that day as the start date -
-  // otherwise "Build my schedule" stays disabled with 3 times visibly picked.
-  const togglePreferredSlot = (start, shownDate) => {
-    const current = Array.isArray(form.preferredSlots) ? [...form.preferredSlots] : [];
-    const idx = current.indexOf(start);
-    if (idx >= 0) {
-      current.splice(idx, 1);
-    } else if (current.length < 3) {
-      current.push(start);
-    }
-    setEditingLesson(null);
-    setPlanEditSlots([]);
-    setPlanEditError(null);
+  // Changing the course invalidates any plan or hold made for the old one.
+  const handleCourse = (course) => {
+    if (String(course.id) === String(form.courseId)) return;
+    releaseHeld();
+    setShortfallDp(null);
     setPlanError(null);
     setForm({
-      preferredSlots: current,
+      courseId: course.id,
+      courseName: course.name,
+      coursePrice: course.price,
+      course,
+      startDate: null,
+      preferredSlots: [],
       planPreview: null,
-      ...(!form.startDate && shownDate ? { startDate: shownDate } : {}),
+      softHold: null,
     });
+    void trackFunnelEvent("course_selected", { course_id: String(course.id ?? ""), course_code: course.code == null ? null : String(course.code), course_price: Number(course.price) || 0 }, { target: String(course.id ?? "") });
   };
 
-  const clearPreferredSlots = () => {
-    setEditingLesson(null);
-    setPlanEditSlots([]);
-    setPlanEditError(null);
+  // The learner's own preferences (start date, comfortable windows, two-hour days). Changing any of them drops the plan
+  // that was built from the old ones.
+  const changePrefs = (next) => {
+    releaseHeld();
+    setShortfallDp(null);
+    closeEdit();
     setPlanError(null);
-    setForm({ preferredSlots: [], planPreview: null });
+    setForm({ learnerPrefs: next, startDate: next.startDate || null, planPreview: null, softHold: null });
+  };
+
+  const handleHoldExpired = () => {
+    setForm({ softHold: null, planPreview: null });
+    setPlanError("Your hold on those times has expired. Please pick your times again.");
+    refetch();
+  };
+
+  // Safety net: the entry gate on page 1 normally captures the lead. If the server still has no lead for this
+  // session, capture it now (name + phone), then place the hold again.
+  const handleHoldLeadSubmit = async (values) => {
+    await captureFunnelEntry({ name: values.name, phone: values.phone });
+    setCustomer({ name: values.name, phone: values.phone });
+    setHoldSheetOpen(false);
+    await buildSchedule();
+  };
+
+  const planRequest = (extra) => {
+    const prefs = form.learnerPrefs || emptyLearnerPrefs();
+    return {
+      ...editRequestBase(),
+      startDate: prefs.startDate,
+      learnerPrefs: toLearnerPayload(prefs),
+      softHold: true,
+      scheduler: SCHEDULER_VERSION,
+      ...extra,
+    };
+  };
+
+  const closeEdit = () => {
+    setEditingLesson(null);
+    setCandidates([]);
+    setCandidateError(null);
+    setCandidateLoading(false);
+  };
+
+  // "Change" on a lesson: ask the server for the other free times of the same trainer for that lesson.
+  const handleChangeLesson = async (lessonNo) => {
+    const holdGroup = form.softHold?.holdGroup;
+    if (!holdGroup) return;
+    setEditingLesson(lessonNo);
+    setCandidates([]);
+    setCandidateError(null);
+    setCandidateLoading(true);
+    try {
+      const data = await getBookingSlots(planRequest({ editLesson: lessonNo, holdGroup }));
+      setCandidates(Array.isArray(data.planEdit?.slots) ? data.planEdit.slots : []);
+    } catch (e) {
+      setCandidateError({ code: e?.code, message: e?.message || "We couldn't load other times for this lesson. Please try again." });
+    } finally {
+      setCandidateLoading(false);
+    }
+  };
+
+  // A time was picked: the server swaps it into the plan and holds the new plan (the old hold is replaced).
+  const handlePickCandidate = async (lessonNo, slot) => {
+    const holdGroup = form.softHold?.holdGroup;
+    if (!holdGroup) return;
+    setCandidateLoading(true);
+    setCandidateError(null);
+    try {
+      const data = await getBookingSlots(planRequest({ editLesson: lessonNo, holdGroup, editDate: slot.date, editStart: slot.start }));
+      const flags = new Map((data.scheduler?.classes || []).map((c) => [c.lesson, c]));
+      setForm({
+        planPreview: {
+          ...data.plan,
+          lessons: (data.plan?.lessons || []).map((l) => ({ ...l, breached: flags.get(l.lesson)?.breached === true, monthOffset: flags.get(l.lesson)?.monthOffset ?? 0 })),
+          notice: null,
+        },
+        softHold: data.softHold || null,
+      });
+      closeEdit();
+    } catch (e) {
+      setCandidateError({ code: e?.code, message: e?.message || "We couldn't change that lesson. Please pick another time." });
+      // someone may have just taken it: show the fresh list
+      if (isSlotConflictCode(e)) void handleChangeLesson(lessonNo);
+      setCandidateLoading(false);
+    }
   };
 
   const buildSchedule = async () => {
-    const startDate = form.startDate;
-    const preferredSlots = Array.isArray(form.preferredSlots) ? form.preferredSlots : [];
-    if (!startDate || preferredSlots.length === 0 || preferredSlots.length > 3) {
-      setPlanError("Pick a start date and at least one preferred time.");
+    closeEdit();
+    const prefs = form.learnerPrefs || emptyLearnerPrefs();
+    const problem = validateLearnerPrefs(prefs);
+    if (problem) {
+      setPlanError(problem);
       return;
     }
-    setEditingLesson(null);
-    setPlanEditSlots([]);
-    setPlanEditError(null);
     setPlanError(null);
+    setShortfallDp(null);
     setPlanLoading(true);
     try {
-      console.log("[buildSchedule] sending", { startDate, preferredSlots });
       const data = await getBookingSlots({
         ...editRequestBase(),
-        startDate,
-        preferredTimes: preferredSlots,
+        startDate: prefs.startDate,
+        learnerPrefs: toLearnerPayload(prefs),
+        softHold: true,
+        scheduler: SCHEDULER_VERSION,
       });
-      console.log("[buildSchedule] got FULL response", JSON.stringify(data, null, 2));
+      // Keep the scheduler's per-class flags and its notice (a fallback stage) with the plan.
+      const flags = new Map((data.scheduler?.classes || []).map((c) => [c.lesson, c]));
+      const planWithFlags = data.plan
+        ? {
+            ...data.plan,
+            lessons: (data.plan.lessons || []).map((l) => ({
+              ...l,
+              breached: flags.get(l.lesson)?.breached === true,
+              monthOffset: flags.get(l.lesson)?.monthOffset ?? 0,
+            })),
+            notice: data.plan.ok === true ? customerSafeNotice(data.message) : null,
+          }
+        : { ok: false, totalLessons: 0, lessons: [] };
       setForm({
-        planPreview: data.plan || { ok: false, totalLessons: 0, lessons: [] },
+        planPreview: planWithFlags,
+        softHold: data.plan?.ok === true && data.softHold ? data.softHold : null,
       });
-      if (data.plan && data.plan.ok === false) {
-        setPlanError(
-          data.message ||
-            "We couldn't build a full schedule with those preferences. Please try a different start date or preferred times.",
-        );
+      if (data.dp && data.plan && data.plan.ok === false) {
+        // The complete course could not be assigned: take the customer to the down payment (the popup, which leads to the final
+        // payment page) instead of leaving them on a page where nothing happened. The note below stays if they close it.
+        setPlanError(null);
+        setShortfallDp(data.dp);
+        setDpOffer(data.dp);
+      } else if (data.plan && data.plan.ok === false) {
+        // Carry the scheduler's reason code so the notice can explain it (see bookingErrorGuide).
+        setPlanError({
+          code: typeof data.failureCode === "string" ? data.failureCode.toLowerCase() : undefined,
+          message:
+            data.message ||
+            "We couldn't fit a full schedule into those times. A different start date or a few more time options usually helps.",
+        });
+      } else if (data.plan?.ok === true && !data.softHold) {
+        setForm({ planPreview: null });
+        setPlanError("We couldn't hold these times. Please pick them again.");
       } else if (data.plan?.ok === true && Array.isArray(data.plan.lessons) && data.plan.lessons.length > 0) {
         setPlanError(null);
       } else {
@@ -164,247 +365,296 @@ export default function SchedulePage() {
       }
     } catch (e) {
       console.error("[buildSchedule] failed", e);
-      setPlanError(e?.message || "Something went wrong while building your schedule. Try again.");
-      setForm({ planPreview: null });
+      if (isLeadRequired(e)) {
+        setPlanError(null);
+        setForm({ planPreview: null, softHold: null });
+        // We already asked for the name and phone at sign-up. If the server has no lead for this session (e.g. it was
+        // cleared, or the session changed), save the same details again quietly and retry: the customer is not asked twice.
+        const known = form.customer || {};
+        if (known.name && known.phone && !silentRecapture.current) {
+          silentRecapture.current = true;
+          try {
+            await captureFunnelEntry({ name: known.name, phone: known.phone });
+            setPlanLoading(false);
+            await buildSchedule();
+            return;
+          } catch (recaptureError) {
+            console.warn("[buildSchedule] silent re-capture failed", recaptureError);
+          }
+        }
+        setHoldSheetOpen(true);
+        return;
+      }
+      silentRecapture.current = false;
+      setPlanError({ code: e?.code, message: e?.message || "Something went wrong while building your schedule. Please try again." });
+      setForm({ planPreview: null, softHold: null });
+      if (isSlotConflictCode(e)) refetch();
     } finally {
       setPlanLoading(false);
     }
   };
 
-  const openChangeSlot = async (lesson) => {
-    if (lesson === 1) {
-      setAssistanceTrigger((t) => t + 1);
-      setPlanEditError(
-        "To change your first lesson, go back and pick a different start date or preferred times.",
-      );
-      return;
-    }
-    if (editingLesson === lesson) {
-      setEditingLesson(null);
-      setPlanEditSlots([]);
-      setPlanEditError(null);
-      return;
-    }
-    setEditingLesson(lesson);
-    setPlanEditSlots([]);
-    setPlanEditError(null);
-    setPlanEditLoading(true);
-    try {
-      const data = await getBookingSlots({
-        ...editRequestBase(),
-        startDate: form.startDate || undefined,
-        preferredTimes: Array.isArray(form.preferredSlots) ? form.preferredSlots : undefined,
-        editLesson: lesson,
-      });
-      setPlanEditSlots(data?.planEdit?.slots || []);
-      if (data?.planEdit?.slots?.length === 0) {
-        setPlanEditError(data?.message || "No other free times for this lesson right now.");
-      }
-    } catch (e) {
-      setPlanEditError(e?.message || "Couldn't load other free times. Please try again.");
-    } finally {
-      setPlanEditLoading(false);
-    }
-  };
-
-  const applyChangeSlot = async (lesson, slot) => {
-    setPlanEditError(null);
-    setPlanEditLoading(true);
-    try {
-      const data = await getBookingSlots({
-        ...editRequestBase(),
-        startDate: form.startDate || undefined,
-        preferredTimes: Array.isArray(form.preferredSlots) ? form.preferredSlots : undefined,
-        editLesson: lesson,
-        editDate: slot.date,
-        editStart: slot.start,
-      });
-      if (data?.plan?.ok === true && Array.isArray(data.plan.lessons) && data.plan.lessons.length > 0) {
-        setForm({
-          planPreview: data.plan,
-        });
-        setEditingLesson(null);
-        setPlanEditSlots([]);
-      } else {
-        setPlanEditError(
-          data?.message || "That time was just taken. Please pick another slot.",
-        );
-      }
-    } catch (e) {
-      setPlanEditError(e?.message || "We couldn't change that slot. Please try another time.");
-    } finally {
-      setPlanEditLoading(false);
-    }
-  };
-
-  const closeChangeSlot = () => {
-    setEditingLesson(null);
-    setPlanEditSlots([]);
-    setPlanEditError(null);
-  };
-
-  const clearFirstSlot = () => {
-    setEditingLesson(null);
-    setPlanEditSlots([]);
-    setForm({ startDate: null, preferredSlots: [], planPreview: null });
-  };
-
   const plan = form.planPreview;
-  const planReady =
-    form.startDate &&
-    Array.isArray(form.preferredSlots) &&
-    form.preferredSlots.length > 0 &&
-    plan?.ok &&
-    Array.isArray(plan.lessons) &&
-    plan.lessons.length > 0;
+  const softHold = form.softHold || null;
+  const holdLive = Boolean(softHold && Date.parse(softHold.expiresAt) > Date.now());
+  const planReady = Boolean(form.startDate) && plan?.ok && Array.isArray(plan.lessons) && plan.lessons.length > 0;
 
-  const toggleAddon = (addonId) => {
-    const current = form.addonIds || [];
-    setForm({
-      addonIds: current.includes(addonId)
-        ? current.filter((id) => id !== addonId)
-        : [...current, addonId],
-    });
+  // The funnel's two 4W services (LL, LL+DL) are ONE choice: picking one replaces the other. (A bundle already includes the LL,
+  // so ticking both would silently keep only the bundle, which is what made the LL impossible to select.)
+  const chooseRto = (code) => {
+    // picking an RTO service means the customer is not arranging their own LL
+    setForm({ rtoSelected: [code], arrangesOwnLL: false });
+    void trackFunnelEvent("rto_services_changed", { service: form.service, rto_count: 1, mandatory_count: 0, total: 0 }, { target: code });
+  };
+  // "Bring my own LL": no licence service in the price; the customer pays for the course and our team contacts them.
+  const chooseOwnLl = () => {
+    setForm({ rtoSelected: [], arrangesOwnLL: true });
+    void trackFunnelEvent("rto_services_changed", { service: form.service, rto_count: 0, mandatory_count: 0, total: 0 }, { target: "own_ll" });
+  };
+  const toggleRto = (code) => {
+    const cur = form.rtoSelected || [];
+    const next = cur.includes(code) ? cur.filter((c) => c !== code) : [...cur, code];
+    setForm({ rtoSelected: next });
+    void trackFunnelEvent("rto_services_changed", { service: form.service, rto_count: next.length, mandatory_count: (quote?.lines || []).filter((l) => l.mandatory).length, total: Number(quote?.summary?.total) || 0 }, { target: next.slice().sort().join(",") || "none" });
   };
 
-  const step2Label = bookingStep2Label(form.has_a_DL);
-  const headline = bookingStep2Headline(form.has_a_DL);
+  const step2Label = bookingStep2Label(form);
+  // "Continue to Review": when the customer can't be scheduled (no instructor / the course doesn't fit), this is where the down payment is offered.
+  const goToReview = () => {
+    if (activeDpOffer) setDpOffer(activeDpOffer);
+    else navigate("/book/review");
+  };
+
+  const headline = bookingStep2Headline(form);
+  const licenceStatus = qualification?.licences?.["4W"]?.status;
+  const licenceChip =
+    licenceStatus === "dl" ? "Has a driving licence" : licenceStatus === "ll" ? "Learner's licence" : licenceStatus === "none" ? "No licence yet" : null;
+  const quoteReady = Boolean(quote) && !quoteLoading && !quoteError;
+  const rtoOnlyReady = !wantsClasses && quoteReady && (quote.lines || []).length > 0;
+
+  // UI only: the same condition that disables "Continue to Review", kept in one place so the
+  // button and the line of help under it can never disagree. The rules themselves are untouched.
+  const reviewBlocked =
+    !quoteReady ||
+    // RTO + Class: one of the two licence services must be picked (the RTO does not allow classes without an LL)
+    (licenceFirst && !rtoChoiceMade) ||
+    (shortageOnly
+      ? !form.courseId || !form.dpOffer
+      : direct
+      ? !form.courseId || loading || planLoading || (!shortfallDp && (!planReady || !holdLive))
+      : wantsClasses
+        ? !form.courseId
+        : !rtoOnlyReady);
+  const reviewHint = !reviewBlocked
+    ? null
+    : !quoteReady
+      ? "Working out your price. This takes a moment."
+      : licenceFirst && !rtoChoiceMade
+        ? "Pick your RTO service (4W LL or 4W LL+DL) to continue."
+      : direct
+        ? !form.courseId
+          ? "Pick a course above to see your lesson times."
+          : loading || planLoading
+            ? "Finding lesson times that fit you…"
+            : !planReady
+              ? "Set your start date and availability, then tap Find my schedule."
+              : "Your hold on those times has expired — build your schedule again."
+        : wantsClasses
+          ? "Pick a course to continue."
+          : "Pick an RTO service to continue.";
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-10">
-      <div className="text-center mb-10">
-        <h1 className="text-3xl sm:text-4xl font-bold text-gray-900">{headline.title}</h1>
-        <p className="text-gray-500 mt-2">{headline.subtitle}</p>
-      </div>
+    <div className="lane-shell min-h-[70vh] pb-6">
+      <div className="mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6 sm:py-12">
+        <BookingStepper step={2} step2Label={step2Label} />
+        
+        <header className="mb-6 sm:mb-8">
+          <p className="lane-eyebrow">{step2Label}</p>
+          <h1 className="lane-h1 mt-2">{headline.title}</h1>
+          <p className="lane-body mt-2 max-w-2xl">{headline.subtitle}</p>
+          {/* Read-only recap of the answers from page 1 (display only). */}
+          <div className="mt-4 flex flex-wrap gap-2" data-testid="funnel-chips">
+            {displayLocation(form) ? (
+              <span className="lane-chip max-w-full">
+                <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{displayLocation(form)}</span>
+              </span>
+            ) : null}
+            {licenceChip ? (
+              <span className="lane-chip bg-lane-lavender">
+                <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                {licenceChip}
+              </span>
+            ) : null}
+          </div>
+        </header>
 
-      <BookingStepper step={2} step2Label={step2Label} />
+        {notice ? (
+          <p role="alert" className="lane-note-warn mb-6">{notice}</p>
+        ) : null}
 
-      <button
-        type="button"
-        onClick={() => {
-          setAssistanceTrigger((t) => t + 1);
-          navigate("/book");
-        }}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-500 hover:text-gray-900 mb-4"
-      >
-        <ArrowLeft className="h-4 w-4" /> Back to plan
-      </button>
+        <button
+          type="button"
+          onClick={() => {
+            void trackBack("/book");
+            navigate("/book");
+          }}
+          className="mb-5 inline-flex items-center gap-1.5 rounded-full px-1 py-1 text-[13px] font-semibold text-lane-grey transition hover:text-lane-ink"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
+        </button>
 
-      <div className="space-y-10">
-        {/* Select Add-on — always shown (optional); renders nothing when no
-            RTO service applies to the licence answers from step 1. */}
-        <RtoServiceSelector
-          form={form}
-          addons={config?.addons}
-          addonIds={form.addonIds || []}
-          onChange={toggleAddon}
-        />
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+      <div className="min-w-0 space-y-8">
+        {/* Section A: the course (journeys with classes only). */}
+        {wantsClasses && (
+          <CourseSelector courses={config?.courses || []} courseId={form.courseId} onChange={handleCourse} />
+        )}
 
-        {/* Select Slot — only for 4W licence holders. */}
-        {direct ? (
+
+        {/* Section B: instructor slots (journeys with classes only, once a course is chosen). */}
+        {licenceFirst && !shortageOnly ? (
+          <div className="lane-card" data-testid="licence-first-card">
+            <div className="flex items-start gap-3">
+              <span className="lane-roundel lane-roundel-lavender">
+                <BadgeCheck className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="lane-h3">First, your learner's licence</h2>
+                <p className="lane-body mt-2">
+                  {LL_SELF_ARRANGE_ENABLED && form.arrangesOwnLL
+                    ? "No need to pick lesson times now. Once your Learner's Licence is ready, our team schedules your classes with you."
+                    : "No need to pick lesson times now. Once you pay, our licence team gets your learner's licence made, and then our team schedules your classes with you."}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : direct && !form.courseId ? (
+          <p className="lane-note" data-testid="choose-course-first">
+            Pick a course to see the lesson times available for you.
+          </p>
+        ) : !direct && !licenceFirst ? null : shortageOnly ? (
+          form.dpOffer ? null : (
+            <p className="lane-note-warn" data-testid="dp-shortage-card">We don't teach at this exact spot yet. Try a nearby place where you can meet your trainer.</p>
+          )
+        ) : direct ? (
           <>
             <InstructorPreference
               available={femalePreferenceAvailable}
               value={Boolean(form.femalePreference)}
-              onChange={(value) => setForm({ femalePreference: value, startDate: null, preferredSlots: [], planPreview: null })}
+              onChange={(value) => {
+                releaseHeld();
+                setForm({ femalePreference: value, startDate: null, preferredSlots: [], planPreview: null, softHold: null });
+              }}
             />
-            {error ? (
-              <div className="rounded-2xl border border-gray-200 bg-white p-6 text-center">
-                <BookingErrorNotice error={error} onRetry={refetch} />
-              </div>
-            ) : (
-              <div className="space-y-6">
-                <SlotSelector
-                  result={result}
-                  startDate={form.startDate}
-                  preferredSlots={Array.isArray(form.preferredSlots) ? form.preferredSlots : []}
-                  loading={loading}
-                  onPickStartDate={pickStartDate}
-                  onTogglePreferred={togglePreferredSlot}
-                  onClear={clearPreferredSlots}
-                />
-                <div className="flex flex-col items-center gap-2">
-                  <Button
-                    variant="contained"
-                    disabled={
-                      !form.startDate ||
-                      !Array.isArray(form.preferredSlots) ||
-                      form.preferredSlots.length === 0 ||
-                      planLoading
-                    }
-                    onClick={buildSchedule}
-                    sx={{
-                      bgcolor: "#00ce84",
-                      "&:hover": { bgcolor: "#00B97A" },
-                      textTransform: "none",
-                      fontWeight: 600,
-                      px: 6,
-                      py: 1.5,
-                      borderRadius: "12px",
-                    }}
-                  >
-                    {planLoading ? "Building your schedule…" : "Build my schedule"}
-                  </Button>
-                  {planError && <div className="w-full"><BookingErrorNotice error={planError} /></div>}
-                  <p className="text-xs text-gray-500">
-                    {!form.startDate || !Array.isArray(form.preferredSlots) || form.preferredSlots.length === 0
-                      ? "Pick a start date and at least one preferred time to continue."
-                      : "Uses your ranked preferences across every course day from the start date."}
-                  </p>
+            <div className="space-y-6">
+              <LearnerOnboardingPreferences
+                value={form.learnerPrefs}
+                onChange={changePrefs}
+                onSubmit={buildSchedule}
+                loading={planLoading}
+                error={null}
+              />
+              {planError && <div className="w-full"><BookingErrorNotice error={planError} /></div>}
+              {shortfallDp && !dpOffer ? (
+                <div className="lane-note-warn w-full" data-testid="shortfall-note">
+                  <p className="text-[13px] leading-[1.35]">{shortfallDp.message || "We couldn't fit your classes into those times."}</p>
+                  <button type="button" onClick={() => setDpOffer(shortfallDp)} className="lane-btn-primary lane-btn-lg lane-btn-block mt-3 sm:w-auto" data-testid="shortfall-continue">
+                    Continue with down payment
+                  </button>
                 </div>
+              ) : null}
 
+                {planReady && !planLoading ? (
+                  <>
+                    <PreferredSlotCallback phone={form.customer?.phone || ""} />
+                    <p className="lane-note" data-testid="availability-ok">{AVAILABLE_NOTE}</p>
+                  </>
+                ) : null}
                 <CoursePlanList
                   lessons={plan?.lessons}
                   loading={planLoading}
                   error={null}
                   slotDurationMinutes={rules.slotDurationMinutes}
+                  editable={Boolean(softHold && holdLive)}
                   editingLesson={editingLesson}
-                  candidateSlots={planEditSlots}
-                  candidateLoading={planEditLoading}
-                  candidateError={planEditError}
-                  onChangeLesson={openChangeSlot}
-                  onPickCandidate={applyChangeSlot}
-                  onCancelEdit={closeChangeSlot}
-                  disableEditLesson={1}
+                  candidateSlots={candidates}
+                  candidateLoading={candidateLoading}
+                  candidateError={candidateError}
+                  onChangeLesson={handleChangeLesson}
+                  onPickCandidate={handlePickCandidate}
+                  onCancelEdit={closeEdit}
+                  notice={plan?.notice || null}
                 />
 
-                <AssistanceBanner trigger={assistanceTrigger} />
               </div>
-            )}
           </>
-        ) : (
-          <div className="rounded-2xl border border-gray-200 bg-white p-5">
-            <div className="flex items-start gap-3">
-              <span
-                className="h-2.5 w-2.5 rounded-full bg-[#00ce84] shrink-0 mt-2"
-                aria-hidden="true"
-              />
-              <p className="text-sm text-gray-600">
-                We'll assign your trainer and schedule your lessons after payment — no slot to
-                pick right now.
-              </p>
-            </div>
+        ) : null}
+
+        {/* Section C: RTO services (mandatory ones locked on, optional ones tickable). */}
+        {quoteError ? (
+          <div className="lane-card text-center">
+            <BookingErrorNotice error={quoteError} onRetry={retryQuote} />
           </div>
+        ) : licenceFirst ? (
+          <LicenceServiceSection
+            quote={quote}
+            loading={quoteLoading}
+            selected={form.rtoSelected || []}
+            arrangesOwnLL={form.arrangesOwnLL === true}
+            onSelect={chooseRto}
+            onOwn={chooseOwnLl}
+          />
+        ) : (
+          <RtoServicesSection quote={quote} loading={quoteLoading} selected={form.rtoSelected || []} onToggle={toggleRto} onChoose={chooseRto} service={form.service} singleChoice={licenceFirst || form.service === "RTO_ONLY"} licenceFirst={licenceFirst} />
         )}
+
       </div>
 
-      <div className="mt-10 flex flex-col items-center gap-3">
-        <Button
-          variant="contained"
-          disabled={direct ? loading || planLoading || !planReady : false}
-          onClick={() => navigate("/book/review")}
-          sx={{
-            bgcolor: "#00ce84",
-            "&:hover": { bgcolor: "#00B97A" },
-            textTransform: "none",
-            fontWeight: 600,
-            px: 6,
-            py: 1.5,
-            borderRadius: "12px",
-          }}
-        >
-          Continue to Review
-        </Button>
+      {/* Right rail (sticky on desktop): hold countdown, live summary and the way forward. */}
+      <aside className="space-y-4 lg:sticky lg:top-24" aria-label="Your summary">
+        {softHold && planReady ? (
+          <HoldTimer expiresAt={softHold.expiresAt} onExpired={handleHoldExpired} />
+        ) : null}
+        {/* Section D: live payment summary. */}
+        <PaymentSummary quote={quote} loading={quoteLoading} />
+        <div className="flex flex-col items-stretch gap-3">
+          <button
+            type="button"
+            disabled={reviewBlocked}
+            style={shortageOnly && !form.dpOffer ? { display: "none" } : undefined}
+            onClick={goToReview}
+            className="lane-btn-primary lane-btn-lg lane-btn-block"
+          >
+            Continue to Review
+          </button>
+          {reviewHint && !(shortageOnly && !form.dpOffer) ? (
+            <p className="lane-meta text-center text-[12px]" data-testid="review-hint">{reviewHint}</p>
+          ) : null}
+        </div>
+      </aside>
+      </div>
+      <DpDialog
+        offer={dpOffer}
+        courseId={form.courseId}
+        courseName={(config?.courses || []).find((c) => String(c.id) === String(form.courseId))?.name}
+        locality={displayLocation(form)}
+        hasDl={form.has_a_DL}
+        licenceType={qualification?.licences?.["4W"]?.status === "ll" ? "LL" : qualification?.licences?.["4W"]?.status === "dl" ? "DL" : null}
+        service={qualification?.service === "CLASSES_ONLY" || qualification?.service === "CLASSES_AND_RTO" ? qualification.service : null}
+        skipPreferences={licenceFirst}
+        twoWheelerLicenseState={form.twoWheelerLicenseState}
+        onClose={() => setDpOffer(null)}
+      />
+      <LeadCaptureSheet
+        open={holdSheetOpen}
+        title="Confirm your details to hold this time"
+        intro="We hold your lesson times for 15 minutes while you finish booking. We just need your name and mobile number."
+        askEmail={false}
+        initialValues={form.customer}
+        onSubmit={handleHoldLeadSubmit}
+        onDismiss={() => setHoldSheetOpen(false)}
+      />
       </div>
     </div>
   );

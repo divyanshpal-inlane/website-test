@@ -48,7 +48,12 @@ import SchedulePage from "./pages/booking/SchedulePage";
 import ReviewPaymentPage from "./pages/booking/ReviewPaymentPage";
 import BookingSuccess from "./pages/booking/BookingSuccess";
 import BookingErrorPage from "./pages/booking/BookingErrorPage";
+import NotInActivationZonePage from "./pages/booking/NotInActivationZonePage";
+import DownPaymentPage from "./pages/booking/DownPaymentPage";
+import CallbackThankYouPage from "./pages/booking/CallbackThankYouPage";
+import BookingChrome from "./components/booking/BookingChrome";
 import ScrollToTop from "./components/ScrollToTop";
+import { startPageTracking } from "./utils/funnelPageTracker";
 
 // Detect GitHub Pages base path
 const BASE_PATH = import.meta.env.VITE_GITHUB_PAGES === 'true' ? '/website-test' : '';
@@ -78,6 +83,14 @@ const Layout2 = () => {
   );
 };
 
+// The /book journey: the usual layout plus what every booking screen shares (floating expert button, exit tracking).
+const BookingLayout = () => (
+  <>
+    <Layout2 />
+    <BookingChrome />
+  </>
+);
+
 const Layout3 = () => {
   return (
     <div className="">
@@ -100,7 +113,7 @@ const router = createBrowserRouter(
     },
     {
       path: "/book",
-      element: <Layout2 />,
+      element: <BookingLayout />,
       children: [
         {
           path: "/book",
@@ -117,6 +130,18 @@ const router = createBrowserRouter(
         {
           path: "/book/success",
           element: <BookingSuccess />,
+        },
+        {
+          path: "/book/down-payment",
+          element: <DownPaymentPage />,
+        },
+        {
+          path: "/book/callback-thanks",
+          element: <CallbackThankYouPage />,
+        },
+        {
+          path: "/book/not-in-area",
+          element: <NotInActivationZonePage />,
         },
         {
           path: "/book/slot-conflict",
@@ -251,6 +276,9 @@ const router = createBrowserRouter(
     basename: BASE_PATH,
   },
 );
+
+// Funnel analytics: one page_viewed event for every page of the website (see utils/funnelPageTracker.js).
+startPageTracking(router, { basename: BASE_PATH });
 
 function App() {
   // Capture attribution on every entry route, not just the landing page —

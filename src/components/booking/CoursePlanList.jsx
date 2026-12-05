@@ -1,5 +1,6 @@
-import { useMemo } from "react";
-import { Loader2, Clock, X } from "lucide-react";
+import { visibleInstructorName } from "../../config/journey";
+import { useMemo, useState } from "react";
+import { ChevronDown, Loader2, Clock, X } from "lucide-react";
 import BookingErrorNotice from "./BookingErrorNotice";
 
 const fmtLesson = (l) =>
@@ -16,6 +17,83 @@ const fmtDay = (date) =>
     month: "short",
   });
 
+/**
+ * The free times for the lesson being changed, grouped by date. Every date is a closed dropdown row (weekday, date, how many
+ * times); the customer opens the ones they want, any number at once. Keyed by the lesson being edited by the parent, so it
+ * starts closed again for the next lesson.
+ */
+function CandidateDates({ dates, lessonNo, onPick }) {
+  const [open, setOpen] = useState(() => new Set());
+  const toggle = (date) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(date)) next.delete(date);
+      else next.add(date);
+      return next;
+    });
+  return (
+    <div className="space-y-2" data-testid="candidate-dates">
+      <p className="lane-eyebrow">Pick a new time for Lesson {lessonNo}</p>
+      <ul className="space-y-2">
+        {dates.map((d) => {
+          const isOpen = open.has(d.date);
+          const panelId = `cand-${lessonNo}-${d.date}`;
+          const outside = d.slots.filter((s) => s.inPreference === false).length;
+          return (
+            <li key={d.date} className="overflow-hidden rounded-[12px] border-[1.5px] border-lane-ink bg-white" data-testid={`candidate-date-${d.date}`}>
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                aria-controls={panelId}
+                onClick={() => toggle(d.date)}
+                data-testid={`candidate-toggle-${d.date}`}
+                className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-lane-lime/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-lane-ink"
+              >
+                <span className="min-w-0">
+                  <span className="block text-[14px] font-extrabold text-lane-ink">{fmtDay(d.date)}</span>
+                  <span className="block text-[12px] text-lane-grey">
+                    {d.slots.length} {d.slots.length === 1 ? "time" : "times"} available
+                    {outside > 0 && outside < d.slots.length ? ` · ${outside} outside your times` : ""}
+                    {outside > 0 && outside === d.slots.length ? " · outside your times" : ""}
+                  </span>
+                </span>
+                <ChevronDown className={`h-5 w-5 shrink-0 text-lane-ink transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+              </button>
+              {isOpen ? (
+                <div id={panelId} role="region" aria-label={`Times on ${fmtDay(d.date)}`} className="border-t-[1.5px] border-lane-ink bg-lane-palelime px-3 py-3" data-testid={`candidate-panel-${d.date}`}>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
+                    {d.slots.map((s) => (
+                      <button
+                        key={`${s.date}|${s.start}`}
+                        type="button"
+                        onClick={() => onPick(lessonNo, s)}
+                        className="flex flex-col items-center justify-center gap-0.5 rounded-[10px] border-[1.5px] border-lane-hairline bg-white px-2 py-2.5 text-[12px] font-semibold text-lane-ink transition hover:border-lane-ink hover:bg-lane-lime/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-lane-ink"
+                      >
+                        <span className="flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                          {s.start}
+                        </span>
+                        {s.inPreference === false ? <span className="text-[10px] font-medium text-[#6B5320]">Outside your times</span> : null}
+                        {/* TEMP-TEST (instructor name in slots) */}
+                        {visibleInstructorName(s.instructorName) && (
+                          <span className="max-w-full truncate text-[10px] font-normal text-lane-grey" title={s.instructorName}>
+                            {s.instructorName}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+// UI-only restyle: same props, state and handlers.
 export default function CoursePlanList({
   lessons,
   loading,
@@ -30,6 +108,10 @@ export default function CoursePlanList({
   onPickCandidate,
   onCancelEdit,
   disableEditLesson = null,
+  // The class scheduler chooses the whole plan, so single lessons are not editable there.
+  editable = true,
+  // Why the plan is not entirely in the customer's preferred times (null in the normal case).
+  notice = null,
 }) {
   const candidateDates = useMemo(() => {
     const seen = [];
@@ -44,10 +126,10 @@ export default function CoursePlanList({
 
   if (loading) {
     return (
-      <section className="rounded-2xl border border-gray-200 bg-white p-6">
-        <h3 className="text-lg font-semibold mb-4">{title || "Your full schedule"}</h3>
-        <div className="flex items-center gap-2 text-gray-500 text-sm">
-          <Loader2 className="h-4 w-4 animate-spin" /> Building your schedule…
+      <section className="lane-card">
+        <h3 className="lane-h3 mb-3">{title || "Your full schedule"}</h3>
+        <div className="flex items-center gap-2 text-[13px] text-lane-grey">
+          <Loader2 className="h-4 w-4 animate-spin text-lane-green" aria-hidden="true" /> Building your schedule…
         </div>
       </section>
     );
@@ -55,8 +137,8 @@ export default function CoursePlanList({
 
   if (error) {
     return (
-      <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6">
-        <h3 className="text-lg font-semibold mb-1">{title || "Your full schedule"}</h3>
+      <section className="lane-card">
+        <h3 className="lane-h3 mb-2">{title || "Your full schedule"}</h3>
         <BookingErrorNotice error={error} />
       </section>
     );
@@ -65,109 +147,93 @@ export default function CoursePlanList({
   if (!lessons || lessons.length === 0) return null;
 
   return (
-    <section className="rounded-2xl border border-[#D9FF7A] bg-[#F7FFE0] p-6">
-      <h3 className="text-lg font-semibold mb-1">{title || "Your full schedule"}</h3>
+    <section className="lane-card">
+      <p className="lane-eyebrow">Your schedule</p>
+      <h3 className="lane-h2 mt-1">{title || "Your full schedule"}</h3>
       {/* TEMP-TEST (instructor name in slots) */}
-      {lessons[0]?.instructorName && (
-        <p className="text-sm font-semibold text-[#0B7A52] mb-1">
+      {visibleInstructorName(lessons[0]?.instructorName) && (
+        <p className="mt-1 text-[13px] font-bold text-lane-ink">
           Trainer: {lessons[0].instructorName}
         </p>
       )}
-      <p className="text-sm text-gray-600 mb-4">
+      <p className="lane-meta mt-2">
         {lessons.length}{slotDurationMinutes ? ` ${slotDurationMinutes}-minute` : ""} lessons with a
-        single trainer. Change any lesson here before you book, or after we hold your spot.
+        single trainer.{" "}
+        {editable
+          ? "Change any lesson here before you book, or after we hold your spot."
+          : "We picked the best trainer and times for your preferences, and we're holding them for you while you finish booking."}
       </p>
-      <ul className="space-y-2">
+      {notice ? (
+        <p role="status" className="lane-note-warn mb-4 mt-3">{notice}</p>
+      ) : null}
+      <ul className="mt-4 space-y-2">
         {lessons.map((l) => {
           const isEditing = editingLesson === l.lesson;
           return (
             <li key={`${l.date}|${l.start_time}`} className="space-y-2">
-              <div className="flex items-center justify-between rounded-xl bg-white px-4 py-2.5 text-sm border border-[#E8F7BE]">
-                <span className="flex items-center gap-3">
-                  <span className="grid place-items-center h-6 w-6 rounded-full bg-gray-900 text-white text-xs font-semibold">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-lane-hairline bg-white px-3 py-2.5">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-lane-ink text-[11px] font-bold text-white">
                     {l.lesson}
                   </span>
-                  <span className="font-medium text-gray-900">
+                  <span className="text-[13px] font-semibold text-lane-ink">
                     Lesson {l.lesson} · {fmtLesson(l)}
                   </span>
                   {/* TEMP-TEST (instructor name in slots) */}
-                  {l.instructorName && (
-                    <span className="text-xs text-gray-500 truncate max-w-[10rem]" title={l.instructorName}>
+                  {visibleInstructorName(l.instructorName) && (
+                    <span className="max-w-[10rem] truncate text-[12px] text-lane-grey" title={l.instructorName}>
                       {l.instructorName}
                     </span>
                   )}
+                  {l.breached ? (
+                    <span className="rounded-full border border-[#F2C14E] bg-[#FFF8E6] px-2 py-0.5 text-[10px] font-semibold text-[#6B5320]">
+                      Outside your preferred times
+                    </span>
+                  ) : null}
                 </span>
-                <span className="flex items-center gap-3">
-                  <span className="font-semibold text-gray-700">
+                <span className="flex shrink-0 items-center gap-2.5">
+                  <span className="text-[13px] font-bold tabular-nums text-lane-ink">
                     {l.start_time} – {l.end_time}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => (isEditing ? onCancelEdit() : onChangeLesson(l.lesson))}
-                    disabled={
-                      candidateLoading ||
-                      loading ||
-                      (disableEditLesson != null && l.lesson === disableEditLesson)
-                    }
-                    className="inline-flex items-center gap-1 rounded-full border border-gray-300 px-3 py-1 text-xs font-semibold text-gray-700 hover:border-[#00ce84] hover:text-[#00ce84] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isEditing ? (
-                      <>
-                        <X className="h-3 w-3" /> Cancel
-                      </>
-                    ) : (
-                      "Change slot"
-                    )}
-                  </button>
+                  {editable ? (
+                    <button
+                      type="button"
+                      onClick={() => (isEditing ? onCancelEdit() : onChangeLesson(l.lesson))}
+                      disabled={
+                        candidateLoading ||
+                        loading ||
+                        (disableEditLesson != null && l.lesson === disableEditLesson)
+                      }
+                      className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-lane-ink bg-white px-3 py-1 text-[11px] font-bold text-lane-ink transition hover:bg-lane-lime/40 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isEditing ? (
+                        <>
+                          <X className="h-3 w-3" aria-hidden="true" /> Cancel
+                        </>
+                      ) : (
+                        "Change"
+                      )}
+                    </button>
+                  ) : null}
                 </span>
               </div>
 
               {isEditing && (
-                <div className="rounded-xl bg-white px-4 py-3 border border-[#00ce84]">
+                <div className="rounded-[14px] border-[1.5px] border-lane-ink bg-lane-palelime px-3 py-3">
                   {candidateLoading ? (
-                    <div className="flex items-center gap-2 text-sm text-gray-500">
-                      <Loader2 className="h-4 w-4 animate-spin" /> Finding other free times for this
+                    <div className="flex items-center gap-2 text-[13px] text-lane-grey">
+                      <Loader2 className="h-4 w-4 animate-spin text-lane-green" aria-hidden="true" /> Finding other free times for this
                       lesson…
                     </div>
                   ) : candidateError ? (
                     <BookingErrorNotice error={candidateError} />
                   ) : candidateDates.length === 0 ? (
-                    <p className="text-sm text-gray-600">
+                    <p className="text-[13px] text-lane-slate">
                       There are no other free times for this lesson right now. Please try again
                       shortly.
                     </p>
                   ) : (
-                    <div className="space-y-3">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                        Pick a new time for Lesson {editingLesson}
-                      </p>
-                      {candidateDates.map((d) => (
-                        <div key={d.date}>
-                          <p className="text-xs font-medium text-gray-700 mb-1.5">{fmtDay(d.date)}</p>
-                          <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-2">
-                            {d.slots.map((s) => (
-                              <button
-                                key={`${s.date}|${s.start}`}
-                                type="button"
-                                onClick={() => onPickCandidate(editingLesson, s)}
-                                className="rounded-lg border border-gray-300 px-2 py-2 flex flex-col items-center justify-center gap-0.5 text-sm font-medium text-gray-700 hover:border-[#00ce84] hover:text-[#00ce84] transition-all"
-                              >
-                                <span className="flex items-center gap-1">
-                                  <Clock className="h-3.5 w-3.5" />
-                                  {s.start}
-                                </span>
-                                {/* TEMP-TEST (instructor name in slots) */}
-                                {s.instructorName && (
-                                  <span className="text-[10px] font-normal text-gray-500 truncate max-w-full" title={s.instructorName}>
-                                    {s.instructorName}
-                                  </span>
-                                )}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    <CandidateDates key={editingLesson} dates={candidateDates} lessonNo={editingLesson} onPick={onPickCandidate} />
                   )}
                 </div>
               )}

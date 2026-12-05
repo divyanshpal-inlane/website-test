@@ -13,7 +13,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import styled from "styled-components";
 import { motion, useAnimation, useScroll } from "framer-motion";
-import { MapPin, Rocket, Headset } from "lucide-react";
+import { MapPin, Rocket, Headset, ShieldCheck } from "lucide-react";
 import RoadSVG from "../components/SVGs/RoadSVG";
 import RoadSvg_Sm from "../components/SVGs/RoadSvg_Mobile";
 import { Link } from "react-router-dom";
@@ -23,6 +23,7 @@ import LetsChatModal from "../components/LetsChatModal";
 import heroStripReviews from "../data/heroStripReviews";
 import { captureUTMsOnLoad } from "../utils/utmTracking";
 import { trackFunnelEvent } from "../utils/funnelTracking";
+import HomepageLocationSearch from "../components/booking/HomepageLocationSearch";
 
 const baseUrl = import.meta.env.BASE_URL || '/';
 
@@ -67,9 +68,9 @@ const StripRow = styled.div`
 `;
 
 const stats = [
-  { value: 4000, label: "Confident Learners" },
-  { value: 37000, label: "Hours on road" },
-  { value: 60, label: "Vetted Instructors" },
+  { value: 5500, label: "Confident Learners" },
+  { value: 50000, label: "Hours on road" },
+  { value: 90, label: "Vetted Instructors" },
   { value: null, staticLabel: "4.7 ★", label: "star rated" },
 ];
 
@@ -191,6 +192,14 @@ const LandingPage = () => {
 
       {/* ============ HERO ============ */}
       <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 sm:pt-14 md:pt-16 text-center">
+        <p
+          className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#E3E0CC] bg-white px-4 py-1.5
+                     font-['Bricolage_Grotesque'] text-[12px] font-semibold text-[#3C4856] sm:mb-5 sm:text-[14px]"
+          data-testid="hero-trust-line"
+        >
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#00CE84]" aria-hidden="true" />
+          Govt. licensed driving school <span aria-hidden="true">·</span> 4.7★ on Google
+        </p>
         <h1 className="font-['Bricolage_Grotesque'] font-bold text-[#3C4856] leading-tight text-[28px] sm:text-[42px] md:text-[52px] lg:text-[56px]">
           Bengaluru, Come Learn to
         </h1>
@@ -215,64 +224,9 @@ const LandingPage = () => {
           platform.
         </p>
 
-        {/* ---------- HERO CTA BUTTONS ---------- */}
-        <div className="mt-10 flex flex-col items-center justify-center gap-5">
-          {/* Primary CTA: Book Driving Lessons */}
-          <Link
-            to="/book"
-            className="group relative flex items-center justify-center gap-2
-                       overflow-hidden rounded-full
-                       border-[3px] border-white
-                       bg-gradient-to-b from-[#00CE84] to-[#00BC78]
-                       shadow-[0_10px_28px_rgba(0,206,132,0.28)]
-                       transition-all duration-300 hover:scale-[1.02]
-                       h-[48px] w-full max-w-[280px] px-6
-                       sm:h-[52px] sm:w-auto
-                       whitespace-nowrap"
-          >
-            <MapPin color="#FFFFFF" size={18} strokeWidth={2.2} />
-            <span className="font-['Bricolage_Grotesque'] font-bold text-white text-[15px] sm:text-[16px]">
-              Book Driving Lessons
-            </span>
-          </Link>
-
-          {/* Secondary CTAs: Explore Courses + Talk to an expert */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-            <Link
-              to="/courses"
-              className="flex items-center justify-center gap-2 rounded-full
-                         bg-white shadow-[0_10px_28px_rgba(0,0,0,0.1)]
-                         transition-all duration-300 hover:scale-[1.02]
-                         h-[48px] w-full max-w-[240px] px-6
-                         sm:h-[52px] sm:w-auto
-                         whitespace-nowrap"
-            >
-              <Rocket className="w-[18px] h-[18px] text-black" strokeWidth={2.2} />
-              <span className="font-['Bricolage_Grotesque'] font-bold text-black text-[15px] sm:text-[16px]">
-                Explore Courses
-              </span>
-            </Link>
-            <Link
-              to="/signup"
-              onClick={() =>
-                void trackFunnelEvent("expert_contact_requested", {
-                  cta_location: "hero",
-                  page_type: "home",
-                })
-              }
-              className="flex items-center justify-center gap-2 rounded-full
-                         bg-white shadow-[0_10px_28px_rgba(0,0,0,0.1)]
-                         transition-all duration-300 hover:scale-[1.02]
-                         h-[48px] w-full max-w-[240px] px-6
-                         sm:h-[52px] sm:w-auto
-                         whitespace-nowrap"
-            >
-              <Headset className="w-5 h-5 text-black" strokeWidth={2.2} />
-              <span className="font-['Bricolage_Grotesque'] font-bold text-black text-[15px] sm:text-[16px]">
-                Talk to an expert
-              </span>
-            </Link>
-          </div>
+        {/* ---------- HERO: location input + "Check available slots" + "Talk to an expert" (one component) ---------- */}
+        <div className="mt-8 sm:mt-10">
+          <HomepageLocationSearch />
         </div>
       </div>
 

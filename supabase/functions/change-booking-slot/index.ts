@@ -21,7 +21,9 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse, BookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
+import { loadUiFlags, nameIfShown } from "../_shared/uiFlags.ts";
 import { fetchInstructorById } from "../_shared/queries.ts";
+import { fetchLiveSoftHolds, softHoldsToBlocks } from "../_shared/slotHolds.ts";
 import { readBookingFlowConfig } from "../_shared/config.ts";
 import {
   buildInstructorFreeGrid,
@@ -80,6 +82,7 @@ serve(async (req) => {
 
   try {
     const client = serviceClient();
+    const uiFlags = await loadUiFlags(client);
 
     const { data: settingRow } = await client
       .from("app_settings")
@@ -222,6 +225,22 @@ serve(async (req) => {
       }
     }
 
+    // Phase 3: a live soft hold of another customer on this instructor is busy
+    // time, so it is never offered as a reschedule target. Fail closed: if holds
+    // cannot be read, refuse to offer any slot rather than offer a held one.
+    let liveHolds;
+    try {
+      liveHolds = await fetchLiveSoftHolds(client, dateFrom, dateTo, null);
+    } catch (e) {
+      console.error("change-booking-slot: soft holds failed", e);
+      throw new BookingError(500, "service_unavailable", "We couldn't check availability right now. Please try again in a moment.");
+    }
+    blocks.push(
+      ...softHoldsToBlocks(
+        liveHolds.filter((h) => String(h.instructor_id) === String(scheduleRow.instructor_id)),
+      ),
+    );
+
     const input = {
       instructors: [instructor],
       learnerArea: String(booking.area_name),
@@ -292,7 +311,7 @@ serve(async (req) => {
             start_time: minutesToTime(m),
             end_time: minutesToTime(m + duration),
             // TEMP-TEST (instructor name in slots)
-            instructorName: instructor.name ?? null,
+            instructorName: nameIfShown(uiFlags, instructor.name),
           });
         }
       }
@@ -411,7 +430,7 @@ serve(async (req) => {
       end_time: rpcOut.end_time ?? minutesToTime(newStartMinute + duration),
       // TEMP-TEST (instructor name in slots) — attached at response time only;
       // booking.selected_slots stays free of display fields.
-      heldSlots: rebuiltSelected.map((l) => ({ ...l, instructorName: instructor.name ?? null })),
+      heldSlots: rebuiltSelected.map((l) => ({ ...l, instructorName: nameIfShown(uiFlags, instructor.name) })),
     });
   } catch (error) {
     return errorResponse(error);

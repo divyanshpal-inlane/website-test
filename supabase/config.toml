@@ -399,6 +399,9 @@ verify_jwt = false
 [functions.create-booking]
 verify_jwt = false
 
+[functions.slot-hold]
+verify_jwt = false
+
 [functions.confirm-booking]
 verify_jwt = false
 
@@ -425,10 +428,18 @@ verify_jwt = false
 # so JWT verification is disabled. They enforce their own gates: a strict
 # per-event property allowlist, a client-allowed event list, idempotency keys
 # and layered rate limits. No service-role credential ever reaches the browser.
+[functions.lead-draft-sync]
+verify_jwt = false
+
 [functions.track-event]
 verify_jwt = false
 
 [functions.capture-lead]
+verify_jwt = false
+
+# Phase 2 gated pricing: price-unlock lead capture. Public by design (anonymous
+# visitors unlock prices). Delivers to NO downstream destination.
+[functions.price-unlock-capture]
 verify_jwt = false
 
 # Admin-only ops endpoint (called from the hosted app's logged-in Schedule
@@ -459,3 +470,21 @@ enabled = true
 # JSON string passed through to pg-delta SQL formatting.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":80,\"commaStyle\":\"trailing\"}"
 
+
+[functions.priority-hold]
+verify_jwt = false
+
+[functions.funnel-entry-capture]
+verify_jwt = false
+
+[functions.funnel-abandoned-leads]
+verify_jwt = false
+
+[functions.rto-quote]
+verify_jwt = false
+
+[functions.funnel-outbox-retry]
+verify_jwt = false
+
+[functions.request-callback]
+verify_jwt = false

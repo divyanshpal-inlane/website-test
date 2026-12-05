@@ -11,9 +11,29 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse, BookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
+import { loadUiFlags, nameIfShown } from "../_shared/uiFlags.ts";
 import { fetchAllScheduleWindow, fetchServiceZones, fetchActiveAreas, fetchInstructorRoster } from "../_shared/queries.ts";
+import {
+  assertHoldMatchesPlan,
+  checkHoldForConversion,
+  fetchHoldRows,
+  findHoldConflicts,
+  holdBelongsToLead,
+  resolveSessionLead,
+  fetchLiveSoftHolds,
+  isUuid,
+  markHoldConverted,
+  releaseOtherSoftHolds,
+  softHoldsToBlocks,
+  type SoftHoldRow,
+} from "../_shared/slotHolds.ts";
 import { readBookingFlowConfig } from "../_shared/config.ts";
 import { resolveServiceability } from "../_shared/serviceability.ts";
+import { whiteZoneVerdict } from "../_shared/whiteZone.ts";
+import { loadRtoCatalogue } from "../_shared/rtoCatalogue.ts";
+import { normalizeLearnerPrefs, type LearnerPrefs } from "../_shared/learnerWindows.ts";
+import { LEARNER_HORIZON_DAYS } from "../_shared/learnerWindowScheduler.ts";
+import { caseTypeFor, includesClasses, legacyLicenceFields, normalizeQualification, resolveRto, schedulesClassesNow, validateSelection, type Line as RtoLine, type Qualification } from "../_shared/rtoEngine.ts";
 import {
   computeBookingAmounts,
   splitInstallment,
@@ -43,6 +63,14 @@ import {
   rtoOnlyEnrollmentRow,
 } from "../_shared/webRecords.ts";
 import { captureLead } from "../_shared/funnelEvents.ts";
+import { licenceTypeFromQualification } from "../_shared/licenceFlow.ts";
+import { normalizeTwoWheelerAnswer } from "../_shared/twoWheelerAnswer.ts";
+import { readClassSchedulerSettings, windowDaysForHeldPlan } from "../_shared/classSchedulerFunnel.ts";
+import {
+  PRICING_EXPERIMENT_SETTING_KEY,
+  readPricingExperimentConfig,
+  resolvePricingAccess,
+} from "../_shared/priceGate.ts";
 import {
   addDaysISO,
   dateToWeekdayLower,
@@ -75,13 +103,27 @@ interface SlotInput {
 
 interface CreateBookingRequest {
   idempotencyKey?: string;
+  /** "Do you have a 2W LL/DL?" (+ "same state?"): { has, sameState }. A 2W fact, never mixed into the 4W fields. */
+  twoWheelerAnswer?: unknown;
   areaId?: string;
   courseId?: string;
   // What the customer is buying: classes_only | course_rto (default) | rto_only.
   // rto_only -> RTO paperwork only (no course, no schedules, no enrollment).
   caseType?: string;
+  /** New service-selection flow: what the customer needs and the licence they hold. Verified and priced server-side. */
+  qualification?: unknown;
+  /** "learner_v3": the learner's onboarding preferences the held plan was built from (kept on the booking). */
+  learnerPrefs?: unknown;
+  /** Optional RTO services the customer picked (service codes). Mandatory ones are added by the server. */
+  rtoSelected?: unknown;
+  /** Book class slots even though the customer holds no 4W DL (set by the server for every journey with classes). */
+  scheduleNow?: boolean;
   customer?: CustomerInput;
   has_a_DL?: boolean;
+  /** Phase 2 gated pricing: the funnel session and its unlock proof. */
+  client_session_id?: string;
+  price_unlock_proof?: string;
+  supports_price_gate?: boolean;
   twoWheelerLicenseState?: string | null;
   // "Is your 2W licence from Karnataka?" — only asked of learners without a
   // 4W licence who hold a 2W LL/DL. False folds into
@@ -105,9 +147,13 @@ interface CreateBookingRequest {
   // attribution. Both are optional: instrumentation must never block a booking.
   client_session_id?: string | null;
   attribution?: Record<string, unknown> | null;
+  // Phase 3 soft hold: the group id returned by get-booking-slots (softHold).
+  softHoldGroup?: string | null;
   // Preferred slots flow: start date and ranked preferred times (1-3)
   startDate?: string;
   preferredTimes?: string[];
+  /** "class_v2": book exactly the plan the class scheduler held (see get-booking-slots). */
+  scheduler?: string;
 }
 
 function toMinutes(time: string): number {
@@ -137,6 +183,7 @@ interface RefreshState {
 async function loadRefreshState(
   client: ReturnType<typeof serviceClient>,
   dateStarts: string[],
+  ownSessionId: string | null = null,
 ): Promise<RefreshState> {
   // Throws on a PostgREST error - a failed select used to resolve to an empty
   // roster, which looks identical to "no instructor is available".
@@ -146,10 +193,13 @@ async function loadRefreshState(
   const dateTo = dateStarts[dateStarts.length - 1];
 
   const scheduleRows = await fetchAllScheduleWindow(client, dateFrom, dateTo);
+  // Other customers' live soft holds are busy time. The caller's own holds are
+  // left out so the plan it re-computes is the same plan it held.
+  const liveHolds = await fetchLiveSoftHolds(client, dateFrom, dateTo, ownSessionId);
 
   return {
     instructors: parseInstructors(instructorRows as Record<string, unknown>[] | null),
-    blocks: (scheduleRows || []).map((r) => ({
+    blocks: [...(scheduleRows || []).map((r) => ({
       instructorId: String(r.instructor_id),
       date: String(r.date),
       startMinute: toMinutes(String(r.start_time)),
@@ -157,8 +207,14 @@ async function loadRefreshState(
       status: String(r.status),
       bookingCreatedAt: (r.booking as { created_at?: string } | null)?.created_at ?? null,
       ownerBookingId: r.booking_id == null ? null : String(r.booking_id),
-    })),
+    })), ...softHoldsToBlocks(liveHolds)],
   };
+}
+
+/** The learner's own answer about a four-wheeler licence, from the service selection (null when none was asked). */
+function fourWheelerLicenceStatus(q: { licences?: Record<string, { status?: string } | undefined> } | null | undefined): "dl" | "ll" | "none" | null {
+  const s = q?.licences?.["4W"]?.status;
+  return s === "dl" || s === "ll" || s === "none" ? s : null;
 }
 
 serve(async (req) => {
@@ -197,6 +253,36 @@ serve(async (req) => {
     const body = (await req.json()) as CreateBookingRequest;
 
     // ---------------------------------------------------------------------------
+    // 0. Service selection (Classes only / Classes + RTO / RTO only). When the request carries a qualification the
+    // SERVER decides the licence facts, the case type, the mandatory services and every price; whatever the browser
+    // sent for those is overwritten. Requests without one take the original path unchanged.
+    // ---------------------------------------------------------------------------
+    let rtoPlan: { q: Qualification; lines: RtoLine[]; caseType: string } | null = null;
+    const twoWheelerAnswer = normalizeTwoWheelerAnswer(body.twoWheelerAnswer);
+    if (!twoWheelerAnswer.ok) throw new BookingError(422, "validation_error", twoWheelerAnswer.message);
+    if (body.qualification !== undefined && body.qualification !== null) {
+      const q = normalizeQualification(body.qualification);
+      if (!q.ok) throw new BookingError(422, q.code, q.message);
+      const { rows, rules } = await loadRtoCatalogue(client);
+      const picks = Array.isArray(body.rtoSelected) ? body.rtoSelected.filter((x): x is string => typeof x === "string").slice(0, 20) : [];
+      const resolved = resolveRto(q.value, picks, rows, rules);
+      const ok = validateSelection(resolved);
+      if (!ok.ok) throw new BookingError(422, ok.code, ok.message);
+      const legacy = legacyLicenceFields(q.value);
+      const derivedCase = caseTypeFor(q.value, resolved);
+      body.has_a_DL = legacy.has_a_DL;
+      body.twoWheelerLicenseState = legacy.twoWheelerLicenseState;
+      body.kaLicence = legacy.kaLicence;
+      body.caseType = derivedCase;
+      // No licence = no classes yet: the learner's licence is made first (LL -> DL pipeline), then classes are scheduled.
+      body.scheduleNow = schedulesClassesNow(q.value);
+      if (!includesClasses(q.value)) body.courseId = undefined;
+      rtoPlan = { q: q.value, lines: resolved.lines, caseType: derivedCase };
+    }
+    // Class slots are booked for anyone whose journey includes classes (the learner's own licence facts stay truthful).
+    const wantsSlots = Boolean(body.has_a_DL || (rtoPlan !== null && body.scheduleNow === true));
+
+    // ---------------------------------------------------------------------------
     // 1. Request sanity
     // ---------------------------------------------------------------------------
     const idempotencyKey =
@@ -223,6 +309,35 @@ serve(async (req) => {
         "validation_error",
         "Missing learner licence status.",
       );
+    }
+
+    // Phase 2 gated pricing. The booking response carries the amount, so a
+    // session the gate applies to that has not captured a lead may not
+    // create a booking. This is a no-op while app_settings.pricing_experiment is
+    // disabled (the default), so the existing booking flow is unchanged.
+    {
+      const { data: experimentRow } = await client
+        .from("app_settings")
+        .select("value")
+        .eq("key", PRICING_EXPERIMENT_SETTING_KEY)
+        .maybeSingle();
+      const experiment = readPricingExperimentConfig(experimentRow?.value);
+      if (experiment.enabled) {
+        const access = await resolvePricingAccess(client as never, {
+          config: experiment,
+          clientSessionId: body.client_session_id,
+          unlockProof: body.price_unlock_proof,
+          secret: Deno.env.get("PRICE_UNLOCK_SECRET") ?? null,
+          clientSupportsGate: body.supports_price_gate,
+        });
+        if (access.locked) {
+          throw new BookingError(
+            403,
+            "price_locked",
+            "Unlock course pricing to continue.",
+          );
+        }
+      }
     }
 
     const twoWheelerState = body.twoWheelerLicenseState == null
@@ -327,6 +442,60 @@ serve(async (req) => {
     }
 
     // ---------------------------------------------------------------------------
+    // 2b. Soft hold (Phase 3). When the customer held a plan on the schedule
+    // step, the hold must still be live and belong to THIS session. Checked before
+    // any write; the plan is matched to it further down.
+    // ---------------------------------------------------------------------------
+    // The learner's own preferences (start date, comfortable windows, two-hour days): checked and remembered.
+    let learnerPrefs: LearnerPrefs | null = null;
+    if (wantsSlots && body.scheduler === "learner_v3" && body.learnerPrefs !== undefined && body.learnerPrefs !== null) {
+      const parsedPrefs = normalizeLearnerPrefs(body.learnerPrefs, "0000-01-01");
+      if (!parsedPrefs.ok) throw new BookingError(422, "validation_error", parsedPrefs.message);
+      learnerPrefs = parsedPrefs.value;
+    }
+    // Both schedulers ("class_v2" and the learner-preference "learner_v3") hold a whole plan that is booked as held.
+    const isClassScheduler = body.scheduler === "class_v2" || body.scheduler === "learner_v3";
+    // Class scheduler (v2) settings: kill switch and how far a held plan may run past the date picker.
+    let schedulerSettings = readClassSchedulerSettings(null, config.booking_days_ahead);
+    if (isClassScheduler) {
+      const { data: schedulerSetting } = await client
+        .from("app_settings")
+        .select("value")
+        .eq("key", "class_scheduler")
+        .maybeSingle();
+      schedulerSettings = readClassSchedulerSettings(schedulerSetting?.value, config.booking_days_ahead);
+      // A held learner_v3 plan may run up to two months past a start date that is itself up to 90 days away.
+      if (body.scheduler === "learner_v3") schedulerSettings = { ...schedulerSettings, horizonDays: Math.max(schedulerSettings.horizonDays, LEARNER_HORIZON_DAYS) };
+    }
+    let softHoldContext: { holdGroup: string; sessionId: string; lessons: SoftHoldRow[] } | null = null;
+    if (body.softHoldGroup !== undefined && body.softHoldGroup !== null && body.softHoldGroup !== "") {
+      const holdGroup = String(body.softHoldGroup);
+      const sessionId = body.client_session_id ?? null;
+      if (!isUuid(holdGroup)) {
+        throw new BookingError(422, "validation_error", "Your held lesson times are invalid. Please pick your times again.");
+      }
+      if (!isUuid(sessionId)) {
+        throw new BookingError(409, "hold_invalid", "We couldn't find your held lesson times. Please pick your times again.");
+      }
+      const holdRows = await fetchHoldRows(client, holdGroup, sessionId);
+      const holdCheck = checkHoldForConversion(holdRows, { holdGroup, sessionId, now: new Date() });
+      if (!holdCheck.ok) {
+        throw new BookingError(409, holdCheck.code, holdCheck.message);
+      }
+      // The hold must belong to the lead this session is on now. A lead change
+      // since the hold (e.g. re-captured under other details) invalidates it.
+      const currentLeadId = await resolveSessionLead(client, sessionId);
+      if (!holdBelongsToLead(holdCheck.lessons, currentLeadId)) {
+        throw new BookingError(
+          409,
+          "hold_invalid",
+          "These lesson times were held for different details. Please pick your times again.",
+        );
+      }
+      softHoldContext = { holdGroup, sessionId, lessons: holdCheck.lessons };
+    }
+
+    // ---------------------------------------------------------------------------
     // 3. Customer + area
     // ---------------------------------------------------------------------------
     const customer = body.customer ?? ({} as CustomerInput);
@@ -395,7 +564,11 @@ serve(async (req) => {
     // Area resolution: authoritative location path OR client-supplied areaId.
     let area: { id: string | null; name: string } | null = null;
     let locationEligibleInstructors: InstructorLike[] | null = null;
-    if (locLat != null && locLng != null) {
+    if (rtoPlan && isRtoOnly && locLat == null && !body.areaId) {
+      // RTO services only: no instructor, no slot and no class booking, so no location is needed (the booking row
+      // still records that none was given).
+      area = { id: null, name: "RTO services (no location)" };
+    } else if (locLat != null && locLng != null) {
       const [zones, activeAreas, instructorRows] = await Promise.all([
         fetchServiceZones(client),
         fetchActiveAreas(client),
@@ -410,22 +583,34 @@ serve(async (req) => {
         areas: activeAreas,
         fallbackLabel: locationName,
       });
-      if (!result.serviceable || !result.areaLabel) {
+      // "No, not yet" learners go to the LL/DL pipeline and do not need an instructor to be booked now, so a point
+      // inside the white (activation) zone is enough for them even when no instructor covers it yet.
+      const whiteZoneOnly =
+        (!result.serviceable || !result.areaLabel) &&
+        body.has_a_DL === false &&
+        !wantsSlots && // a journey with classes needs a real instructor: the activation zone alone is not enough
+        (await whiteZoneVerdict(client, locLat, locLng)) === true;
+      if (whiteZoneOnly) {
+        area = { id: null, name: (locationName && String(locationName).trim()) || "Activation zone" };
+        locationEligibleInstructors = [];
+      } else if (!result.serviceable || !result.areaLabel) {
         throw new BookingError(
           422,
           "location_not_serviceable",
           "We can't book this course at that location yet. Try another nearby location or get in touch.",
         );
       }
-      if (body.areaId && result.areaId && String(body.areaId) !== result.areaId) {
+      if (!whiteZoneOnly && body.areaId && result.areaId && String(body.areaId) !== result.areaId) {
         throw new BookingError(
           422,
           "location_area_mismatch",
           "The selected area doesn't match your location. Please re-check your area or location.",
         );
       }
-      area = { id: result.areaId, name: result.areaLabel };
-      locationEligibleInstructors = result.eligibleInstructors;
+      if (!whiteZoneOnly) {
+        area = { id: result.areaId, name: result.areaLabel as string };
+        locationEligibleInstructors = result.eligibleInstructors;
+      }
     } else {
       const { data: areaRow } = await client
         .from("Serviceable_Areas")
@@ -498,14 +683,19 @@ serve(async (req) => {
     // ---------------------------------------------------------------------------
     // 5. Add-ons (+ "included in course" handling, e.g. RTO Assistance)
     // ---------------------------------------------------------------------------
-    const addonIds = Array.isArray(body.addonIds)
-      ? [...new Set(body.addonIds.map((a) => String(a)))]
-      : [];
+    // With a qualification the add-ons are exactly the server's lines (a service already included in a bundle is not bought twice).
+    const addonIds = rtoPlan
+      ? rtoPlan.lines.filter((l) => !l.includedIn).map((l) => l.addonId)
+      : Array.isArray(body.addonIds)
+        ? [...new Set(body.addonIds.map((a) => String(a)))]
+        : [];
     let addons: Array<{ id: string; code: string; name: string; price: number }> = [];
     let includedAddonIds = new Set<string>();
     const RTO_CODE_PREFIX = "rto_";
 
-    if (addonIds.length > 0) {
+    if (rtoPlan) {
+      addons = rtoPlan.lines.filter((l) => !l.includedIn).map((l) => ({ id: l.addonId, code: l.code, name: l.name, price: l.price }));
+    } else if (addonIds.length > 0) {
       const { data: addonRows } = await client
         .from("booking_addons")
         .select("id, code, name, price")
@@ -594,19 +784,19 @@ serve(async (req) => {
         ? body.selectedSlots[0]
         : body.firstSlot;
     const usingPreferredTimes =
-      body.has_a_DL &&
+      wantsSlots &&
       !isRtoOnly &&
       body.startDate &&
       Array.isArray(body.preferredTimes) &&
       body.preferredTimes.length > 0;
 
     const learnerWillSelfSchedule =
-      !isRtoOnly && Boolean(body.has_a_DL && ((firstSlotRaw ?? hasExplicitSlots) || usingPreferredTimes));
+      !isRtoOnly && Boolean(wantsSlots && ((firstSlotRaw ?? hasExplicitSlots) || usingPreferredTimes));
 
     // Validate the picked first lesson BEFORE any write. These checks need only
     // the request + config, so a bad slot must never leave a Learner / booking /
     // enrollment row behind (no scheduled janitor runs in prod to tidy them up).
-    if (body.has_a_DL && !isRtoOnly && !usingPreferredTimes) {
+    if (wantsSlots && !isRtoOnly && !usingPreferredTimes) {
       if (!firstSlotRaw || !isValidDateISO(String(firstSlotRaw.date)) || !isValidTime(String(firstSlotRaw.start))) {
         throw new BookingError(422, "validation_error", "Pick a first-lesson time to continue.");
       }
@@ -618,7 +808,12 @@ serve(async (req) => {
         );
       }
       const preTomorrow = addDaysISO(istTodayISO(), 1);
-      const preLast = addDaysISO(preTomorrow, config.booking_days_ahead - 1);
+      // A held class-scheduler plan may run past the customer's date picker, up to the scheduler's horizon.
+      const preWindowDays =
+        isClassScheduler && schedulerSettings.enabled && softHoldContext
+          ? schedulerSettings.horizonDays
+          : config.booking_days_ahead;
+      const preLast = addDaysISO(preTomorrow, preWindowDays - 1);
       const preGrid = new Set(candidateStartMinutes(config));
       const preDate = String(firstSlotRaw.date);
       if (preDate < preTomorrow || preDate > preLast || !preGrid.has(timeToMinutes(String(firstSlotRaw.start)))) {
@@ -761,6 +956,8 @@ serve(async (req) => {
               ? { course_id: null, course_name: null, course_price: 0 }
               : { course_id: courseId, course_name: courseName, course_price: coursePrice }),
             has_a_DL: body.has_a_DL,
+            ...(rtoPlan && !isRtoOnly && licenceTypeFromQualification(rtoPlan.q) ? { licence_type: licenceTypeFromQualification(rtoPlan.q) } : {}),
+            ...(twoWheelerAnswer.value ? { two_wheeler_answer: twoWheelerAnswer.value } : {}),
             two_wheeler_license_state: twoWheelerState,
             two_wheeler_licence_in_ka: kaLicence,
             female_instructor_preference: Boolean(body.femaleInstructorPreference),
@@ -775,6 +972,14 @@ serve(async (req) => {
             selected_slots: [],
             status: "created",
             addon_ids: addonIds.length > 0 ? addonIds : null,
+            ...(learnerPrefs ? { learner_preferences: learnerPrefs } : {}),
+            ...(rtoPlan
+              ? {
+                  service_requirement: rtoPlan.q.service,
+                  qualification: rtoPlan.q,
+                  rto_lines: rtoPlan.lines.map((l) => ({ code: l.code, name: l.name, vehicle: l.vehicle, price: l.price, mandatory: l.mandatory, includedIn: l.includedIn })),
+                }
+              : {}),
           },
         ])
         .select("id")
@@ -782,6 +987,22 @@ serve(async (req) => {
       if (bookingError) throw bookingError;
       bookingId = String(bookingRow.id);
       writtenBookingId = bookingId;
+      // The learner app's onboarding asks for the same three things, so what they told us here pre-fills it.
+      // (The 7x7 grid is NOT written to schedule_preferences: that table's presence tells the learner app the
+      // onboarding is finished and would skip its pickup-location and licence steps.)
+      if (learnerPrefs) {
+        const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const { error: prefError } = await client
+          .from("Learner")
+          .update({
+            preferred_start_date: learnerPrefs.startDate,
+            prefers_two_hour_classes: learnerPrefs.twoHourDays.length > 0,
+            // Monday first, like the learner app's day buttons ("Mon, Wed").
+            two_hour_days: learnerPrefs.twoHourDays.length > 0 ? [1, 2, 3, 4, 5, 6, 0].filter((d) => learnerPrefs!.twoHourDays.includes(d)).map((d) => SHORT[d]).join(", ") : null,
+          })
+          .eq("id", learnerId);
+        if (prefError) console.error("create-booking: learner preference update failed", prefError.message);
+      }
     } catch (e: unknown) {
       // Unique violation on idempotency_key → fetch existing and replay
       const isUniqueViolation =
@@ -856,6 +1077,9 @@ serve(async (req) => {
             // and never nag pre-existing/admin-created ones (migration
             // 20261012120000_enrollment_funnel_source.sql).
             acquired_via_funnel: true,
+            // The 4-wheeler licence the learner said they hold (dl | ll | none). The learner app picks step 3 of the funnel
+            // onboarding from it (upload DL / upload LL / fill the LL application); NULL = the old behaviour (has_a_DL).
+            ...(fourWheelerLicenceStatus(rtoPlan?.q) ? { funnel_licence_status: fourWheelerLicenceStatus(rtoPlan?.q) } : {}),
             // Same licence-requirement fields Learner Management stores for a
             // Sales-sold "RTO + classes" enrollment (derived from the add-ons).
             ...(licenceRequirementsFromAddons(addons.map((a) => a.code)) ?? {}),
@@ -934,7 +1158,7 @@ serve(async (req) => {
     let heldSlots: Array<{ lesson: number; scheduleId: number; date: string; start_time: string; end_time: string; instructorName?: string | null }> = [];
     const finalSelectedSlots: Array<{ lesson: number; date: string; start_time: string; end_time: string }> = [];
 
-    if (body.has_a_DL && !isRtoOnly) {
+    if (wantsSlots && !isRtoOnly) {
       // Preferred-times requests deliberately carry no single first lesson: the
       // engine derives one from the ranked preferences in branch C below. Only
       // the explicit-first-slot / edited-plan paths need `firstSlotRaw` here.
@@ -978,9 +1202,34 @@ serve(async (req) => {
         }
       }
 
+      // Class scheduler (v2): the held plan may run past the customer's date picker (the scheduler reads up to
+      // class_scheduler.horizon_days). The booking window stretches to cover exactly the held lessons, never
+      // beyond that horizon. Every other request keeps the picker window.
+      let windowDays = config.booking_days_ahead;
+      if (isClassScheduler && schedulerSettings.enabled && softHoldContext) {
+        const held = windowDaysForHeldPlan({
+          dateFrom,
+          dateTo,
+          bookingDaysAhead: config.booking_days_ahead,
+          horizonDays: schedulerSettings.horizonDays,
+          heldDates: softHoldContext.lessons.map((r) => String(r.date)),
+        });
+        if (!held.ok) {
+          throw new BookingError(
+            409,
+            "slot_conflict",
+            "Your held schedule is outside the bookable range. Please go back and pick your times again.",
+          );
+        }
+        windowDays = held.days;
+      }
       const dateStarts: string[] = [];
-      for (let i = 0; i < config.booking_days_ahead; i++) dateStarts.push(addDaysISO(dateFrom, i));
-      const { instructors, blocks } = await loadRefreshState(client, dateStarts);
+      for (let i = 0; i < windowDays; i++) dateStarts.push(addDaysISO(dateFrom, i));
+      const { instructors, blocks } = await loadRefreshState(
+        client,
+        dateStarts,
+        isUuid(body.client_session_id) ? body.client_session_id : null,
+      );
       // Location mode: scope the engine to the polygon-eligible instructors
       // derived at reservation time (same set the slots grid used).
       const planInstructors = locationEligibleInstructors ?? instructors;
@@ -1009,7 +1258,55 @@ serve(async (req) => {
       let planLessons: Array<{ lesson: number; date: string; day: string; start_time: string; end_time: string }> = [];
       let slotsToReserve: Array<{ date: string; start_time: string; end_time: string; instructor_id: string }> = [];
 
-      if (hasExplicitSlots) {
+      // Class scheduler (v2): the held plan IS the schedule. The scheduler chose the instructor and the
+      // lessons and held them in one step, so nothing is re-planned here. Every check below (complete
+      // course, one instructor, reservation batch, learner-wide rule, the reservation RPC, hold
+      // conflicts) still runs on these lessons. The old website never sends `scheduler`.
+      const useClassScheduler = isClassScheduler && schedulerSettings.enabled;
+
+      if (useClassScheduler) {
+        if (!softHoldContext) {
+          throw new BookingError(
+            409,
+            "hold_invalid",
+            "Your lesson times are no longer held. Please go back and pick your times again.",
+          );
+        }
+        const heldRows = [...softHoldContext.lessons].sort((a, b) => a.lesson - b.lesson);
+        const heldInstructor = String(heldRows[0]?.instructor_id ?? "");
+        if (
+          heldRows.length !== courseTotalLessons ||
+          !heldInstructor ||
+          heldRows.some((r) => String(r.instructor_id) !== heldInstructor)
+        ) {
+          throw new BookingError(
+            409,
+            "slot_conflict",
+            "Your held schedule is incomplete. Please go back and pick your times again.",
+          );
+        }
+        planLessons = heldRows.map((r, i) => ({
+          lesson: i + 1,
+          date: String(r.date),
+          day: dateToWeekdayLower(String(r.date)),
+          start_time: String(r.start_time).slice(0, 5),
+          end_time: String(r.end_time).slice(0, 5),
+        }));
+        const heldRuleError = validateConsecutiveRule(planLessons);
+        if (heldRuleError) {
+          throw new BookingError(
+            409,
+            "slot_conflict",
+            `The held schedule violates the booking rules (${heldRuleError}). Please pick your times again.`,
+          );
+        }
+        slotsToReserve = planLessons.map((l) => ({
+          date: l.date,
+          start_time: l.start_time,
+          end_time: l.end_time,
+          instructor_id: heldInstructor,
+        }));
+      } else if (hasExplicitSlots) {
         // Page-2 "change slot" flow: the customer edited the preview plan.
         // Shape/count/grid/window were validated BEFORE any write; here we
         // re-verify against FRESH live availability that exactly ONE eligible
@@ -1144,6 +1441,14 @@ serve(async (req) => {
       // or instructor-mixed course.
       // -----------------------------------------------------------------------
       {
+        if (softHoldContext) {
+          // The plan being paid for must be exactly the plan the customer held.
+          assertHoldMatchesPlan(
+            softHoldContext.lessons,
+            planLessons,
+            slotsToReserve[0]?.instructor_id ?? null,
+          );
+        }
         const completeCheck = validateCompleteSchedule({
           lessons: planLessons,
           totalLessons: courseTotalLessons,
@@ -1216,6 +1521,14 @@ serve(async (req) => {
       if (rpcError) throw rpcError;
       const rpcOut = (rpcResult ?? {}) as { ok?: boolean; error?: string; reserved?: number };
       if (!rpcOut.ok) {
+        // One instructor per learner per course: the learner already has a paid / active instructor for this course.
+        if (rpcOut.error === "already_assigned") {
+          throw new BookingError(
+            409,
+            "already_assigned",
+            "You already have an instructor for this course. Please contact us if you'd like to change it.",
+          );
+        }
         throw new BookingError(
           409,
           "slot_conflict",
@@ -1225,6 +1538,28 @@ serve(async (req) => {
         );
       }
       reserved = Number(rpcOut.reserved) || planLessons.length;
+
+      // Phase 3: the reservation above does not read soft holds. A hold of another
+      // customer that still overlaps these lessons was therefore placed after our
+      // availability check and before the reservation. That hold came first, so back
+      // off: the throw rolls back this request's rows (discardFailedBooking) and the
+      // customer is asked to pick again. The holder's own hold is excluded by session.
+      {
+        const reservedDates = slotsToReserve.map((s) => s.date).sort();
+        const foreignHolds = await fetchLiveSoftHolds(
+          client,
+          reservedDates[0],
+          reservedDates[reservedDates.length - 1],
+          isUuid(body.client_session_id) ? body.client_session_id : null,
+        );
+        if (findHoldConflicts(slotsToReserve, foreignHolds, config.instructor_gap_minutes).length > 0) {
+          throw new BookingError(
+            409,
+            "slot_conflict",
+            "One of the lesson times was just taken by another customer. Please go back and pick a new time.",
+          );
+        }
+      }
 
       for (const l of planLessons) {
         finalSelectedSlots.push({
@@ -1251,6 +1586,21 @@ serve(async (req) => {
         .update({ selected_slots: finalSelectedSlots })
         .eq("id", bookingId);
       if (selectUpdateError) throw selectUpdateError;
+
+      // The Schedule rows now exist, so the soft hold has done its job. Mark it
+      // converted and drop any other hold this session still has. Best-effort: the
+      // lessons are already reserved and the hold expires on its own regardless.
+      if (softHoldContext) {
+        try {
+          await markHoldConverted(client, softHoldContext.holdGroup, softHoldContext.sessionId, bookingId);
+          await releaseOtherSoftHolds(client, softHoldContext.sessionId, softHoldContext.holdGroup);
+        } catch (holdError) {
+          console.error(
+            "create-booking: soft hold conversion failed",
+            holdError instanceof Error ? holdError.message : String(holdError),
+          );
+        }
+      }
     } else {
       // Non-licensed learner: no slot reservation; admin schedules later.
       reserved = 0;
@@ -1427,6 +1777,7 @@ async function fetchHeldSlots(
   bookingId: string,
   confirmed: boolean,
 ): Promise<HeldSlotRow[]> {
+  const uiFlags = await loadUiFlags(client);
   // Confirmed bookings hold post-payment lessons in 'tentative' (awaiting Ops
   // approval) or 'booked' (already approved); pre-confirm holds are
   // 'pending_payment'.
@@ -1460,6 +1811,6 @@ async function fetchHeldSlots(
     date: String(r.date),
     start_time: String(r.start_time),
     end_time: String(r.end_time),
-    instructorName: nameById.get(String(r.instructor_id ?? "")) ?? null,
+    instructorName: nameIfShown(uiFlags, nameById.get(String(r.instructor_id ?? ""))),
   }));
 }

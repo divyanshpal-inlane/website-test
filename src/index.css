@@ -4,6 +4,140 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ---------------------------------------------------------------------------
+   Customer Web Funnel — shared visual language
+   Tokens live in tailwind.config.js (lane.* colours, sticker.* shadows).
+   Presentational classes only: no behaviour lives here.
+--------------------------------------------------------------------------- */
+@layer components {
+  .lane-shell {
+    @apply bg-lane-cream text-lane-ink;
+  }
+
+  .lane-eyebrow {
+    @apply text-[11px] font-bold uppercase leading-[1.35] tracking-[0.33px] text-lane-grey;
+  }
+
+  .lane-h1 {
+    @apply font-extrabold leading-[1.12] tracking-[-0.45px] text-lane-ink text-[30px] sm:text-[38px] lg:text-[48px];
+  }
+
+  .lane-h2 {
+    @apply font-extrabold leading-[1.12] tracking-[-0.33px] text-lane-ink text-[22px] sm:text-[26px];
+  }
+
+  .lane-h3 {
+    @apply font-extrabold leading-[1.35] text-[17px] text-lane-ink sm:text-[18px];
+  }
+
+  .lane-body {
+    @apply text-[14px] leading-[1.35] text-lane-slate sm:text-[15px];
+  }
+
+  .lane-meta {
+    @apply text-[13px] leading-[1.35] text-lane-grey;
+  }
+
+  /* Sticker surfaces — the design's hard-shadow cards. */
+  .lane-card {
+    @apply rounded-[22px] border-[1.5px] border-lane-ink bg-white p-[18px] shadow-sticker;
+  }
+
+  .lane-card-sm {
+    @apply rounded-[18px] border-[1.5px] border-lane-ink bg-white p-4 shadow-sticker;
+  }
+
+  .lane-panel {
+    @apply rounded-[16px] border border-lane-hairline bg-white p-4;
+  }
+
+  /* Buttons — self-contained so call sites only pick one. */
+  .lane-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-lane-green px-6 py-3 text-[15px] font-bold text-white transition hover:brightness-95 active:translate-y-[1px] disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-[1.5px] disabled:border-lane-hairline disabled:bg-lane-hairline disabled:text-lane-warm disabled:shadow-none;
+  }
+
+  .lane-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border-[1.5px] border-lane-ink bg-white px-6 py-3 text-[15px] font-bold text-lane-ink shadow-sticker-sm transition hover:bg-lane-lime/40 active:translate-y-[1px] active:shadow-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-lane-hairline disabled:bg-lane-inset disabled:text-lane-warm disabled:shadow-none;
+  }
+
+  .lane-btn-dark {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border-[1.5px] border-lane-ink bg-lane-ink px-6 py-3 text-[15px] font-bold text-white shadow-sticker-sm transition hover:bg-lane-ink/90 active:translate-y-[1px] active:shadow-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-lane-hairline disabled:bg-lane-hairline disabled:text-lane-warm disabled:shadow-none;
+  }
+
+  .lane-btn-lg {
+    @apply h-[52px] px-7 text-[16px];
+  }
+
+  .lane-btn-block {
+    @apply w-full;
+  }
+
+  /* Chips / tags. */
+  .lane-chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border-[1.2px] border-lane-ink bg-white px-3 py-1.5 text-[12px] font-semibold leading-[1.35] text-lane-ink;
+  }
+
+  .lane-chip-quiet {
+    @apply border-lane-hairline text-lane-grey;
+  }
+
+  /* Fields. */
+  .lane-input {
+    @apply h-[52px] w-full rounded-full border border-transparent bg-lane-inset px-5 text-[16px] text-lane-ink outline-none transition placeholder:text-lane-warm focus:border-lane-green focus:bg-white;
+  }
+
+  .lane-input-error {
+    @apply border-red-400 focus:border-red-500;
+  }
+
+  /* Inline notes. */
+  .lane-note {
+    @apply rounded-[16px] border border-lane-hairline bg-lane-palelime p-4 text-[13px] leading-[1.35] text-lane-slate;
+  }
+
+  .lane-note-warn {
+    @apply rounded-[16px] border border-[#F2C14E] bg-[#FFF8E6] p-4 text-[13px] leading-[1.35] text-[#6B5320];
+  }
+
+  .lane-note-error {
+    @apply rounded-[16px] border border-red-200 bg-red-50 p-4 text-[13px] leading-[1.35] text-red-700;
+  }
+
+  /* Icon badges. */
+  .lane-roundel {
+    @apply grid h-11 w-11 shrink-0 place-items-center rounded-full;
+  }
+
+  .lane-roundel-green {
+    @apply bg-lane-green text-white;
+  }
+
+  .lane-roundel-lime {
+    @apply bg-lane-lime text-lane-ink;
+  }
+
+  .lane-roundel-lavender {
+    @apply bg-lane-lavender text-lane-ink;
+  }
+
+  .lane-roundel-cyan {
+    @apply bg-lane-cyan text-lane-ink;
+  }
+
+  .lane-roundel-yellow {
+    @apply bg-lane-yellow text-lane-ink;
+  }
+
+  /* Selectable option cards. */
+  .lane-option {
+    @apply rounded-[18px] border-[1.5px] border-lane-ink bg-white p-4 text-left shadow-sticker-sm transition hover:-translate-y-0.5 hover:shadow-sticker;
+  }
+
+  .lane-option-active {
+    @apply bg-lane-palelime shadow-sticker;
+  }
+}
+
 * {
   margin: 0;
   padding: 0;

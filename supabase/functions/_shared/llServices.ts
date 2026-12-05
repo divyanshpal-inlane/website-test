@@ -18,6 +18,10 @@ export const FUNNEL_CODE_TO_LL_KEYS: Record<string, string[]> = {
   rto_4w_ll_dl: ["ll", "dl", "ll_4w", "dl_4w"],
   // Funnel copy: licence NOT from Karnataka -> address change + migration charges.
   rto_dl_address_change: ["dl_address_change_other_state"],
+  // Service-selection flow: stand-alone LL / DL services get the vehicle-specific board ticks too.
+  rto_2w_ll: ["ll", "ll_2w"],
+  rto_4w_ll: ["ll", "ll_4w"],
+  rto_4w_dl: ["dl", "dl_4w"],
 };
 
 /** Board key ticked when a course (classes) was bought together with an RTO service. */

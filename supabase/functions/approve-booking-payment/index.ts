@@ -104,6 +104,16 @@ async function emitPaymentFunnelEvent(
   }
 }
 
+/** Best effort: the janitor releases the hold later anyway. */
+async function releaseHeldSlots(client: any, bookingId: string): Promise<void> {
+  try {
+    const { error } = await client.rpc("release_booking_after_failed_payment", { p_booking_id: bookingId });
+    if (error) console.error("approve-booking-payment: release failed", bookingId, error.message);
+  } catch (e) {
+    console.error("approve-booking-payment: release threw", bookingId, e instanceof Error ? e.message : String(e));
+  }
+}
+
 serve(async (req) => {
   const options = handleOptions(req);
   if (options) return options;
@@ -425,6 +435,8 @@ serve(async (req) => {
           reason: "The payment record could not be written.",
         },
       });
+      // The payment did not go through: free the held lessons right away so nobody else is blocked (a paid booking is never touched).
+      await releaseHeldSlots(client, bookingId);
       throw paymentError;
     }
     const paymentId = String(paymentRow.id);

@@ -26,6 +26,9 @@
 //                       learner webapp show its document-upload window. The
 //                       learner app clears it on re-upload, bringing the card
 //                       back.
+//   action = history -> every request Ops has decided, newest decision first, one row per booking with its LATEST decision
+//                       ('approved' | 'rejected', the reason, who, when). Read from funnel_review_decisions, which approve and
+//                       reject write (best-effort: a failed log never undoes the decision).
 //   action = revert  {bookingId | learnerId} -> any 'booked' lessons of that
 //                       booking (or of every funnel booking of the learner) are
 //                       pushed back to 'tentative' (isTentative=true,
@@ -85,6 +88,8 @@ interface ListBookingRow {
     | { id: string; name: string | null; phone: string | null; email: string | null; has_a_DL: boolean | null }
     | { id: string; name: string | null; phone: string | null; email: string | null; has_a_DL: boolean | null }[]
     | null;
+  /** 'LL' | 'DL' when the learner chose "LL for 4W" / "Yes, I have DL for 4W" on the website; null otherwise. */
+  licence_type?: string | null;
   Courses: { id: string; name: string | null } | null;
   Schedule: Array<{
     id: number | string;
@@ -355,6 +360,19 @@ async function sendRejectEmail(
   return sent;
 }
 
+/** Remember an Ops decision for the history list. Best-effort: it must never undo or fail the decision itself. */
+async function logDecision(
+  client: ReturnType<typeof serviceClient>,
+  row: { booking_id: string; learner_id: string | null; course_id: string | null; decision: "approved" | "rejected"; reason?: string | null; decided_by: string | null },
+): Promise<void> {
+  try {
+    const { error } = await client.from("funnel_review_decisions").insert({ ...row, reason: row.reason ?? null });
+    if (error) throw error;
+  } catch (e) {
+    console.error("review-booking: decision log failed", { bookingId: row.booking_id, error: e instanceof Error ? e.message : e });
+  }
+}
+
 serve(async (req) => {
   const options = handleOptions(req);
   if (options) return options;
@@ -421,11 +439,11 @@ serve(async (req) => {
     }
 
     const action = String(body.action ?? "").trim();
-    if (!["list", "approve", "reject", "revert", "release"].includes(action)) {
+    if (!["list", "history", "approve", "reject", "revert", "release"].includes(action)) {
       throw new BookingError(
         422,
         "validation_error",
-        'action must be one of "list", "approve", "reject", "revert", "release".',
+        'action must be one of "list", "history", "approve", "reject", "revert", "release".',
       );
     }
 
@@ -434,7 +452,7 @@ serve(async (req) => {
       const { data: rows, error } = await client
         .from("booking")
         .select(
-          `id, case_type, learner_id, course_id, total_amount, installment1_amount, created_at,
+          `id, case_type, learner_id, course_id, total_amount, installment1_amount, created_at, licence_type,
            Learner!inner(id, name, phone, email, has_a_DL),
            Courses(id, name),
            Schedule!booking_id!inner(id, date, start_time, end_time, Instructor(id_instructor, name))`,
@@ -526,6 +544,8 @@ serve(async (req) => {
                 phone: learner.phone ?? null,
                 email: learner.email ?? null,
                 hasADL: learner.has_a_DL ?? null,
+                // 'LL' = holds a learner's licence: their evidence is the uploaded file, not an LL application.
+                licenceType: b.licence_type ?? null,
               }
             : null,
           course: course
@@ -537,6 +557,86 @@ serve(async (req) => {
 
       console.log("review-booking: list", { count: requests.length });
       return jsonResponse({ ok: true, requests });
+    }
+
+    // history — Ops's past decisions. One row per booking (its latest decision), joined with learner + course.
+    if (action === "history") {
+      const { data: decisions, error: historyError } = await client
+        .from("funnel_review_decisions")
+        .select(
+          "id, booking_id, learner_id, course_id, decision, reason, decided_by, source, decided_at",
+        )
+        .order("decided_at", { ascending: false })
+        .limit(2000);
+      if (historyError) throw historyError;
+      // No foreign keys to Learner / Courses on purpose (history must outlive them), so look them up separately.
+      const ids = (key: string) => [...new Set((decisions ?? []).map((d) => (d as Record<string, unknown>)[key]).filter((v): v is string => typeof v === "string"))];
+      const learnerIds = ids("learner_id");
+      const courseIds = ids("course_id");
+      const learners = new Map<string, { id: string; name: string | null; phone: string | null; email: string | null }>();
+      const courses = new Map<string, { id: string; name: string | null }>();
+      if (learnerIds.length > 0) {
+        const { data: ls, error: le } = await client.from("Learner").select("id, name, phone, email").in("id", learnerIds);
+        if (le) throw le;
+        for (const l of ls ?? []) learners.set(l.id, l);
+      }
+      if (courseIds.length > 0) {
+        const { data: cs, error: ce } = await client.from("Courses").select("id, name").in("id", courseIds);
+        if (ce) throw ce;
+        for (const c of cs ?? []) courses.set(c.id, c);
+      }
+      // The booking's own details: what it is, what it cost, and who teaches it (its lessons that are not cancelled).
+      const bookingIds = ids("booking_id");
+      const bookings = new Map<string, { case_type: string | null; total_amount: number | null }>();
+      const lessonsByBooking = new Map<string, { count: number; instructors: Set<string>; first: string | null; last: string | null }>();
+      if (bookingIds.length > 0) {
+        const { data: bs, error: be } = await client.from("booking").select("id, case_type, total_amount").in("id", bookingIds);
+        if (be) throw be;
+        for (const b of bs ?? []) bookings.set(b.id, b);
+        const { data: ss, error: se } = await client
+          .from("Schedule")
+          .select("booking_id, date, status, Instructor(name)")
+          .in("booking_id", bookingIds)
+          .neq("status", "cancelled");
+        if (se) throw se;
+        for (const r of (ss ?? []) as Array<Record<string, unknown>>) {
+          const key = String(r.booking_id);
+          const acc = lessonsByBooking.get(key) ?? { count: 0, instructors: new Set<string>(), first: null, last: null };
+          acc.count += 1;
+          const inst = toOneRow(r.Instructor as Parameters<typeof toOneRow>[0]) as { name?: string | null } | null;
+          if (inst?.name) acc.instructors.add(inst.name);
+          const date = String(r.date);
+          if (!acc.first || date < acc.first) acc.first = date;
+          if (!acc.last || date > acc.last) acc.last = date;
+          lessonsByBooking.set(key, acc);
+        }
+      }
+      const seen = new Set<string>();
+      const history = [];
+      for (const d of (decisions ?? []) as Array<Record<string, unknown>>) {
+        const bookingId = String(d.booking_id);
+        if (seen.has(bookingId)) continue; // newest first: the first row is the latest decision
+        seen.add(bookingId);
+        const learner = learners.get(String(d.learner_id)) ?? null;
+        const course = courses.get(String(d.course_id)) ?? null;
+        history.push({
+          bookingId,
+          decision: d.decision,
+          reason: d.reason ?? null,
+          decidedBy: d.decided_by ?? null,
+          decidedAt: d.decided_at,
+          backfilled: d.source === "backfill",
+          caseType: bookings.get(bookingId)?.case_type ?? null,
+          totalAmount: bookings.get(bookingId)?.total_amount ?? null,
+          lessonCount: lessonsByBooking.get(bookingId)?.count ?? 0,
+          firstLessonDate: lessonsByBooking.get(bookingId)?.first ?? null,
+          lastLessonDate: lessonsByBooking.get(bookingId)?.last ?? null,
+          instructors: [...(lessonsByBooking.get(bookingId)?.instructors ?? [])],
+          learner: learner ? { id: learner.id ?? null, name: learner.name ?? null, phone: learner.phone ?? null, email: learner.email ?? null } : null,
+          course: course ? { id: course.id ?? null, name: course.name ?? null } : null,
+        });
+      }
+      return jsonResponse({ ok: true, history });
     }
 
     // revert — push live ('booked') lessons back to 'tentative' so they leave
@@ -702,6 +802,14 @@ serve(async (req) => {
         }
       }
 
+      await logDecision(client, {
+        booking_id: body.bookingId,
+        learner_id: (bookingRow.learner_id as string | null) ?? null,
+        course_id: (bookingRow.course_id as string | null) ?? null,
+        decision: "rejected",
+        reason: rejectReason,
+        decided_by: admin.email || admin.phone || null,
+      });
       console.log("review-booking: reject (lessons kept tentative)", {
         bookingId: body.bookingId,
         flipped,
@@ -798,6 +906,13 @@ serve(async (req) => {
       });
     }
 
+    await logDecision(client, {
+      booking_id: body.bookingId,
+      learner_id: (bookingRow.learner_id as string | null) ?? null,
+      course_id: (bookingRow.course_id as string | null) ?? null,
+      decision: "approved",
+      decided_by: admin.email || admin.phone || null,
+    });
     await completePendingNewRequests(client, bookingRow.learner_id as string | null);
     await notifyScheduleConfirmed(client, body.bookingId, bookingRow.learner_id as string | null);
 

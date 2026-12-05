@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { CheckCircle2, Loader2, MapPin, XCircle, Navigation, Search } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { CheckCircle2, ChevronDown, Loader2, MapPin, XCircle, Navigation, Search } from "lucide-react";
 import { checkLocationServiceability } from "../../services/bookingApi";
+import { displayLocation, isPlaceName, readableLocation } from "../../utils/locationLabel";
+
+// A name from the server counts only if it is words (never "12.96, 76.15").
+const textOnly = (v) => (isPlaceName(v) ? String(v).trim() : "");
 import { loadMapsApi, geocodeText, geocodeLatLng } from "../../lib/googleMapsLoader";
 
 const DEFAULT_CENTER = { lat: 12.9716, lng: 77.5946 };
@@ -20,6 +25,7 @@ export default function BookingLocationSelector({
   onChange,
   hideHeading = false,
 }) {
+  const navigate = useNavigate();
   const inputRef = useRef(null);
   const mapElRef = useRef(null);
   const mapRef = useRef(null);
@@ -27,6 +33,8 @@ export default function BookingLocationSelector({
   const clickListenerRef = useRef(null);
   const autoRef = useRef(null);
   const selectedPlaceRef = useRef(null);
+  // The name of the place the visitor clicked in the suggestions (kept so a location is always shown as text).
+  const placeNameRef = useRef("");
 
   // undefined = loading, null = failed / no key, object = ready
   const [maps, setMaps] = useState(undefined);
@@ -37,6 +45,16 @@ export default function BookingLocationSelector({
     form.latitude != null && form.longitude != null
       ? { lat: form.latitude, lng: form.longitude, label: form.locationName || "" }
       : null,
+  );
+
+  // The full search UI (search box, search button, location button, map) is tucked behind a "Change location" bar once a
+  // location is known; with no location yet it is open.
+  const [expanded, setExpanded] = useState(() => !form.locationName);
+
+  // A point with no zone result yet (it came from the homepage hero): checked automatically once the map is ready.
+  const autoCheckedRef = useRef(false);
+  const [autoPending, setAutoPending] = useState(
+    form.latitude != null && form.longitude != null && form.serviceable !== true && form.inActivationZone !== true,
   );
 
   const onChangeRef = useRef(onChange);
@@ -55,7 +73,9 @@ export default function BookingLocationSelector({
     };
   }, []);
 
-  const checkAndUpdate = useCallback(async (latitude, longitude, locationName, inputSource = "unknown") => {
+  const checkAndUpdate = useCallback(async (latitude, longitude, rawName, inputSource = "unknown") => {
+    // Always text: a coordinates label becomes the clicked place's name, or nothing (the area name fills in below).
+    const locationName = readableLocation(rawName, [placeNameRef.current]);
     setChecking(true);
     setError(null);
     const fail = () => {
@@ -66,13 +86,15 @@ export default function BookingLocationSelector({
         longitude: null,
         locationName,
         serviceable: false,
+        inActivationZone: false,
+        dpOffer: null,
         startDate: null,
         preferredSlots: [],
         planPreview: null,
       });
     };
     try {
-const result = await checkLocationServiceability({ latitude, longitude, input_source: inputSource });
+const result = await checkLocationServiceability({ latitude, longitude, input_source: inputSource, location_label: locationName });
 
       const areaLabel = result.areaName || "Not serviceable";
       console.log(
@@ -85,17 +107,39 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
         // area name is only a display label (areaId may legitimately be null).
         onChangeRef.current({
           areaId: result.areaId || null,
-          areaName: result.areaName || result.areaLabel || locationName || null,
+          areaName: textOnly(result.areaName) || textOnly(result.areaLabel) || locationName || null,
+          placeName: placeNameRef.current || null,
           latitude,
           longitude,
-          locationName,
+          locationName: locationName || textOnly(result.areaName) || textOnly(result.areaLabel) || null,
           serviceable: true,
+          inActivationZone: false,
+          dpOffer: null,
+          startDate: null,
+          preferredSlots: [],
+          planPreview: null,
+        });
+      } else if (result.whiteZone === true) {
+        // Inside the activation zone but no instructor yet. The location step only checks the zone; what happens
+        // next depends on the licence answer (DP for "Yes, I have one", the LL/DL pipeline for "No, not yet").
+        onChangeRef.current({
+          areaId: null,
+          areaName: locationName || null,
+          placeName: placeNameRef.current || null,
+          latitude,
+          longitude,
+          locationName: locationName || null,
+          serviceable: false,
+          inActivationZone: true,
+          dpOffer: result.dp || null,
           startDate: null,
           preferredSlots: [],
           planPreview: null,
         });
       } else {
+        // Not in our activation zone: nothing can be booked, so show the courses and say we will be there later.
         fail();
+        navigate("/book/not-in-area");
       }
 } catch (e) {
       console.error("[location] serviceability check failed:", e);
@@ -111,15 +155,11 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
   }, []);
 
 // Reverse-geocode a coordinate into a human label (falls back to the text in
-  // the search box, then "lat, lng").
+  // the search box, then the clicked place's name; never coordinates).
   const labelFor = useCallback(async (lat, lng) => {
     const gm = window.google?.maps;
     const guess = gm ? await geocodeLatLng(gm, lat, lng) : null;
-    return (
-      guess ||
-      inputRef.current?.value?.trim() ||
-      `${lat.toFixed(5)}, ${lng.toFixed(5)}`
-    );
+    return guess || inputRef.current?.value?.trim() || placeNameRef.current || "Selected location";
   }, []);
 
   // Single entry point for any picked location: move pin, zoom map, check serviceability
@@ -196,6 +236,28 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
     });
   }, [maps, selected, applyLocation, labelFor]);
 
+  // The map was created while its box could be hidden: when the box opens, repaint it and centre it on the pin.
+  useEffect(() => {
+    if (!expanded || !mapRef.current || !window.google?.maps) return;
+    const gm = window.google.maps;
+    const t = setTimeout(() => {
+      gm.event.trigger(mapRef.current, "resize");
+      if (selected) mapRef.current.setCenter({ lat: selected.lat, lng: selected.lng });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [expanded, selected]);
+
+  // The homepage hero hands over a resolved point that has not been checked yet (sign-up comes first, so the zone
+  // check runs here). Check it once, with the pin placed on the map; a visitor who already has a result is untouched.
+  useEffect(() => {
+    if (!maps || !autoPending || autoCheckedRef.current || !selected) return;
+    autoCheckedRef.current = true;
+    setAutoPending(false);
+    const label = selected.label || form.locationName || "";
+    if (inputRef.current && label) inputRef.current.value = label;
+    applyLocation(selected.lat, selected.lng, label, "search");
+  }, [maps, autoPending, selected, applyLocation, form.locationName]);
+
   // Attach the Places Autocomplete widget to the input
   useEffect(() => {
     if (!maps || !inputRef.current || autoRef.current) return;
@@ -211,6 +273,7 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
         const lat = loc.lat();
         const lng = loc.lng();
         const label = place.formatted_address || place.name || inputRef.current?.value || "";
+        placeNameRef.current = place.name || "";
         if (inputRef.current) inputRef.current.value = place.name || label;
         applyLocation(lat, lng, label);
       });
@@ -259,16 +322,16 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
         applyLocation(latitude, longitude, "Current location (GPS)", "gps");
       },
       (err) => {
-        let msg = "Couldn't get your location. ";
+        let msg = "We couldn't get your location. ";
         switch (err.code) {
           case err.PERMISSION_DENIED:
-            msg += "Permission denied. Please enable location access or search for your location instead.";
+            msg += "Location access is off. Please turn it on, or search for your location instead.";
             break;
           case err.POSITION_UNAVAILABLE:
             msg += "Location unavailable. Please try again or search for your location.";
             break;
           case err.TIMEOUT:
-            msg += "Request timed out. Please try again or search for your location.";
+            msg += "That took too long. Please try again, or search for your location.";
             break;
           default:
             msg += "Please search for your location instead.";
@@ -285,122 +348,167 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
       {/* Heading is suppressed when the caller already renders this copy itself
           (e.g. the pre-funnel location entry page). */}
       {!hideHeading && (
-        <>
-          <div className="flex items-center gap-2 mb-1">
-            <MapPin className="h-5 w-5 text-[#00ce84]" />
-            <h2 className="text-xl font-semibold">Where do you want your driving lessons?</h2>
+        <div className="mb-4 flex items-start gap-3">
+          <span className="lane-roundel lane-roundel-cyan">
+            <MapPin className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="lane-eyebrow">Step 01 · Where</p>
+            <h2 className="lane-h2 mt-1">Where do you want your driving lessons?</h2>
+            <p className="lane-body mt-1">
+              Search for your area or tap the map, then drag the pin to your exact pickup point.
+            </p>
           </div>
-          <p className="text-gray-500 text-sm mb-4">
-            Search for your area or click the map — then drag the pin to your exact pickup point.
-          </p>
-        </>
-      )}
-
-      {/* Search input */}
-      <div className="flex gap-2 mb-3">
-        <input
-          ref={inputRef}
-          type="text"
-          autoComplete="off"
-          placeholder="Search your location"
-          className="flex-1 rounded-[12px] border border-gray-200 bg-white px-4 py-2.5 text-sm outline-none hover:border-[#00ce84] focus:border-[#00ce84]"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              void runSearch();
-            }
-          }}
-        />
-        <button
-          type="button"
-          disabled={!maps}
-          onClick={() => void runSearch()}
-          className="rounded-[12px] bg-[#00ce84] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50"
-        >
-          Search
-        </button>
-        <button
-          type="button"
-          onClick={handleUseCurrentLocation}
-          disabled={checking}
-          className="rounded-[12px] border border-gray-200 px-3 py-2.5 text-sm font-medium text-gray-700 hover:border-[#00ce84] disabled:opacity-50"
-          title="Use my current location"
-        >
-          <Navigation className="inline h-4 w-4" />
-        </button>
-      </div>
-
-      {geoError && (
-        <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-gray-700">
-          {geoError}
         </div>
       )}
-
-{/* Map */}
-      <div className="relative rounded-[12px] border border-gray-200 overflow-hidden">
-        {maps ? (
-          <div ref={mapElRef} style={{ width: "100%", height: "350px" }} aria-label="Pickup location map" />
-        ) : (
-          <div style={{ width: "100%", height: "350px" }} className="flex items-center justify-center bg-gray-50">
-            {maps === null ? (
-              <p className="text-sm text-gray-500">Map unavailable. Please search by typing a location.</p>
-            ) : (
-              <div className="flex flex-col items-center gap-2 text-gray-500">
-                <Loader2 className="h-8 w-8 animate-spin text-[#00ce84]" />
-                <p>Loading map…</p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Search-first, drag-to-refine hints */}
-        {maps && !selected && (
-          <div className="pointer-events-none absolute inset-x-0 top-2 flex justify-center">
-            <div className="rounded-full bg-white/95 px-4 py-1.5 text-xs font-medium text-gray-700 shadow-md">
-              <MapPin className="mr-1 inline h-3.5 w-3.5 text-[#00ce84]" />
-              Search your area, then drag the pin to your exact pickup point
-            </div>
-          </div>
-        )}
-        {maps && selected && (
-          <div className="pointer-events-none absolute left-2 top-2 max-w-[70%]">
-            <div className="rounded-full bg-black/70 px-3 py-1.5 text-xs font-medium text-white shadow-md">
-              <MapPin className="mr-1 inline h-3.5 w-3.5 text-[#00ce84]" />
-              {selected.label || "Selected location"}
-              <span className="ml-1 text-white/70">· drag to adjust</span>
-            </div>
-          </div>
-        )}
-      </div>
 
       {/* Status messages */}
-      {form.serviceable && form.areaName && (
-        <div className="mt-3 rounded-2xl border border-[#D9FF7A] bg-[#F7FFE0] p-4 text-sm flex items-start gap-2">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-[#00ce84]" />
-          <div>
-            <p className="font-semibold text-gray-900">Great — we teach in {form.areaName}.</p>
-            <p className="text-gray-600 mt-0.5 break-words">{form.locationName}</p>
+      {form.serviceable && displayLocation(form) && (
+        <div className="mt-3 flex items-start gap-3 rounded-[16px] border-[1.5px] border-lane-ink bg-lane-palelime p-4">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-lane-green text-white">
+            <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[15px] font-bold text-lane-ink">Good news! Lane drives in {isPlaceName(form.areaName) ? form.areaName : displayLocation(form)}.</p>
+            <p className="lane-meta mt-0.5 break-words">{displayLocation(form)}</p>
           </div>
         </div>
       )}
 
-      {form.locationName && !form.serviceable && !checking && !error && (
-        <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm flex items-start gap-2">
-          <XCircle className="h-5 w-5 shrink-0 text-amber-600" />
-          <p className="text-gray-700">
-            We don't teach at this exact location yet. Try a nearby place where you can meet your trainer.
+      {form.inActivationZone && !form.serviceable && !checking && !error && (
+        <div className="mt-3 flex items-start gap-3 rounded-[16px] border-[1.5px] border-lane-ink bg-lane-palelime p-4">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-lane-green text-white">
+            <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[15px] font-bold text-lane-ink">Good news! We teach at this location.</p>
+            <p className="lane-meta mt-0.5 break-words">{displayLocation(form)}</p>
+          </div>
+        </div>
+      )}
+
+      {form.locationName && !form.serviceable && !form.inActivationZone && !checking && !error && !autoPending && (
+        <div className="mt-3 flex items-start gap-3 rounded-[16px] border border-[#F2C14E] bg-[#FFF8E6] p-4">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-lane-yellow text-lane-ink">
+            <XCircle className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <p className="text-[13px] leading-[1.35] text-[#6B5320]">
+            We don't teach at this exact spot yet. Try a nearby place where you can meet your trainer.
           </p>
         </div>
       )}
 
+      {/* Change-location bar: the whole search UI sits behind it. */}
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        aria-controls="location-panel"
+        data-testid="change-location"
+        className="mt-3 flex min-h-[44px] w-full items-center justify-between gap-3 rounded-full border-[1.5px] border-lane-ink bg-white px-4 py-2 text-left text-[14px] font-bold text-lane-ink shadow-sticker-sm transition hover:bg-lane-lime/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lane-ink"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <MapPin className="h-4 w-4 shrink-0 text-lane-green" aria-hidden="true" />
+          <span className="truncate">{expanded ? (form.locationName ? "Hide the map" : "Where do you want your lessons?") : "Change location"}</span>
+        </span>
+        <ChevronDown className={"h-4 w-4 shrink-0 transition-transform duration-200 " + (expanded ? "rotate-180" : "")} aria-hidden="true" />
+      </button>
+
+      <div id="location-panel" className={expanded ? "mt-3" : "hidden"} data-testid="location-panel">
+        {/* Search input */}
+        <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <MapPin className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-lane-warm" aria-hidden="true" />
+            <input
+              ref={inputRef}
+              type="text"
+              autoComplete="off"
+              placeholder="Apartment or nearest landmark"
+              className="lane-input pl-11"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void runSearch();
+                }
+              }}
+            />
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={!maps}
+              onClick={() => void runSearch()}
+              className="h-[52px] flex-1 rounded-full border-[1.5px] border-lane-ink bg-lane-ink px-5 text-[14px] font-bold text-white shadow-sticker-sm transition hover:bg-lane-ink/90 active:translate-y-[1px] active:shadow-none disabled:opacity-50 sm:flex-none"
+            >
+              Search
+            </button>
+            <button
+              type="button"
+              onClick={handleUseCurrentLocation}
+              disabled={checking}
+              className="grid h-[52px] w-[52px] shrink-0 place-items-center rounded-full border-[1.5px] border-lane-ink bg-white text-lane-ink shadow-sticker-sm transition hover:bg-lane-lime/40 active:translate-y-[1px] active:shadow-none disabled:opacity-50"
+              title="Use my current location"
+              aria-label="Use my current location"
+            >
+              <Navigation className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {geoError && (
+          <div className="lane-note-warn mb-3" role="status">
+            {geoError}
+          </div>
+        )}
+  {/* Map */}
+        <div className="relative overflow-hidden rounded-[22px] border-[1.5px] border-lane-ink shadow-sticker">
+          {maps ? (
+            <div ref={mapElRef} style={{ width: "100%", height: "350px" }} aria-label="Pickup location map" />
+          ) : (
+            <div style={{ width: "100%", height: "350px" }} className="flex items-center justify-center bg-lane-inset">
+              {maps === null ? (
+                <p className="lane-meta">Map unavailable. Please search by typing a location.</p>
+              ) : (
+                <div className="flex flex-col items-center gap-2 text-lane-grey">
+                  <Loader2 className="h-8 w-8 animate-spin text-lane-green" aria-hidden="true" />
+                  <p className="text-[14px]">Loading map…</p>
+                </div>
+              )}
+            </div>
+          )}
+  
+          {/* Search-first, drag-to-refine hints */}
+          {maps && !selected && (
+            <div className="pointer-events-none absolute inset-x-0 top-2 flex justify-center px-2">
+              <div className="rounded-full border-[1.2px] border-lane-ink bg-white/95 px-4 py-1.5 text-[12px] font-semibold text-lane-ink shadow-md">
+                <MapPin className="mr-1 inline h-3.5 w-3.5 text-lane-green" aria-hidden="true" />
+                Search your area, then drag the pin to your exact pickup point
+              </div>
+            </div>
+          )}
+          {maps && selected && (
+            <div className="pointer-events-none absolute left-2 top-2 max-w-[70%]">
+              <div className="rounded-full border border-lane-ink/10 bg-black/70 px-3 py-1.5 text-[12px] font-semibold text-white shadow-md">
+                <MapPin className="mr-1 inline h-3.5 w-3.5 text-lane-green" aria-hidden="true" />
+                {selected.label || "Selected location"}
+                <span className="ml-1 text-white/70">· drag to adjust</span>
+              </div>
+            </div>
+          )}
+        </div>
+  
+      </div>
+
       {checking && (
-        <div className="mt-3 flex items-center gap-2 text-sm text-gray-500">
-          <Loader2 className="h-4 w-4 animate-spin" /> Checking availability at this location…
+        <div className="mt-3 flex items-center gap-2">
+          <span className="lane-chip lane-chip-quiet">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-lane-green" aria-hidden="true" /> Checking availability at this location…
+          </span>
         </div>
       )}
 
       {error && (
-        <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-gray-700">
+        <div className="lane-note-warn mt-3" role="status">
           {error}
         </div>
       )}

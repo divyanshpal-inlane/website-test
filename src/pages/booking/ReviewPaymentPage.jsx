@@ -13,14 +13,25 @@ import {
   sendBookingOnboardingEmail,
   isSlotConflict,
   isHoldExpired,
+  isHoldInvalid,
+  getSoftHoldStatus,
 } from "../../services/bookingApi";
 import { getBookingRules } from "../../services/bookingRules";
 import { bookingStep2Label } from "../../services/bookingSteps";
 import BookingStepper from "../../components/booking/BookingStepper";
 import BookingSummary from "../../components/booking/BookingSummary";
+import PaymentSummary from "../../components/booking/PaymentSummary";
+import { useRtoQuote } from "../../hooks/useRtoQuote";
+import { buildQualification, includesClasses, needsLicenceFirst, usesSlots } from "../../utils/serviceSelection";
+import { twoWheelerAnswerFor } from "../../utils/licenceJourney";
+import { toLearnerPayload } from "../../utils/learnerPreferences";
 import CustomerDetails from "../../components/booking/CustomerDetails";
 import PaymentSection from "../../components/booking/PaymentSection";
 import ScheduleReview from "../../components/booking/ScheduleReview";
+import SelectionsSummary from "../../components/booking/SelectionsSummary";
+import { trackBack } from "../../utils/journeyEvents";
+import { displayLocation } from "../../utils/locationLabel";
+import HoldTimer from "../../components/booking/HoldTimer";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
 
 const PHONE_RE = /^\d{10}$/;
@@ -37,6 +48,22 @@ export default function ReviewPaymentPage() {
   const [formError, setFormError] = useState(null);
   const [notice, setNotice] = useState(null);
 
+  // Service-selection flow: the server's quote (course + RTO lines + total). The server recomputes it again when the
+  // booking is created, so this is what the customer sees, never what they are trusted to pay.
+  const serviceFlow = Boolean(form.service);
+  const wantsClasses = includesClasses(form);
+  const qualification = serviceFlow ? buildQualification(form) : null;
+  const { quote } = useRtoQuote({ qualification, selected: form.rtoSelected || [], courseId: wantsClasses ? form.courseId || null : null });
+  // What the success page needs to say (the form is reset when it opens).
+  const journeyState = { rtoOnly: form.service === "RTO_ONLY", licenceFirst: needsLicenceFirst(form), ownLL: qualification?.ownLicence === true };
+  const serviceFields = () => ({
+    // "Do you have a 2W LL/DL?" (and "same state?"): a 2W fact kept apart from the 4W fields.
+    ...(twoWheelerAnswerFor(form) ? { twoWheelerAnswer: twoWheelerAnswerFor(form) } : {}),
+    ...(serviceFlow ? { qualification, rtoSelected: form.rtoSelected || [], scheduleNow: usesSlots(form) } : {}),
+    // The preferences the held plan was built from are kept on the booking and pre-fill the learner app.
+    ...(usesSlots(form) && form.learnerPrefs ? { learnerPrefs: toLearnerPayload(form.learnerPrefs) } : {}),
+  });
+
   // ---------------------------------------------------------------------------
   // Funnel instrumentation (fire-and-forget).
   //
@@ -46,7 +73,9 @@ export default function ReviewPaymentPage() {
   // ---------------------------------------------------------------------------
   const planPageTracked = useRef(false);
   useEffect(() => {
-    if (planPageTracked.current || !form.courseId) return;
+    // Wait for the catalogue: the course's lesson count is needed for the event,
+    // and the event fires once per visit.
+    if (planPageTracked.current || !form.courseId || !config) return;
     planPageTracked.current = true;
     const course =
       form.course ||
@@ -59,11 +88,43 @@ export default function ReviewPaymentPage() {
         course_code: course?.code == null ? null : String(course.code),
         total_lessons:
           Number(course?.totalLessons ?? course?.total_lessons ?? 0) || 0,
-        plan_mode: form.has_a_DL === true ? "direct" : "assign_later",
+        plan_mode: usesSlots(form) ? "direct" : "assign_later",
       },
       { target: String(form.courseId ?? "") },
     );
   }, [form.courseId, form.course, form.has_a_DL, config]);
+
+  // Phase 3: a 4W learner's plan must be held before it can be paid for. After a
+  // reload, confirm with the server that the hold is still live.
+  useEffect(() => {
+    const isDirectPlan = usesSlots(form);
+    if (!isDirectPlan || bookingResult?.booking || !form.courseId) return undefined;
+    let cancelled = false;
+    const sendBack = (message) => {
+      setForm({ softHold: null, planPreview: null });
+      navigate("/book/schedule", { replace: true, state: { notice: message } });
+    };
+    if (!form.softHold) {
+      sendBack("Please pick your lesson times to hold them.");
+      return undefined;
+    }
+    getSoftHoldStatus()
+      .then((res) => {
+        if (cancelled) return;
+        const live = res?.softHold;
+        if (!live || live.holdGroup !== form.softHold.holdGroup) {
+          sendBack("Your hold on those lesson times has expired. Please pick your times again.");
+        } else if (live.expiresAt !== form.softHold.expiresAt) {
+          setForm({ softHold: { ...form.softHold, expiresAt: live.expiresAt } });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // Once per mount; the hold is re-checked whenever this page is opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (configLoading) {
     return <div className="grid place-items-center py-32 text-gray-400">Loading…</div>;
@@ -71,7 +132,7 @@ export default function ReviewPaymentPage() {
 
   // Only 4W-licence holders went through "Select Slot" on step 2 and hold a
   // schedule to pay for; everyone else is assigned a trainer after payment.
-  const direct = form.has_a_DL === true;
+  const direct = usesSlots(form);
   const isDirect = direct;
   const booking = bookingResult?.booking || null;
   const heldSlots = booking?.heldSlots || null;
@@ -100,11 +161,25 @@ export default function ReviewPaymentPage() {
     return null;
   };
 
-  const totalAmount =
-    (config?.courses?.find((c) => c.id === form.courseId)?.price || 0) +
+  const totalAmount = serviceFlow && quote ? quote.summary.total : (config?.courses?.find((c) => c.id === form.courseId)?.price || 0) +
     (config?.addons || [])
       .filter((a) => (form.addonIds || []).includes(a.id))
       .reduce((sum, a) => sum + Number(a.price || 0), 0);
+
+  // Display only: what the confirmation page shows (first class, pickup, what was paid / is due). Nothing here is sent to
+  // any server; it travels in the router state of the redirect to /book/success.
+  const confirmedSummary = (() => {
+    const lessons = [...(heldSlots || [])]
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start_time).localeCompare(String(b.start_time)))
+      .map((l) => ({ lesson: l.lesson, date: l.date, start: l.start_time, end: l.end_time, instructor: l.instructorName || null }));
+    const paidToday = effectiveInstallmentMode === "first_half" ? Math.round(totalAmount / 2) : totalAmount;
+    return {
+      lessons,
+      pickup: displayLocation(form) || null,
+      paidToday,
+      dueLater: Math.max(0, totalAmount - paidToday),
+    };
+  })();
 
   const redirectOnConflict = (e) => {
     if (isSlotConflict(e)) {
@@ -112,9 +187,12 @@ export default function ReviewPaymentPage() {
       navigate("/book", { replace: true, state: { notice: e.message } });
       return true;
     }
-    if (isHoldExpired(e)) {
+    // A hold that expired or no longer matches: back to the schedule step to pick
+    // times again (the lead and details are kept in the form).
+    if (isHoldExpired(e) || isHoldInvalid(e)) {
       resetKey();
-      navigate("/book", { replace: true, state: { notice: e.message } });
+      setForm({ softHold: null, planPreview: null });
+      navigate("/book/schedule", { replace: true, state: { notice: e.message } });
       return true;
     }
     return false;
@@ -147,8 +225,9 @@ export default function ReviewPaymentPage() {
     try {
       const created = await create({
         areaId: form.areaId,
-        courseId: form.courseId,
+        courseId: wantsClasses || !serviceFlow ? form.courseId : undefined,
         caseType: form.caseType,
+        ...serviceFields(),
         customer: buildCustomer(),
         has_a_DL: form.has_a_DL,
         twoWheelerLicenseState: form.twoWheelerLicenseState,
@@ -158,7 +237,8 @@ export default function ReviewPaymentPage() {
         installmentMode: form.installmentMode,
         latitude: form.latitude,
         longitude: form.longitude,
-        locationName: form.locationName,
+        locationName: displayLocation(form) || undefined,
+        softHoldGroup: direct ? form.softHold?.holdGroup ?? null : null,
         firstSlot: undefined,
         slots:
           form.planPreview?.ok === true && Array.isArray(form.planPreview.lessons)
@@ -170,6 +250,8 @@ export default function ReviewPaymentPage() {
             : undefined,
       });
       setBookingResult({ booking: created, customer: buildCustomer(), status: "awaiting_payment", at: Date.now() });
+      // The hold became real Schedule rows; it no longer needs a countdown.
+      setForm({ softHold: null });
       setNotice("Your lesson times are held while you complete payment.");
     } catch (e) {
       if (redirectOnConflict(e)) return;
@@ -198,7 +280,7 @@ export default function ReviewPaymentPage() {
         const confirmed = await confirmBooking(booking.bookingId);
         navigate("/book/success", {
           replace: true,
-          state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false },
+          state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary },
         });
         return;
       }
@@ -210,8 +292,9 @@ export default function ReviewPaymentPage() {
         customer = buildCustomer();
         booking = await create({
           areaId: form.areaId,
-          courseId: form.courseId,
+          courseId: wantsClasses || !serviceFlow ? form.courseId : undefined,
           caseType: form.caseType,
+          ...serviceFields(),
           customer,
           has_a_DL: form.has_a_DL,
           twoWheelerLicenseState: form.twoWheelerLicenseState,
@@ -221,7 +304,7 @@ export default function ReviewPaymentPage() {
           installmentMode: effectiveInstallmentMode,
           latitude: form.latitude,
           longitude: form.longitude,
-          locationName: form.locationName,
+          locationName: displayLocation(form) || undefined,
           firstSlot: undefined,
           slots:
             form.planPreview?.ok === true && Array.isArray(form.planPreview.lessons)
@@ -263,7 +346,7 @@ export default function ReviewPaymentPage() {
         }
         navigate("/book/success", {
           replace: true,
-          state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false },
+          state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary },
         });
         return;
       }
@@ -345,7 +428,7 @@ export default function ReviewPaymentPage() {
 
       navigate("/book/success", {
         replace: true,
-        state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false },
+        state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary },
       });
     } catch (e) {
       if (redirectOnConflict(e)) return;
@@ -362,116 +445,150 @@ export default function ReviewPaymentPage() {
     });
   };
 
+  const handleReviewHoldExpired = () => {
+    setForm({ softHold: null, planPreview: null });
+    navigate("/book/schedule", {
+      replace: true,
+      state: { notice: "Your hold on those lesson times has expired. Please pick your times again." },
+    });
+  };
+
+  // UI only: the order summary lives at the top of the payment rail; the hold countdown sits beside the title.
+  const summaryNode = serviceFlow ? (
+    <PaymentSummary quote={quote} />
+  ) : (
+    <BookingSummary config={config} form={form} heldSlots={heldSlots} />
+  );
+  const showHold = isDirect && !booking && Boolean(form.softHold);
+
   return (
-    <div className="max-w-4xl mx-auto px-4 py-10">
-      <div className="text-center mb-10">
-        <h1 className="text-3xl sm:text-4xl font-bold text-gray-900">Almost done!</h1>
-        <p className="text-gray-500 mt-2">
+    <div className="lane-shell min-h-[70vh] pb-6">
+      <div className="mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6 sm:py-12">
+      <BookingStepper step={3} step2Label={bookingStep2Label(form)} />
+      
+      <header className="mb-6 sm:mb-8">
+        <p className="lane-eyebrow">Review & pay</p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="lane-h1">Almost done!</h1>
+          {showHold ? <HoldTimer expiresAt={form.softHold.expiresAt} onExpired={handleReviewHoldExpired} /> : null}
+        </div>
+        <p className="lane-body mt-2 max-w-2xl">
           {isDirect && !booking
             ? "Review your plan, add your details, and hold your lesson times."
             : "Review your schedule, then pay online."}
         </p>
-      </div>
-
-      <BookingStepper step={3} step2Label={bookingStep2Label(form.has_a_DL)} />
+      </header>
 
       <button
         type="button"
-        onClick={() => navigate("/book/schedule")}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-500 hover:text-gray-900 mb-4"
+        onClick={() => {
+          void trackBack("/book/schedule");
+          navigate("/book/schedule");
+        }}
+        className="mb-5 inline-flex items-center gap-1.5 rounded-full px-1 py-1 text-[13px] font-semibold text-lane-grey transition hover:text-lane-ink"
       >
-        <ArrowLeft className="h-4 w-4" /> Back to {isDirect ? "schedule" : "add-ons"}
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
       </button>
 
       {bookingResult?.booking?.replay === true && (
-        <p className="text-sm text-amber-700 bg-amber-50 rounded-xl p-3 mb-6">
+        <p className="lane-note-warn mb-5">
           We found your earlier booking and kept it as-is — you can continue paying for it.
         </p>
       )}
 
       {notice && (
-        <p className="text-sm text-green-700 bg-green-50 rounded-xl p-3 mb-6">{notice}</p>
+        <p className="lane-note mb-5">{notice}</p>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        <div>
-          <BookingSummary config={config} form={form} heldSlots={heldSlots} />
+      <SelectionsSummary form={form} rtoNames={(quote?.lines || []).map((l) => l.name).filter(Boolean)} />
+
+      {needsLicenceFirst(form) && (
+        <div className="lane-card mb-5" data-testid="review-licence-first">
+          <p className="lane-h3">{journeyState.ownLL ? "You're bringing your own Learner's Licence" : "Your learner's licence comes first"}</p>
+          <p className="lane-body mt-2">
+            {journeyState.ownLL
+              ? "After you pay, our team will contact you to schedule your classes once your Learner's Licence is ready."
+              : "We don't provide classes without a learner's or driving licence. After you pay, our licence team will first get your learner's licence made, and then schedule your classes with you."}
+          </p>
         </div>
-        <div className="space-y-6">
-          {!isDirect ? (
-            <>
-              <CustomerDetails
-                areaName={form.areaName}
-                customer={form.customer}
-                onChange={setCustomer}
-                locationName={form.locationName}
-              />
-              <PaymentSection
-                totalAmount={totalAmount}
-                installmentMode={effectiveInstallmentMode}
-                modes={modes}
-                onInstallmentChange={(installmentMode) => {
-                  setBookingResult(null);
-                  setPayError(null);
-                  setForm({ installmentMode });
-                }}
-                onPay={handlePay}
-                paying={paying || creating}
-                error={payError || (formError ? { message: formError } : null)}
-              />
-            </>
-          ) : booking ? (
-            <>
-              <ScheduleReview
-                bookingId={booking.bookingId}
-                heldSlots={heldSlots}
-                holdMinutes={getBookingRules(config).holdMinutes}
-                onChanged={updateHeldSlots}
-                onHoldExpired={(message) => {
-                  resetKey();
-                  setForm({ startDate: null, preferredSlots: [], planPreview: null });
-                  navigate("/book", { replace: true, state: { notice: message } });
-                }}
-              />
-              <PaymentSection
-                totalAmount={totalAmount}
-                installmentMode={effectiveInstallmentMode}
-                modes={modes}
-                onInstallmentChange={(installmentMode) => {
-                  setBookingResult(null);
-                  setPayError(null);
-                  setForm({ installmentMode });
-                }}
-                onPay={handlePay}
-                paying={paying || creating}
-                error={payError || (formError ? { message: formError } : null)}
-              />
-            </>
-          ) : (
-            <>
-              <CustomerDetails
-                areaName={form.areaName}
-                customer={form.customer}
-                onChange={setCustomer}
-                locationName={form.locationName}
-              />
-              <PaymentSection
-                totalAmount={totalAmount}
-                installmentMode={form.installmentMode}
-                modes={modes}
-                onInstallmentChange={(installmentMode) => {
-                  setBookingResult(null);
-                  setPayError(null);
-                  setForm({ installmentMode });
-                }}
-                onPay={handleReserve}
-                payLabel="Review & hold my lessons"
-                paying={reserving || creating}
-                error={payError || (formError ? { message: formError } : null)}
-              />
-            </>
-          )}
-        </div>
+      )}
+
+      {!isDirect ? (
+        <PaymentSection
+          leading={
+            <CustomerDetails
+              areaName={form.areaName}
+              customer={form.customer}
+              onChange={setCustomer}
+              locationName={displayLocation(form)}
+            />
+          }
+          summary={summaryNode}
+          totalAmount={totalAmount}
+          installmentMode={effectiveInstallmentMode}
+          modes={modes}
+          onInstallmentChange={(installmentMode) => {
+            setBookingResult(null);
+            setPayError(null);
+            setForm({ installmentMode });
+          }}
+          onPay={handlePay}
+          paying={paying || creating}
+          error={payError || (formError ? { message: formError } : null)}
+        />
+      ) : booking ? (
+        <PaymentSection
+          leading={
+            <ScheduleReview
+              bookingId={booking.bookingId}
+              heldSlots={heldSlots}
+              holdMinutes={getBookingRules(config).holdMinutes}
+              onChanged={updateHeldSlots}
+              onHoldExpired={(message) => {
+                resetKey();
+                setForm({ startDate: null, preferredSlots: [], planPreview: null });
+                navigate("/book", { replace: true, state: { notice: message } });
+              }}
+            />
+          }
+          summary={summaryNode}
+          totalAmount={totalAmount}
+          installmentMode={effectiveInstallmentMode}
+          modes={modes}
+          onInstallmentChange={(installmentMode) => {
+            setBookingResult(null);
+            setPayError(null);
+            setForm({ installmentMode });
+          }}
+          onPay={handlePay}
+          paying={paying || creating}
+          error={payError || (formError ? { message: formError } : null)}
+        />
+      ) : (
+        <PaymentSection
+          leading={
+            <CustomerDetails
+              areaName={form.areaName}
+              customer={form.customer}
+              onChange={setCustomer}
+              locationName={displayLocation(form)}
+            />
+          }
+          summary={summaryNode}
+          totalAmount={totalAmount}
+          installmentMode={form.installmentMode}
+          modes={modes}
+          onInstallmentChange={(installmentMode) => {
+            setBookingResult(null);
+            setPayError(null);
+            setForm({ installmentMode });
+          }}
+          onPay={handleReserve}
+          payLabel="Review & hold my lessons"
+          paying={reserving || creating}
+          error={payError || (formError ? { message: formError } : null)}
+        />
+      )}
       </div>
     </div>
   );

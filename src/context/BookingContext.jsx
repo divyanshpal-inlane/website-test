@@ -8,7 +8,30 @@ const initialForm = {
   latitude: null,
   longitude: null,
   locationName: null,
+  placeName: null,
   serviceable: false,
+  // Inside the activation (white) zone but no instructor covers the point yet, and the server's DP offer for it.
+  inActivationZone: false,
+  // The funnel session whose visitor gave name + phone at the start (the entry gate is shown until it matches).
+  entrySession: null,
+  // Service selection (page 1): what the customer needs and the licence they hold, per vehicle.
+  service: "CLASSES_ONLY", // always classes now (the service picker was removed); the 4W licence answer drives the flow
+  vehicles: ["4W"],
+  licences: {}, // { "4W": { status: "none" | "ll" | "dl", state: "KA" }, "2W": {...} }
+  rtoSelected: [], // optional RTO service codes the customer ticked (mandatory ones come from the server)
+  // The learner's own scheduling preferences (start date, comfortable windows, two-hour days): the plan is built from these.
+  learnerPrefs: null,
+  dpOffer: null,
+  // The down-payment request being paid on the final page (/book/down-payment).
+  dpShortageId: null,
+  // Sales callback (2W licence from another state): the request has been noted, and when the visitor would like the call.
+  callbackNoted: false,
+  callbackTime: null,
+  callbackNeedsTime: false,
+  // No 4W licence + classes: the customer says they will arrange their own Learner's Licence (the other way is an RTO service).
+  arrangesOwnLL: false,
+  // "Do you have a 2W LL/DL?" / "same state?" (kept apart from the 4W licence answer).
+  twoWheeler: { has: null, sameState: null },
   caseType: "course_rto",
   courseId: null,
   course: null,
@@ -24,6 +47,7 @@ const initialForm = {
   // in order on every course day starting at startDate.
   preferredSlots: [],
   planPreview: null,
+  softHold: null,
   selectedSlots: [],
   customer: {
     name: "",

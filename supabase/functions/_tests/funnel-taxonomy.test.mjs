@@ -96,7 +96,21 @@ test("client + server-only partitions the taxonomy exactly", () => {
 test("lifecycle events are additive and keep the PRD §4 contract intact", () => {
   assert.deepEqual(
     [...LIFECYCLE_EVENTS],
-    ["funnel_session_started", "serviceability_check_started", "lead_capture_started"],
+    [
+      "funnel_session_started",
+      "serviceability_check_started",
+      "lead_capture_started",
+      "page_viewed",
+      "no_slot_cta_clicked",
+      "slot_preferences_form_viewed",
+      "priority_hold_offer_viewed",
+      "service_selected",
+      "rto_services_changed",
+      "start_date_selected",
+      "time_preference_changed",
+      "journey_back_clicked",
+      "journey_exited",
+    ],
   );
   // The PRD list itself must NOT grow.
   assert.equal(FUNNEL_EVENTS.length, 21);

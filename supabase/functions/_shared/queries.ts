@@ -19,19 +19,31 @@ export interface ScheduleWindowRow {
 
 const PAGE_SIZE = 1000;
 
+/**
+ * Every live Schedule row in the window, paged.
+ *
+ * `instructorIds` (optional) limits the rows to those instructors. The availability
+ * engine only ever reads blocks of the instructors it is given, so a caller that
+ * already knows its eligible instructors can skip every other instructor's rows
+ * (about 3,400 rows over 4 pages for all instructors, against a few hundred).
+ * Omitted or empty = all instructors, exactly as before.
+ */
 export async function fetchAllScheduleWindow(
   client: any,
   dateFrom: string,
   dateTo: string,
+  instructorIds?: string[] | null,
 ): Promise<ScheduleWindowRow[]> {
   const rows: ScheduleWindowRow[] = [];
   for (let offset = 0; ; offset += PAGE_SIZE) {
-    const { data, error } = await client
+    let query = client
       .from("Schedule")
       .select("id, instructor_id, date, start_time, end_time, status, booking_id, booking:booking_id(created_at)")
       .not("status", "in", "(cancelled,rejected)")
       .gte("date", dateFrom)
-      .lte("date", dateTo)
+      .lte("date", dateTo);
+    if (instructorIds && instructorIds.length > 0) query = query.in("instructor_id", instructorIds);
+    const { data, error } = await query
       .order("id", { ascending: true })
       .range(offset, offset + PAGE_SIZE - 1);
     if (error) throw error;

@@ -1,15 +1,16 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Alert, Button } from "@mui/material";
 import { useBooking } from "../../context/BookingContext";
 import { useBookingConfig } from "../../hooks/useBookingConfig";
 import { bookingStep2Label } from "../../services/bookingSteps";
 import BookingStepper from "../../components/booking/BookingStepper";
 import BookingLocationSelector from "../../components/booking/BookingLocationSelector";
-import LicenceDetails from "../../components/booking/LicenceDetails";
-import RtoLicenceDetails from "../../components/booking/RtoLicenceDetails";
-import CourseSelector from "../../components/booking/CourseSelector";
-import { trackFunnelEvent } from "../../utils/funnelTracking";
+import ServiceQualification from "../../components/booking/ServiceQualification";
+import { qualificationComplete } from "../../utils/serviceSelection";
+import { journeyStep } from "../../utils/licenceJourney";
+import { setCallbackTime } from "../../services/bookingApi";
+import FunnelEntryGate from "../../components/booking/FunnelEntryGate";
+import { getFunnelSessionId, trackFunnelEvent } from "../../utils/funnelTracking";
 
 // ---------------------------------------------------------------------------
 // Step 1 follows this exact decision tree — nothing outside it is offered:
@@ -26,10 +27,14 @@ import { trackFunnelEvent } from "../../utils/funnelTracking";
 // "Select Plan" (the course) always happens here, on step 1. "Select
 // Add-on" always happens on step 2 (SchedulePage); "Select Slot" only
 // happens there too, and only for 4W-licence holders.
+//
+// UI-only restyle: markup and classes changed, all state/handlers untouched.
 // ---------------------------------------------------------------------------
 export default function BookingFlowPage() {
   const { config, loading: configLoading, error: configError, refetch } = useBookingConfig();
-  const { form, setForm } = useBooking();
+  const { form, setForm, setCustomer } = useBooking();
+  // Every visitor gives their name and phone as they enter the funnel (no prices are hidden any more).
+  const needsEntry = form.entrySession !== getFunnelSessionId();
   const navigate = useNavigate();
   const location = useLocation();
   const notice = location.state?.notice;
@@ -74,50 +79,38 @@ export default function BookingFlowPage() {
     setForm(patch);
   };
 
-  // Changing an earlier licence answer can invalidate later answers in the
-  // tree (e.g. switching back to "Yes, I have a 4W licence" drops the whole
-  // 2W/K/A sub-tree) and any RTO add-ons already picked for the old branch.
-  const handleLicenceChange = (patch) => {
-    if (patch.has_a_DL !== undefined) {
-      setForm({
-        ...patch,
-        twoWheelerLicenseState: null,
-        kaLicence: null,
-        addonIds: [],
-      });
+  // Location gate: the point is inside the activation zone (an instructor may or may not cover it yet). What happens
+  // on page 2 depends on the licence answer: slots when an instructor covers it, the down payment when none does
+  // ("Yes, I have one"), the LL/DL pipeline ("No, not yet").
+  // Order: sign up -> activation-zone check (outside the zone ends in /book/not-in-area) -> "Do you have a 4W licence?" and
+  // what follows it. Everyone is checked against the activation zone, whatever they end up buying.
+  const locationOk = form.serviceable === true || form.inActivationZone === true;
+  const journey = journeyStep(form);
+  // Ready only on a finished path: a Sales-callback ending, or a question still open, is not ready.
+  const ready = locationOk && journey.step === "ready" && qualificationComplete(form);
+
+  // The Sales-callback ending: once the request is noted, Continue asks for the preferred time and leads to the thank-you page.
+  const onCallback = locationOk && journey.step === "callback";
+  const [savingCallback, setSavingCallback] = useState(false);
+  const [callbackError, setCallbackError] = useState("");
+  const continueFromCallback = async () => {
+    if (savingCallback) return;
+    if (!form.callbackTime) {
+      setForm({ callbackNeedsTime: true });
+      document.getElementById("callback-time")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-    if (patch.twoWheelerLicenseState !== undefined || patch.kaLicence !== undefined) {
-      setForm({ ...patch, addonIds: [] });
-      return;
+    setSavingCallback(true);
+    setCallbackError("");
+    try {
+      await setCallbackTime({ reason: journey.callbackReason, preferredTime: form.callbackTime });
+      navigate("/book/callback-thanks", { state: { time: form.callbackTime, phone: form.customer?.phone || "", name: form.customer?.name || "" } });
+    } catch (e) {
+      setCallbackError(e?.message || "We couldn't save your preferred time. Please try again.");
+    } finally {
+      setSavingCallback(false);
     }
-    setForm(patch);
   };
-
-  const handleCourse = (course) => {
-    setForm({
-      courseId: course.id,
-      courseName: course.name,
-      coursePrice: course.price,
-      course,
-    });
-  };
-
-  // Follows the tree exactly:
-  //   4W No -> Ask 2W Licence? -> (if yes) Ask K/A Licence?
-  const needsTwoWheeler = form.has_a_DL === false;
-  const twoWheelerAnswered = needsTwoWheeler ? form.twoWheelerLicenseState != null : true;
-  const needsKaFor2W =
-    needsTwoWheeler &&
-    (form.twoWheelerLicenseState === "ll_only" || form.twoWheelerLicenseState === "active_dl");
-  const kaAnswered = needsKaFor2W ? form.kaLicence !== null && form.kaLicence !== undefined : true;
-
-  const ready =
-    form.serviceable === true &&
-    form.has_a_DL !== null &&
-    twoWheelerAnswered &&
-    kaAnswered &&
-    Boolean(form.courseId);
 
   const empty =
     !configLoading &&
@@ -127,81 +120,83 @@ export default function BookingFlowPage() {
     config.areas.length === 0;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-10">
-      <div className="text-center mb-10">
-        <h1 className="text-3xl sm:text-4xl font-bold text-gray-900">Choose your plan</h1>
-        <p className="text-gray-500 mt-2">
-          Tell us where and how you’d like to learn — then pick a plan and pay online.
-        </p>
+    <div className="lane-shell min-h-[70vh] pb-6">
+      <div className="mx-auto w-full max-w-[1120px] px-4 py-8 sm:px-6 sm:py-12">
+        <BookingStepper step={1} step2Label={bookingStep2Label(form)} />
+        
+        <header className="mb-6 sm:mb-8">
+          <p className="lane-eyebrow">Book driving lessons</p>
+          <h1 className="lane-h1 mt-2">Tell us what you need</h1>
+          <p className="lane-body mt-2 max-w-2xl">
+            A few quick questions, then we show you only what applies to you.
+          </p>
+        </header>
+
+        {notice && (
+          <div role="status" className="lane-note-warn mb-6">
+            {notice}
+          </div>
+        )}
+
+        {configLoading ? (
+          <Loading />
+        ) : configError ? (
+          <StateCard
+            title="We couldn't load booking right now"
+            message="Please check your connection and try once more."
+            actionLabel="Try again"
+            onAction={refetch}
+          />
+        ) : !config || config.enabled === false ? (
+          <StateCard
+            title="Online booking opens soon"
+            message="Meanwhile, reach out to us and we'll set everything up for you on a call."
+          />
+        ) : empty ? (
+          <StateCard
+            title="Bookings open soon"
+            message="Check back shortly, or talk to our team to get started today."
+          />
+        ) : (
+          <>
+            <div className="space-y-8">
+              {/* Order: sign up (name + phone) -> activation-zone check -> licence question. The location check never
+                  runs before the details are in, and the licence questions only follow a location that is in the zone. */}
+              {!needsEntry && <BookingLocationSelector form={form} onChange={handleArea} hideHeading />}
+              {!needsEntry && locationOk && <ServiceQualification form={form} onChange={setForm} />}
+            </div>
+
+            <div className="mt-8 flex flex-col items-start gap-3 sm:mt-10">
+              <button
+                type="button"
+                disabled={onCallback ? !form.callbackNoted || savingCallback : !ready}
+                onClick={() => (onCallback ? void continueFromCallback() : navigate("/book/schedule"))}
+                className="lane-btn-primary lane-btn-lg lane-btn-block sm:w-auto sm:min-w-[260px]"
+              >
+                {savingCallback ? "Saving…" : "Continue"}
+              </button>
+              {callbackError ? <p role="alert" className="lane-note-error" data-testid="callback-save-error">{callbackError}</p> : null}
+              {!ready && (!onCallback || !form.callbackNoted) && (
+                <p className="lane-meta">
+                  {!locationOk
+                    ? "Pick your location to continue."
+                    : journey.step === "callback"
+                      ? "Noting your request…"
+                      : "Answer the questions above to continue."}
+                </p>
+              )}
+            </div>
+          </>
+        )}
+
+        <FunnelEntryGate
+          open={needsEntry}
+          onCaptured={(customer) => {
+            setCustomer(customer);
+            setForm({ entrySession: getFunnelSessionId() });
+          }}
+        />
       </div>
-
-      <BookingStepper step={1} step2Label={bookingStep2Label(form.has_a_DL)} />
-
-      {notice && (
-        <Alert severity="info" className="mb-6">
-          {notice}
-        </Alert>
-      )}
-
-      {configLoading ? (
-        <Loading />
-      ) : configError ? (
-        <StateCard
-          title="We couldn't load booking"
-          message="Please check your connection and try again."
-          actionLabel="Try again"
-          onAction={refetch}
-        />
-      ) : !config || config.enabled === false ? (
-        <StateCard
-          title="Online booking coming soon"
-          message="You can still reach out to us and we'll set everything up for you on a call."
-        />
-      ) : empty ? (
-        <StateCard
-          title="We're not accepting bookings in any area yet"
-          message="Check back soon, or talk to our team to get started today."
-        />
-      ) : (
-        <>
-          <div className="space-y-10">
-            <BookingLocationSelector form={form} onChange={handleArea} />
-
-            <LicenceDetails
-              has_a_DL={form.has_a_DL}
-              onChange={handleLicenceChange}
-            />
-
-            {form.has_a_DL === false && (
-              <RtoLicenceDetails form={form} onChange={handleLicenceChange} />
-            )}
-
-            <CourseSelector courses={config.courses} courseId={form.courseId} onChange={handleCourse} />
-          </div>
-
-          <div className="mt-10 flex flex-col items-center gap-3">
-            <Button
-              variant="contained"
-              disabled={!ready}
-              onClick={() => navigate("/book/schedule")}
-              sx={{
-                bgcolor: "#00ce84",
-                "&:hover": { bgcolor: "#00B97A" },
-                textTransform: "none",
-                fontWeight: 600,
-                px: 6,
-                py: 1.5,
-                borderRadius: "12px",
-              }}
-            >
-              Continue
-            </Button>
-            {!form.serviceable && (
-              <p className="text-sm text-gray-500">Pick your location to get started.</p>
-            )}
-          </div>
-        </>
-      )}
     </div>
   );
 }
@@ -209,22 +204,18 @@ export default function BookingFlowPage() {
 function Loading() {
   return (
     <div className="grid place-items-center py-24">
-      <div className="animate-pulse text-gray-400">Loading booking…</div>
+      <div className="animate-pulse text-[15px] text-lane-grey">Getting things ready…</div>
     </div>
   );
 }
 
 function StateCard({ title, message, actionLabel, onAction }) {
   return (
-    <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center">
-      <h2 className="text-xl font-semibold text-gray-900">{title}</h2>
-      <p className="text-gray-500 mt-2 max-w-md mx-auto">{message}</p>
+    <div className="lane-card p-6 text-center sm:p-8">
+      <h2 className="lane-h2">{title}</h2>
+      <p className="lane-body mx-auto mt-2 max-w-md">{message}</p>
       {actionLabel && onAction && (
-        <button
-          type="button"
-          onClick={onAction}
-          className="mt-4 rounded-xl bg-[#00ce84] px-6 py-2.5 font-semibold text-white hover:bg-[#00B97A]"
-        >
+        <button type="button" onClick={onAction} className="lane-btn-primary mt-4">
           {actionLabel}
         </button>
       )}

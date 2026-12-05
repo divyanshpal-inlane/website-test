@@ -1,0 +1,15 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="30" height="18" viewBox="0 0 30 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Car" clip-path="url(#clip0_0_89)">
+<path id="Vector" d="M23 1H7C3.68629 1 1 3.68629 1 7V11C1 14.3137 3.68629 17 7 17H23C26.3137 17 29 14.3137 29 11V7C29 3.68629 26.3137 1 23 1Z" fill="#FFC229" stroke-width="1.5" stroke="#141414"/>
+<path id="Vector_2" d="M20.5 3.5H18.5C17.6716 3.5 17 4.17157 17 5V13C17 13.8284 17.6716 14.5 18.5 14.5H20.5C21.3284 14.5 22 13.8284 22 13V5C22 4.17157 21.3284 3.5 20.5 3.5Z" fill="#2B2B2B"/>
+<path id="Vector_3" d="M8.5 4H7.5C6.67157 4 6 4.67157 6 5.5V12.5C6 13.3284 6.67157 14 7.5 14H8.5C9.32843 14 10 13.3284 10 12.5V5.5C10 4.67157 9.32843 4 8.5 4Z" fill="#2B2B2B"/>
+<path id="Vector_4" d="M16 4H11V14H16V4Z" fill="#FFD966"/>
+<path id="Vector_5" d="M28 5.2C28.6627 5.2 29.2 4.66274 29.2 4C29.2 3.33726 28.6627 2.8 28 2.8C27.3373 2.8 26.8 3.33726 26.8 4C26.8 4.66274 27.3373 5.2 28 5.2Z" fill="#ECFFBD"/>
+<path id="Vector_6" d="M28 15.2C28.6627 15.2 29.2 14.6627 29.2 14C29.2 13.3373 28.6627 12.8 28 12.8C27.3373 12.8 26.8 13.3373 26.8 14C26.8 14.6627 27.3373 15.2 28 15.2Z" fill="#ECFFBD"/>
+</g>
+<defs>
+<clipPath id="clip0_0_89">
+<rect width="30" height="18" fill="white"/>
+</clipPath>
+</defs>
+</svg>

@@ -1,3 +1,4 @@
+import { visibleInstructorName } from "../../config/journey";
 import { useState } from "react";
 import { CalendarDays, Loader2, PencilLine, X } from "lucide-react";
 import { changeBookingSlot, isSlotConflict } from "../../services/bookingApi";
@@ -84,11 +85,17 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
   }
 
   return (
-    <section className="rounded-2xl border border-gray-200 bg-white p-6">
-      <h3 className="flex items-center gap-1.5 text-lg font-semibold mb-1">
-        <CalendarDays className="h-5 w-5 text-[#00ce84]" /> Your lessons
-      </h3>
-      <p className="text-sm text-gray-500 mb-4">
+    <section className="lane-card">
+      <div className="flex items-start gap-3">
+        <span className="lane-roundel lane-roundel-lime">
+          <CalendarDays className="h-5 w-5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="lane-eyebrow">Your schedule</p>
+          <h3 className="lane-h2 mt-1">Your lessons</h3>
+        </div>
+      </div>
+      <p className="lane-meta mt-2 mb-4">
         One trainer teaches the whole course. You can change any lesson here — the new time must
         fit the same trainer.
       </p>
@@ -99,52 +106,52 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
         {sorted.map((l) => {
           const editing = editingId === l.scheduleId;
           return (
-            <li key={l.scheduleId} className="rounded-xl border border-gray-200">
-              <div className="flex items-center justify-between px-4 py-2.5 text-sm">
-                <span className="flex items-center gap-3">
-                  <span className="grid place-items-center h-6 w-6 rounded-full bg-gray-900 text-white text-xs font-semibold">
+            <li key={l.scheduleId} className="overflow-hidden rounded-[12px] border border-lane-hairline">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-lane-ink text-[11px] font-bold text-white">
                     {l.lesson}
                   </span>
-                  <span className="font-medium text-gray-900">
+                  <span className="text-[13px] font-semibold text-lane-ink">
                     Lesson {l.lesson} · {fmtLesson(l)}
                   </span>
                   {/* TEMP-TEST (instructor name in slots) */}
-                  {l.instructorName && (
-                    <span className="text-xs text-gray-500 truncate max-w-[10rem]" title={l.instructorName}>
+                  {visibleInstructorName(l.instructorName) && (
+                    <span className="max-w-[10rem] truncate text-[12px] text-lane-grey" title={l.instructorName}>
                       {l.instructorName}
                     </span>
                   )}
                 </span>
-                <span className="flex items-center gap-3">
-                  <span className="font-semibold text-gray-700">
+                <span className="flex shrink-0 items-center gap-2.5">
+                  <span className="text-[13px] font-bold tabular-nums text-lane-ink">
                     {l.start_time} – {l.end_time}
                   </span>
                   {!editing && (
                     <button
                       type="button"
                       onClick={() => openEditor(l.scheduleId)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#00ce84] hover:text-[#00B97A]"
+                      className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-lane-ink bg-white px-3 py-1 text-[11px] font-bold text-lane-ink transition hover:bg-lane-lime/40"
                     >
-                      <PencilLine className="h-3.5 w-3.5" /> Change
+                      <PencilLine className="h-3.5 w-3.5" aria-hidden="true" /> Change
                     </button>
                   )}
                 </span>
               </div>
 
               {editing && (
-                <div className="border-t border-gray-100 px-4 py-4">
+                <div className="border-t border-lane-hairline bg-lane-palelime px-3 py-3">
                   {candidatesLoading ? (
                     <p className="flex items-center gap-2 text-sm text-gray-500">
                       <Loader2 className="h-4 w-4 animate-spin" /> Loading alternative times…
                     </p>
                   ) : candidates && candidates.length > 0 ? (
                     <div>
-                      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">
+                      <p className="lane-eyebrow mb-2">
                         Move this lesson to
                       </p>
                       {[...byDate.entries()].map(([date, slots]) => (
                         <div key={date} className="mb-3">
-                          <p className="text-xs font-medium text-gray-600 mb-1">{fmtLesson({ date })}</p>
+                          <p className="mb-1 text-[12px] font-semibold text-lane-ink">{fmtLesson({ date })}</p>
                           <div className="flex flex-wrap gap-2">
                             {slots.map((c) => (
                               <button
@@ -152,11 +159,11 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
                                 type="button"
                                 disabled={changing}
                                 onClick={() => pickCandidate(c)}
-                                className="rounded-lg border border-gray-300 px-3 py-1.5 flex flex-col items-center text-sm font-medium text-gray-700 hover:border-[#00ce84] hover:text-[#00ce84] disabled:opacity-50"
+                                className="flex flex-col items-center rounded-[10px] border-[1.5px] border-lane-hairline bg-white px-3 py-1.5 text-[12px] font-semibold text-lane-ink transition hover:border-lane-ink disabled:opacity-50"
                               >
                                 <span>{c.start_time}</span>
                                 {/* TEMP-TEST (instructor name in slots) */}
-                                {c.instructorName && (
+                                {visibleInstructorName(c.instructorName) && (
                                   <span className="text-[10px] font-normal text-gray-500 truncate max-w-[8rem]" title={c.instructorName}>
                                     {c.instructorName}
                                   </span>
@@ -176,9 +183,9 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
                     <button
                       type="button"
                       onClick={closeEditor}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-gray-900"
+                      className="inline-flex items-center gap-1 rounded-full px-1 py-1 text-[12px] font-bold text-lane-ink underline underline-offset-2"
                     >
-                      <X className="h-3.5 w-3.5" /> Cancel
+                      <X className="h-3.5 w-3.5" aria-hidden="true" /> Cancel
                     </button>
                     {changing && (
                       <span className="flex items-center gap-1.5 text-xs text-gray-500">
@@ -194,7 +201,7 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
       </ul>
 
       {typeof holdMinutes === "number" && (
-        <p className="text-xs text-gray-400 mt-3">
+        <p className="lane-meta mt-3 text-[12px]">
           Times are held for ~{holdMinutes} minutes while you pay. If the hold expires, we'll release
           the lessons and you can pick fresh times.
         </p>

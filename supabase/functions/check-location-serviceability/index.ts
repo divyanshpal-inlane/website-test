@@ -20,6 +20,8 @@ import {
   deriveCoordinateClientEventId,
   emitServerEvent,
 } from "../_shared/funnelEvents.ts";
+import { detectLocationShortage } from "../_shared/dpTriggers.ts";
+import { cleanText } from "../_shared/dpFlow.ts";
 
 function parseCoordinate(raw: unknown): number {
   const n = Number(raw);
@@ -55,6 +57,8 @@ serve(async (req) => {
       client_session_id?: unknown;
       /** How the visitor supplied the point: gps | search | map_pin | manual. */
       input_source?: unknown;
+      /** Optional human label for the point (what the visitor typed / picked). Used only for the shortage record. */
+      location_label?: unknown;
     };
 
     const hasLat = body.latitude !== undefined && body.latitude !== null && body.latitude !== "";
@@ -161,12 +165,27 @@ serve(async (req) => {
       );
     }
 
+    // Phase 4, Case A (additive; never changes `serviceable`): a point INSIDE the white zone that no active
+    // instructor covers is a genuine shortage. It is recorded, and the DP offer is returned when the flow is on.
+    // Outside the white zone, or a zone that could not be read, adds nothing: the answer stays "not serviceable".
+    const shortage = await detectLocationShortage({
+      client,
+      lat,
+      lng,
+      result,
+      sessionId: body.client_session_id,
+      locationLabel: cleanText(body.location_label, 160) || null,
+      userAgent: req.headers.get("user-agent"),
+    });
+
     return jsonResponse({
       serviceable: result.serviceable,
       areaId: result.areaId,
       areaName: result.areaName,
       areaLabel: result.areaLabel,
       eligibleInstructorCount: result.eligibleInstructorCount,
+      ...(shortage.whiteZone === null ? {} : { whiteZone: shortage.whiteZone }),
+      ...(shortage.dp ? { dp: shortage.dp } : {}),
     });
   } catch (error) {
     if (isBookingError(error)) return errorResponse(error);

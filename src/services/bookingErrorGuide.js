@@ -5,11 +5,51 @@
 // and render <BookingErrorNotice error={...} />.
 
 const GUIDES = {
+  already_assigned: {
+    title: "You already have an instructor for this course",
+    reason:
+      "You already have lessons booked for this course, and one course is always taught by the same instructor. That instructor can't take the lessons at the dates or times you picked.",
+    action:
+      "Pick a different start date or other times, or contact us if you'd like to change your instructor. Nothing has been charged.",
+  },
+  insufficient_slots: {
+    title: "Slots are open, but not from your start date",
+    reason: "There are free slots, but not enough in a row from the start date you picked to fit every lesson.",
+    action: "Pick a later start date or add more preferred times. Our Operations team can also coordinate a start date with you: tap Talk to an expert.",
+  },
+  no_availability: {
+    title: "No slot and no start date available",
+    reason: "We couldn't find any free slot for the times you picked, so no start date works right now.",
+    action: "Try other times or a later start date. Or tap Talk to an expert and our team will coordinate with you.",
+  },
+  contention: {
+    title: "Those times were just taken",
+    reason: "Someone else booked them while we were building your schedule.",
+    action: "Pick your times again.",
+  },
   slot_conflict: {
     title: "That time was just taken",
     reason:
       "Another booking (or a booking rule) grabbed one of the times while you were choosing. Your previous choices were released.",
     action: "Pick fresh lesson times from the updated list and try again.",
+  },
+  hold_invalid: {
+    title: "Your held lesson times changed",
+    reason:
+      "The lesson times we held for you no longer match this plan, so they can’t be booked as they are.",
+    action: "Pick your lesson times again from the schedule step. Nothing has been charged.",
+  },
+  lead_required: {
+    title: "Share your details to hold this time",
+    reason:
+      "We hold lesson times only for customers we can contact, so we need your name, mobile number and email first.",
+    action: "Enter your details in the box that opens, then your times will be held.",
+  },
+  slots_timeout: {
+    title: "Availability is taking too long",
+    reason:
+      "The availability check didn’t finish in time, so we couldn’t confirm free times.",
+    action: "Try again. Your choices are kept on this page.",
   },
   hold_expired: {
     title: "Your reservation window expired",

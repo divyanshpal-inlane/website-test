@@ -3,12 +3,27 @@
 // the flow rules — all read from the DB, never hardcoded. When the flow is
 // disabled (app_settings.booking_flow.enabled = false) only { enabled: false }
 // is returned so the site can render a "coming soon" state.
+//
+// Phase 2 (gated pricing): when app_settings.pricing_experiment.enabled is true,
+// each session is assigned to control (open pricing) or gated (prices withheld
+// until lead capture). Prices are removed SERVER-SIDE from the payload for a
+// locked gated session. The response is then never cacheable, because it varies
+// by session. When the experiment is disabled the response is identical to the
+// pre-Phase-2 behaviour, including its public cache header.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { readBookingFlowConfig } from "../_shared/config.ts";
+import {
+  PRICING_EXPERIMENT_SETTING_KEY,
+  buildPriceGatedCatalogue,
+  catalogueCachePolicy,
+  catalogueGateApplies,
+  readPricingExperimentConfig,
+  resolvePricingAccess,
+} from "../_shared/priceGate.ts";
 
 serve(async (req) => {
   const options = handleOptions(req);
@@ -16,6 +31,20 @@ serve(async (req) => {
 
   try {
     const client = serviceClient();
+
+    // The body is optional. The website sends the funnel session id and any
+    // unlock proof it holds. Anything malformed is treated as anonymous, which
+    // while the gate applies means locked.
+    let body: Record<string, unknown> = {};
+    try {
+      const raw = await req.text();
+      const parsed = raw && raw.trim() ? JSON.parse(raw) : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = {};
+    }
 
     const { data: settingRow } = await client
       .from("app_settings")
@@ -43,6 +72,13 @@ serve(async (req) => {
       return jsonResponse({ enabled: false, rules, gateway: config.gateway });
     }
 
+    const { data: experimentRow } = await client
+      .from("app_settings")
+      .select("value")
+      .eq("key", PRICING_EXPERIMENT_SETTING_KEY)
+      .maybeSingle();
+    const experiment = readPricingExperimentConfig(experimentRow?.value);
+
     const [areas, courses, addons, courseAddons] = await Promise.all([
       client
         .from("Serviceable_Areas")
@@ -62,6 +98,42 @@ serve(async (req) => {
       client.from("course_addons").select("course_id, addon_id, included"),
     ]);
 
+    const courseRows = (courses.data || []).map((c) => ({
+      id: c.id,
+      name: c.name,
+      code: c.code,
+      description: c.description || null,
+      isRecommended: Boolean(c.is_recommended),
+      duration: Number(c.duration) || 0,
+      totalLessons: Number(c.total_lessons) || 0,
+      price: Number(c.price) || 0,
+    }));
+    const addonRows = (addons.data || []).map((a) => ({
+      id: a.id,
+      code: a.code,
+      name: a.name,
+      description: a.description,
+      price: Number(a.price) || 0,
+    }));
+
+    // Phase 2: decide per session, server-side, before any price leaves here.
+    // With the experiment off this is a no-op and the response is the
+    // pre-Phase-2 payload, byte-for-byte, including its public cache header.
+    const access = experiment.enabled
+      ? await resolvePricingAccess(client, {
+        config: experiment,
+        clientSessionId: body.client_session_id,
+        unlockProof: body.price_unlock_proof,
+        secret: Deno.env.get("PRICE_UNLOCK_SECRET") ?? null,
+        clientSupportsGate: body.supports_price_gate,
+      })
+      : { gateActive: false, locked: false, reason: "experiment_disabled" as const, sessionId: null };
+
+    // A legacy client (TEMPORARY transition) gets the pre-Phase-2 response,
+    // headers included, exactly as if the experiment were off.
+    const gateApplies = catalogueGateApplies(access);
+    const catalogue = buildPriceGatedCatalogue(courseRows, addonRows, access);
+
     return jsonResponse({
       enabled: true,
       gateway: config.gateway,
@@ -70,30 +142,15 @@ serve(async (req) => {
         id: a.id,
         name: a.name,
       })),
-      courses: (courses.data || []).map((c) => ({
-        id: c.id,
-        name: c.name,
-        code: c.code,
-        description: c.description || null,
-        isRecommended: Boolean(c.is_recommended),
-        duration: Number(c.duration) || 0,
-        totalLessons: Number(c.total_lessons) || 0,
-        price: Number(c.price) || 0,
-      })),
-      addons: (addons.data || []).map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: a.name,
-        description: a.description,
-        price: Number(a.price) || 0,
-      })),
+      courses: catalogue.courses,
+      addons: catalogue.addons,
       courseAddons: (courseAddons.data || []).map((row) => ({
         courseId: row.course_id,
         addonId: row.addon_id,
         included: Boolean(row.included),
       })),
-      pricing: { currency: "INR" },
-    }, 200, { "Cache-Control": "public, max-age=60, s-maxage=60" });
+      pricing: catalogue.pricing,
+    }, 200, catalogueCachePolicy(gateApplies));
   } catch (error) {
     return errorResponse(error);
   }

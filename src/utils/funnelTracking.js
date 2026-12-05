@@ -30,7 +30,7 @@
  * client_event_id)`), while a genuinely different target is a new event.
  */
 
-import { resolveUTMsForSubmission } from "./utmTracking";
+import { resolveUTMsForSubmission } from "./utmTracking.js";
 
 const SESSION_STORAGE_KEY = "lane_funnel_session_id";
 
@@ -52,6 +52,16 @@ const CLIENT_EVENT_NAMES = new Set([
   "plan_page_viewed",
   "payment_option_selected",
   "lead_capture_started",
+  "page_viewed",
+  "no_slot_cta_clicked",
+  "slot_preferences_form_viewed",
+  "priority_hold_offer_viewed",
+  "service_selected",
+  "rto_services_changed",
+  "start_date_selected",
+  "time_preference_changed",
+  "journey_back_clicked",
+  "journey_exited",
 ]);
 
 // `import.meta.env` is replaced statically by Vite. The `?? {}` keeps the
@@ -124,6 +134,21 @@ export function getFunnelSessionId() {
     memorySessionId = uuidv4();
     return memorySessionId;
   }
+}
+
+/**
+ * Start a fresh funnel session (a new id for this tab). Used when the server says this session already belongs to a
+ * different person's details (same browser tab, a different phone number): the visitor gets a clean session instead of
+ * being stuck. Never call it in the middle of a booking: held slots belong to the session.
+ */
+export function resetFunnelSession() {
+  memorySessionId = null;
+  try {
+    window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // a new in-memory id is created by getFunnelSessionId
+  }
+  return getFunnelSessionId();
 }
 
 /**

@@ -91,6 +91,9 @@ export function licenceRequirementsFromAddons(codes: string[]): LicenceRequireme
     if (c === "rto_2w_ll_dl") two = widen(two, "ll_and_dl");
     else if (c === "rto_2w_dl") two = widen(two, "dl");
     else if (c === "rto_4w_ll_dl") four = widen(four, "ll_and_dl");
+    else if (c === "rto_2w_ll") two = widen(two, "ll");
+    else if (c === "rto_4w_ll") four = widen(four, "ll");
+    else if (c === "rto_4w_dl") four = widen(four, "dl");
     else if (c === "rto_dl_address_change") address = true;
   }
   const vehicle =
