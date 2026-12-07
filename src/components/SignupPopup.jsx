@@ -351,7 +351,7 @@ const SignupPopup = ({ router }) => {
           {/* Header Image Area */}
           <div className="w-full shrink-0 relative flex flex-col items-center justify-start overflow-hidden bg-transparent">
             <img
-              src="/popup_image.png"
+              src="/popup_image.webp"
               alt="Start Your Journey"
               className="w-full h-32 sm:h-40 object-cover object-center"
             />

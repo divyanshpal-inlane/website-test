@@ -342,6 +342,10 @@ export default function SchedulePage() {
         setShortfallDp(data.dp);
         setDpOffer(data.dp);
       } else if (data.plan && data.plan.ok === false) {
+        // Tell the funnel record that no schedule could be offered (a lead for Sales: see supabase/functions/_shared/leadDraft.ts).
+        const failure = typeof data.failureCode === "string" ? data.failureCode.toLowerCase() : "";
+        const scenario = failure === "no_availability" ? "none" : failure === "insufficient_slots" || failure === "already_assigned" ? "slots_no_date" : null;
+        if (scenario) void trackFunnelEvent("availability_problem", { page_key: "booking_schedule", scenario }, { target: scenario });
         // Carry the scheduler's reason code so the notice can explain it (see bookingErrorGuide).
         setPlanError({
           code: typeof data.failureCode === "string" ? data.failureCode.toLowerCase() : undefined,

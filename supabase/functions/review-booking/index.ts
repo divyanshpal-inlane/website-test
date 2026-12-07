@@ -63,6 +63,7 @@ import { errorResponse, BookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { verifyAdmin } from "../_shared/admin.ts";
 import { toOneRow } from "../_shared/embed.ts";
+import { sendFunnelWhatsApp } from "../_shared/messagingFlags.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -198,15 +199,11 @@ async function notifyScheduleConfirmed(
     const [y, m, d] = String(firstLesson.date).split("-");
     const startDate = d && m && y ? `${d}/${m}/${y}` : String(firstLesson.date);
 
-    const { error: messageError } = await client.functions.invoke("send-message", {
-      body: {
-        message_type: "SCHEDULE_PREPARED",
-        learner_id: learnerId,
-        start_date: startDate,
-        start_time: firstLesson.start_time,
-      },
+    // Behind the funnel WhatsApp switch (app_settings.messaging_flags); the message itself is unchanged.
+    await sendFunnelWhatsApp(client, {
+      messageType: "SCHEDULE_PREPARED",
+      body: { learner_id: learnerId, start_date: startDate, start_time: firstLesson.start_time },
     });
-    if (messageError) throw messageError;
   } catch (e) {
     console.error("review-booking: schedule-confirmed message failed", {
       bookingId,

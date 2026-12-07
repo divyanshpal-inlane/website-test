@@ -500,7 +500,7 @@ export default function ReviewPaymentPage() {
         <p className="lane-note mb-5">{notice}</p>
       )}
 
-      <SelectionsSummary form={form} rtoNames={(quote?.lines || []).map((l) => l.name).filter(Boolean)} />
+      <SelectionsSummary form={form} rtoNames={(quote?.lines || []).filter((l) => !l.includedIn && Number(l.price) > 0).map((l) => l.name).filter(Boolean)} />
 
       {needsLicenceFirst(form) && (
         <div className="lane-card mb-5" data-testid="review-licence-first">

@@ -85,7 +85,8 @@ export default function BookingErrorNotice({ error, onRetry, className = "" }) {
   const title = errorTitle(error) || FALLBACK_TITLE;
   const reason = guide?.reason || error?.message || FALLBACK_REASON;
   const action = guide?.action || FALLBACK_ACTION;
-  const showRaw = Boolean(error?.message && error?.message !== reason);
+  // A message we have a guide for already says it (title, why, what to do): the server sentence would only repeat it.
+  const showRaw = Boolean(!guide && error?.message && error?.message !== reason);
 
   return (
     <Shell

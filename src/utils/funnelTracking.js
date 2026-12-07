@@ -62,6 +62,7 @@ const CLIENT_EVENT_NAMES = new Set([
   "time_preference_changed",
   "journey_back_clicked",
   "journey_exited",
+  "availability_problem",
 ]);
 
 // `import.meta.env` is replaced statically by Vite. The `?? {}` keeps the

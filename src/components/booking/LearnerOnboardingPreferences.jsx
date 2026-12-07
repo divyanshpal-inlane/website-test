@@ -136,7 +136,7 @@ export default function LearnerOnboardingPreferences({ value, onChange, onSubmit
               <div className="sm:min-w-[560px]">
                 <div className="grid h-8 grid-cols-7 items-center gap-1 sm:gap-4">
                   {DAYS_OF_WEEK.map((day) => (
-                    <div key={day} className="truncate text-center text-[11px] font-semibold text-lane-ink sm:text-left sm:text-[13px]"><span className="sm:hidden">{day.slice(0, 3)}</span><span className="hidden sm:inline">{day}</span></div>
+                    <div key={day} className="truncate text-center text-[11px] font-semibold text-lane-ink sm:text-[13px]">{day.slice(0, 3)}</div>
                   ))}
                 </div>
                 <div className="mt-4 space-y-3">

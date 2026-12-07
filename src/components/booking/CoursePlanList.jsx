@@ -2,6 +2,7 @@ import { visibleInstructorName } from "../../config/journey";
 import { useMemo, useState } from "react";
 import { ChevronDown, Loader2, Clock, X } from "lucide-react";
 import BookingErrorNotice from "./BookingErrorNotice";
+import { formatClock12 } from "../../utils/formatDate";
 
 const fmtLesson = (l) =>
   new Date(`${l.date}T00:00:00`).toLocaleDateString("en-IN", {
@@ -71,7 +72,7 @@ function CandidateDates({ dates, lessonNo, onPick }) {
                       >
                         <span className="flex items-center gap-1">
                           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                          {s.start}
+                          {formatClock12(s.start)}
                         </span>
                         {s.inPreference === false ? <span className="text-[10px] font-medium text-[#6B5320]">Outside your times</span> : null}
                         {/* TEMP-TEST (instructor name in slots) */}
@@ -193,7 +194,7 @@ export default function CoursePlanList({
                 </span>
                 <span className="flex shrink-0 items-center gap-2.5">
                   <span className="text-[13px] font-bold tabular-nums text-lane-ink">
-                    {l.start_time} – {l.end_time}
+                    {formatClock12(l.start_time)} – {formatClock12(l.end_time)}
                   </span>
                   {editable ? (
                     <button

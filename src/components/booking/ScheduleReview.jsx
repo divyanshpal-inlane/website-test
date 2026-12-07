@@ -1,4 +1,5 @@
 import { visibleInstructorName } from "../../config/journey";
+import { formatClock12 } from "../../utils/formatDate";
 import { useState } from "react";
 import { CalendarDays, Loader2, PencilLine, X } from "lucide-react";
 import { changeBookingSlot, isSlotConflict } from "../../services/bookingApi";
@@ -124,7 +125,7 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
                 </span>
                 <span className="flex shrink-0 items-center gap-2.5">
                   <span className="text-[13px] font-bold tabular-nums text-lane-ink">
-                    {l.start_time} – {l.end_time}
+                    {formatClock12(l.start_time)} – {formatClock12(l.end_time)}
                   </span>
                   {!editing && (
                     <button
@@ -161,7 +162,7 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
                                 onClick={() => pickCandidate(c)}
                                 className="flex flex-col items-center rounded-[10px] border-[1.5px] border-lane-hairline bg-white px-3 py-1.5 text-[12px] font-semibold text-lane-ink transition hover:border-lane-ink disabled:opacity-50"
                               >
-                                <span>{c.start_time}</span>
+                                <span>{formatClock12(c.start_time)}</span>
                                 {/* TEMP-TEST (instructor name in slots) */}
                                 {visibleInstructorName(c.instructorName) && (
                                   <span className="text-[10px] font-normal text-gray-500 truncate max-w-[8rem]" title={c.instructorName}>

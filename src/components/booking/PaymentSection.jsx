@@ -34,7 +34,9 @@ export default function PaymentSection({
     <section className="lane-card">
       <p className="lane-eyebrow">Payment</p>
       <h2 className="lane-h2 mt-1">How would you like to pay?</h2>
-      <p className="lane-body mt-1">You can pay the full amount now, or 50% today and the rest later.</p>
+      <p className="lane-body mt-1">
+        {modes.includes("first_half") ? "You can pay the full amount now, or 50% today and the rest later." : "Pay the full amount now to confirm your classes."}
+      </p>
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         {modes.map((mode) => {

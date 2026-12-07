@@ -14,7 +14,7 @@ export default function PaymentSummary({ quote, loading }) {
     rows.push({
       key: l.code,
       label: l.name,
-      tag: l.mandatory ? "Required" : "Optional",
+      tag: l.mandatory ? "Required" : null,
       note: l.includedIn ? `Included in ${l.includedIn}` : null,
       amount: l.price,
     });
@@ -35,15 +35,17 @@ export default function PaymentSummary({ quote, loading }) {
             >
               <span className="min-w-0 text-lane-slate">
                 <span className="font-semibold text-lane-ink">{r.label}</span>
-                <span
-                  className={`ml-2 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                    r.tag === "Required"
-                      ? "border-lane-ink/15 bg-lane-palelime text-lane-ink"
-                      : "border-lane-hairline bg-white text-lane-grey"
-                  }`}
-                >
-                  {r.tag}
-                </span>
+                {r.tag ? (
+                  <span
+                    className={`ml-2 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                      r.tag === "Required"
+                        ? "border-lane-ink/15 bg-lane-palelime text-lane-ink"
+                        : "border-lane-hairline bg-white text-lane-grey"
+                    }`}
+                  >
+                    {r.tag}
+                  </span>
+                ) : null}
                 {r.note ? <span className="ml-2 text-[12px] text-lane-warm">{r.note}</span> : null}
               </span>
               <span className="shrink-0 font-semibold tabular-nums text-lane-ink">{r.note ? "—" : formatINR(r.amount)}</span>

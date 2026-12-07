@@ -11,6 +11,7 @@
     "dev": "vite",
     "build": "vite build && node prerender.js",
     "test:booking": "node --test supabase/functions/_tests/*.test.mjs",
+    "lead:draft": "node scripts/lead-draft-console.mjs",
     "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
     "host": "vite --host",

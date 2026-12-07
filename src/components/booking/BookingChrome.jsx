@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { Helmet } from "react-helmet-async";
 import TalkToExpertButton from "./TalkToExpertButton";
 import { trackExit } from "../../utils/journeyEvents";
 
@@ -15,5 +16,13 @@ export default function BookingChrome() {
     window.addEventListener("pagehide", onHide);
     return () => window.removeEventListener("pagehide", onHide);
   }, []);
-  return <TalkToExpertButton />;
+  return (
+    <>
+      {/* The booking pages are a private journey, not pages for search results: they are kept out of the index. */}
+      <Helmet>
+        <meta name="robots" content="noindex, nofollow" />
+      </Helmet>
+      <TalkToExpertButton />
+    </>
+  );
 }

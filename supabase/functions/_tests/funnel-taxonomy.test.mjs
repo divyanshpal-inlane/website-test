@@ -110,6 +110,7 @@ test("lifecycle events are additive and keep the PRD §4 contract intact", () =>
       "time_preference_changed",
       "journey_back_clicked",
       "journey_exited",
+      "availability_problem",
     ],
   );
   // The PRD list itself must NOT grow.

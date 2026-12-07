@@ -227,7 +227,7 @@ const Navbar2 = ({
                     gap: 0.5,
                   }}
                 >
-                  Driving{" "}
+                  Learn To Drive{" "}
                   {drivingDrawerOpen ? <ExpandLess /> : <ExpandMore />}
                 </Typography>
               }
@@ -301,7 +301,7 @@ const Navbar2 = ({
                     gap: 0.5,
                   }}
                 >
-                  Buy and Sell{" "}
+                  Buy & Sell Car{" "}
                   {buySellDrawerOpen ? <ExpandLess /> : <ExpandMore />}
                 </Typography>
               }

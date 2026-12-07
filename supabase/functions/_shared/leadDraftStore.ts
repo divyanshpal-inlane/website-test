@@ -44,6 +44,13 @@ async function loadSources(client: Db, lead: Record<string, unknown>): Promise<D
   const { data: bookings } = learnerIds.length
     ? await client.from("booking").select(BOOKING_COLUMNS).in("learner_id", learnerIds).order("created_at", { ascending: false }).limit(10)
     : { data: [] };
+  const bookingIds = ((bookings ?? []) as Array<{ id: string }>).map((b) => b.id);
+  const { data: lessons } = bookingIds.length
+    ? await client.from("Schedule").select("booking_id, date, start_time, status").in("booking_id", bookingIds).limit(200)
+    : { data: [] };
+  const { data: decisions } = bookingIds.length
+    ? await client.from("funnel_review_decisions").select("booking_id, decision, reason, decided_at").in("booking_id", bookingIds).order("decided_at", { ascending: false }).limit(20)
+    : { data: [] };
   const { data: shortages } = await client.from("funnel_instructor_shortages").select("id, payment_status, service, licence_type, course_name, dp_amount, created_at").eq("lead_id", leadId);
   const { data: callbacks } = await client.from("funnel_callback_requests").select("reason, created_at, preferred_time").eq("lead_id", leadId);
 
@@ -76,6 +83,8 @@ async function loadSources(client: Db, lead: Record<string, unknown>): Promise<D
     bookings: (bookings ?? []) as DraftSources["bookings"],
     shortages: (shortages ?? []) as DraftSources["shortages"],
     callbacks: (callbacks ?? []) as DraftSources["callbacks"],
+    lessons: (lessons ?? []) as DraftSources["lessons"],
+    decisions: (decisions ?? []) as DraftSources["decisions"],
     eventCourse,
   };
 }

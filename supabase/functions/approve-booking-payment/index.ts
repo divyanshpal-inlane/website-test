@@ -30,6 +30,7 @@ import {
   emitServerEvent,
 } from "../_shared/funnelEvents.ts";
 import { findLeadByPhone } from "../_shared/funnelStore.ts";
+import { sendFunnelWhatsApp } from "../_shared/messagingFlags.ts";
 import { phoneToLast10 } from "../_shared/funnelTaxonomy.ts";
 
 const UUID_RE =
@@ -523,14 +524,11 @@ const { error: bookingError } = await client
     // function - it is only invoked here, never deployed.
     try {
       if (body.skipThankYou === true) throw new Error("thank-you skipped by caller");
-      const { error: messageError } = await client.functions.invoke("send-message", {
-        body: {
-          message_type: THANK_YOU_MESSAGE_TYPE,
-          learner_id: learnerId,
-          payment_amount: paidAmount,
-        },
+      // Behind the funnel WhatsApp switch (app_settings.messaging_flags); the message itself is unchanged.
+      await sendFunnelWhatsApp(client, {
+        messageType: THANK_YOU_MESSAGE_TYPE,
+        body: { learner_id: learnerId, payment_amount: paidAmount },
       });
-      if (messageError) throw messageError;
     } catch (messageErr) {
       console.error(
         "approve-booking-payment: thank-you message failed",

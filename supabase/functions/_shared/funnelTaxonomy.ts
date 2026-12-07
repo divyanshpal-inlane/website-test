@@ -95,6 +95,8 @@ export const LIFECYCLE_EVENTS = [
   "time_preference_changed",
   "journey_back_clicked",
   "journey_exited",
+  // The schedule step could not offer a schedule (scenario: none = no slot at all, slots_no_date = none from the chosen start date).
+  "availability_problem",
 ] as const;
 
 export type LifecycleEventName = (typeof LIFECYCLE_EVENTS)[number];
@@ -298,6 +300,7 @@ export const EVENT_PROPERTY_KEYS: Record<FunnelEventName, readonly string[]> = {
   time_preference_changed: ["page_key", "slot_count", "flexible"],
   journey_back_clicked: ["page_key", "target_page_key"],
   journey_exited: ["page_key"],
+  availability_problem: ["page_key", "scenario"],
 };
 
 /**

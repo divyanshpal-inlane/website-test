@@ -1,9 +1,14 @@
 import { useNavigate, Link } from "react-router-dom";
 import { CalendarX2, AlertTriangle, RotateCcw } from "lucide-react";
+import { useBookingConfig } from "../../hooks/useBookingConfig";
+import { getBookingRules } from "../../services/bookingRules";
+import { holdSentence } from "../../utils/holdSentence";
 
 // UI-only restyle.
 export default function BookingErrorPage() {
   const navigate = useNavigate();
+  const { config } = useBookingConfig();
+  const holdMinutes = getBookingRules(config).holdMinutes;
 
   return (
     <div className="lane-shell min-h-[70vh] pb-8">
@@ -14,8 +19,8 @@ export default function BookingErrorPage() {
         <p className="lane-eyebrow">Slots unavailable</p>
         <h1 className="lane-h1 mt-2">Those slots were just taken</h1>
         <p className="lane-body mx-auto mt-3 max-w-xl">
-          Someone else grabbed them while you were completing your booking (they're held for only 30
-          minutes). No payment was taken — pick fresh slots and carry on.
+          Someone else grabbed them while you were completing your booking ({holdSentence(holdMinutes)}). No payment was
+          taken — pick fresh slots and carry on.
         </p>
 
         <div className="lane-card mt-8 space-y-3 text-left text-[14px] leading-[1.35] text-lane-slate">

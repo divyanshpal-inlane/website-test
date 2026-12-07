@@ -23,7 +23,7 @@ const OPTIONS = [
   },
   {
     value: "none",
-    label: "No license",
+    label: "No licence",
     description:
       "Not yet. We'll help you get one.",
     Icon: CarFront,

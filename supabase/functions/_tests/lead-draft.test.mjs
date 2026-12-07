@@ -115,7 +115,7 @@ test("the record uses the CRM labels, is deterministic, and never guesses a stag
   assert.match(a.record["Additional Notes"], /Paid in full\./);
   assert.match(a.record["Additional Notes"], /has a 4W driving licence/);
   assert.match(a.record["Additional Notes"], /Course: Comprehensive/);
-  assert.match(a.record["Additional Notes"], /Paid: Rs 10000/);
+  assert.match(a.record["Additional Notes"], /Paid Rs 10000 in full/);
   assert.ok(!("Stage" in a.record) && !("Lead Source" in a.record), "not configured -> left out");
   assert.deepEqual(a.missing, ["stage:booking_paid", "lead_source"]);
   const configured = readSyncSettings({ mode: "shadow", enabled_from: iso(-1000), stages: { booking_paid: "Closed Won" }, lead_source: "Web Funnel", labels: { stage: "Lead Stage" } });
@@ -273,3 +273,66 @@ test("the draft modules have no network access at all", () => {
   assert.doesNotMatch(strip(readFileSync(new URL("../lead-draft-sync/index.ts", import.meta.url), "utf8")), /\bfetch\s*\(|CRATIO_/, "the function does not send anything either");
 });
 
+
+// ───────── v2: what Sales gets for a customer with a licence (DL / LL holders) ─────────
+const PAID_DL = {
+  id: "b1", status: "confirmed", course_id: "c1", course_name: "Mini Course - Flyover", total_amount: "4000", installment_mode: "first_half", installment1_amount: "2000",
+  qualification: { licences: { "4W": { status: "dl" } } }, location_name: "HSR Layout",
+  learner_preferences: { startDate: "2026-12-15", flexible: false, cells: [{ day: 1, band: "9-12" }, { day: 3, band: "9-12" }, { day: 3, band: "18-21" }] },
+};
+const LESSONS = [
+  { booking_id: "b1", date: "2026-12-17", start_time: "10:00:00", status: "tentative" },
+  { booking_id: "b1", date: "2026-12-15", start_time: "09:00:00", status: "tentative" },
+];
+
+test("v2 draft for a paid DL holder: preferences, proposed schedule, payment mode, and Ops' decision", () => {
+  const d = buildDraft(src({ bookings: [PAID_DL], lessons: LESSONS }));
+  assert.equal(d.v, 2);
+  assert.deepEqual(d.selections.preferences, { startDate: "2026-12-15", flexible: false, days: ["Monday", "Wednesday"], times: ["9 AM - 12 PM", "6 PM - 9 PM"] });
+  assert.deepEqual(d.selections.schedule, { lessonCount: 2, first: { date: "2026-12-15", startTime: "09:00:00" }, state: "held" });
+  assert.deepEqual([d.payment.status, d.payment.mode, d.payment.amount, d.payment.total, d.payment.dueLater], ["paid", "first_half", 2000, 4000, 2000]);
+  assert.equal(d.ops, null);
+  // Ops approves: the lessons become booked and the decision is in the draft
+  const approved = buildDraft(src({ bookings: [PAID_DL], lessons: LESSONS.map((l) => ({ ...l, status: "booked" })), decisions: [{ booking_id: "b1", decision: "approved", reason: null, decided_at: iso(30) }] }));
+  assert.equal(approved.selections.schedule.state, "booked");
+  assert.deepEqual([approved.ops.decision, approved.ops.reason], ["approved", null]);
+  const rejected = buildDraft(src({ bookings: [PAID_DL], lessons: LESSONS, decisions: [{ booking_id: "b1", decision: "rejected", reason: "Name does not match", decided_at: iso(30) }] }));
+  assert.deepEqual([rejected.ops.decision, rejected.ops.reason], ["rejected", "Name does not match"]);
+});
+
+test("v2 note for Sales carries the schedule, payment split and Ops' decision", () => {
+  const s = src({ bookings: [PAID_DL], lessons: LESSONS, decisions: [{ booking_id: "b1", decision: "approved", decided_at: iso(30) }] });
+  const note = buildNote(buildDraft(s), "booking_paid");
+  assert.match(note, /Free on Monday, Wednesday; 9 AM - 12 PM, 6 PM - 9 PM\./);
+  assert.match(note, /Proposed schedule: 2 classes from 2026-12-15 09:00 \(waiting for Ops approval\)\./);
+  assert.match(note, /Paid Rs 2000 now \(first half\), Rs 2000 due after the first class\./);
+  assert.match(note, /Ops: approved\./);
+  assert.ok(note.length <= 1500);
+});
+
+test("no slot: the scheduler's 'nothing available' message ends the journey at once, until the visitor gets to the review page", () => {
+  const problem = { event_name: "availability_problem", occurred_at: iso(10), properties: { scenario: "none", page_key: "booking_schedule" } };
+  const s = src({ events: [page("booking_schedule", 9), problem] });
+  const d = buildDraft(s);
+  assert.equal(d.signals.availabilityProblem, "none");
+  assert.deepEqual(decide(s, d, SETTINGS, at(11)), { state: "ready", endReason: "no_slot" });
+  assert.match(buildNote(d, "no_slot"), /No slot for the chosen days and times\./);
+  // the same visitor then finds a schedule and reaches review: the problem no longer counts
+  const s2 = src({ events: [page("booking_schedule", 9), problem, page("booking_review", 15)] });
+  assert.equal(buildDraft(s2).signals.availabilityProblem, null);
+  assert.equal(decide(s2, buildDraft(s2), SETTINGS, at(16)).state, "draft");
+  const slotsNoDate = buildDraft(src({ events: [{ ...problem, properties: { scenario: "slots_no_date" } }] }));
+  assert.equal(slotsNoDate.signals.availabilityProblem, "slots_no_date");
+});
+
+test("expert request and a failed payment each end the journey; a paid booking always wins", () => {
+  const expert = src({ events: [page("booking_schedule", 3), { event_name: "expert_contact_requested", occurred_at: iso(4), properties: {} }] });
+  assert.equal(decide(expert, buildDraft(expert), SETTINGS, at(5)).endReason, "expert_requested");
+  const failed = src({ events: [page("booking_review", 3), { event_name: "payment_failed", occurred_at: iso(4), properties: {} }] });
+  assert.equal(decide(failed, buildDraft(failed), SETTINGS, at(5)).endReason, "payment_failed");
+  const paid = src({ bookings: [PAID_DL], events: [{ event_name: "payment_failed", occurred_at: iso(4), properties: {} }, { event_name: "expert_contact_requested", occurred_at: iso(2), properties: {} }] });
+  assert.equal(decide(paid, buildDraft(paid), SETTINGS, at(5)).endReason, "booking_paid");
+  // a callback request still outranks them
+  const cb = src({ callbacks: [{ reason: "no_preferred_slot" }], events: [{ event_name: "expert_contact_requested", occurred_at: iso(2), properties: {} }] });
+  assert.equal(decide(cb, buildDraft(cb), SETTINGS, at(5)).endReason, "callback_requested");
+});
