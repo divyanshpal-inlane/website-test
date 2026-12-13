@@ -64,6 +64,7 @@ import {
 } from "../_shared/webRecords.ts";
 import { captureLead } from "../_shared/funnelEvents.ts";
 import { licenceTypeFromQualification } from "../_shared/licenceFlow.ts";
+import { assertNoCallbackLock, hasCallbackLock, CALLBACK_REQUESTED_MESSAGE } from "../_shared/callbackLock.ts";
 import { assertLeadHasNoFunnelPurchase, assertNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
 import { normalizeTwoWheelerAnswer } from "../_shared/twoWheelerAnswer.ts";
 import { readClassSchedulerSettings, windowDaysForHeldPlan } from "../_shared/classSchedulerFunnel.ts";
@@ -512,10 +513,14 @@ serve(async (req) => {
 
     const phone = normalizePhone(customer.phone);
     await assertNoFunnelPurchase(client, phone);
+    await assertNoCallbackLock(client, phone);
     if (isUuid(body.client_session_id) && !wantsSlots) {
       const session = await client.from("lead_sessions").select("lead_id").eq("client_session_id", body.client_session_id).maybeSingle();
       if (session.error) throw session.error;
-      if (session.data?.lead_id) await assertLeadHasNoFunnelPurchase(client, session.data.lead_id);
+      if (session.data?.lead_id) {
+        await assertLeadHasNoFunnelPurchase(client, session.data.lead_id);
+        if (await hasCallbackLock(client, session.data.lead_id)) throw new BookingError(409, "callback_already_requested", CALLBACK_REQUESTED_MESSAGE);
+      }
     }
     if (!phone) {
       throw new BookingError(422, "validation_error", "Please enter a valid 10-digit phone number.");

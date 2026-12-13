@@ -10,6 +10,8 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
+import { sendReadyDrafts } from "../_shared/cratioSender.ts";
+import { resolveSessionLead } from "../_shared/slotHolds.ts";
 import { handleCallbackRequest, handleCallbackTime } from "../_shared/salesCallback.ts";
 
 serve(async (req: Request) => {
@@ -27,7 +29,20 @@ serve(async (req: Request) => {
     const body = parsed as Record<string, unknown>;
     // action "set_time": the visitor picked when they would like the call (see handleCallbackTime)
     if (body.action === "set_time") return jsonResponse(await handleCallbackTime(body, { client: serviceClient() }));
-    return jsonResponse(await handleCallbackRequest(body, { client: serviceClient() }));
+    const client = serviceClient();
+    const result = await handleCallbackRequest(body, { client });
+    if (body.reason === "no_preferred_slot") {
+      try {
+        const id = await resolveSessionLead(client, body.client_session_id);
+        const { data } = await client.from("funnel_leads").select("phone_normalized").eq("id", id).maybeSingle();
+        if (/^\d{10}$/.test(data?.phone_normalized ?? "")) {
+          await sendReadyDrafts({ client, callbackPhone: data.phone_normalized, env: (key) => Deno.env.get(key), fetchFn: fetch });
+        }
+      } catch (e) {
+        console.error("request-callback: CRM delivery failed", e instanceof Error ? e.message : String(e));
+      }
+    }
+    return jsonResponse(result);
   } catch (error) {
     if (error instanceof SyntaxError) {
       return jsonResponse({ error: { code: "validation_error", message: "Malformed JSON body." } }, 422);

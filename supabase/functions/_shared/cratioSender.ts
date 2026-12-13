@@ -63,6 +63,8 @@ export interface SenderDeps {
   log?: (event: string, data: Record<string, unknown>) => void;
   limit?: number;
   restOnly?: boolean;
+  /** Internal, exact-phone delivery for a server-verified terminal callback. */
+  callbackPhone?: string;
 }
 
 export interface SendSummary {
@@ -126,12 +128,14 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
   const settings = await loadSettings(deps.client);
   const send = settings.send;
   const summary: SendSummary = { enabled: send.enabled, dryRun: send.dryRun, looked: 0, sent: 0, failed: 0, unclear: 0, dryRuns: 0, skipped: 0, reset: 0 };
-  if (!send.enabled) return summary;
+  const callbackPhone = deps.callbackPhone;
+  if (!send.enabled && !callbackPhone) return summary;
 
   const client = deps.client;
   // a row stuck in `sending` was interrupted: we cannot know whether it went, so it is parked for a human
   const stuckBefore = new Date(now.getTime() - STUCK_SENDING_MS).toISOString();
-  const { data: stuck } = await client.from("funnel_lead_drafts").select("phone10, history, updated_at").eq("state", "sending").lt("updated_at", stuckBefore).limit(20);
+  const { data: stuck } = callbackPhone ? { data: [] } : await client.from("funnel_lead_drafts")
+    .select("phone10, history, updated_at").eq("state", "sending").lt("updated_at", stuckBefore).limit(20);
   for (const r of (stuck ?? []) as Array<{ phone10: string; history: unknown }>) {
     await client.from("funnel_lead_drafts").update({ state: "unclear", last_error: "interrupted while sending", history: trimHistory(r.history, { at: nowIso, state: "unclear", note: "interrupted while sending" }), updated_at: nowIso }).eq("phone10", r.phone10).eq("state", "sending");
     log("unclear", { phone10: r.phone10, why: "interrupted while sending" });
@@ -141,7 +145,8 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
   // Only the numbers the sender may send are even read (every abandoned visitor stays `ready` as a draft, and thousands of those
   // must never crowd out the few that are in scope). The code check below stays as the second lock.
   let readQuery = client.from("funnel_lead_drafts").select("*").in("state", ["ready", "failed"]);
-  if (send.phonePrefixes.length > 0 && typeof readQuery.or === "function") readQuery = readQuery.or(send.phonePrefixes.map((p) => `phone10.like.${p}*`).join(","));
+  if (callbackPhone) readQuery = readQuery.eq("phone10", callbackPhone).eq("end_reason", "callback_requested");
+  else if (send.phonePrefixes.length > 0 && typeof readQuery.or === "function") readQuery = readQuery.or(send.phonePrefixes.map((p) => `phone10.like.${p}*`).join(","));
   const { data: rows, error } = await readQuery.limit(deps.restOnly ? Math.min(deps.limit ?? 16, 16) : deps.limit ?? 50);
   if (error) throw error;
   const restBase = deps.env("CRATIO_REST_BASE_URL");
@@ -156,7 +161,7 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
     const draft = row.draft as Draft;
     const reason = row.end_reason as EndReason | null;
     const phone10 = String(row.phone10);
-    if (!draft || !reason || !(deps.restOnly ? draft.funnel && inSendScope(send, draft.journey.segment ?? draft.journey.licence4W, phone10) : isSendEligible(draft, send))) {
+    if (!draft || !reason || !(callbackPhone ? phone10 === callbackPhone && reason === "callback_requested" && draft.callback.requested : deps.restOnly ? draft.funnel && inSendScope(send, draft.journey.segment ?? draft.journey.licence4W, phone10) : isSendEligible(draft, send))) {
       summary.skipped++;
       continue;
     }
@@ -177,10 +182,15 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
         continue;
       }
     }
-    const stage = stageFor(settings.stages, send.stage, draft, reason);
+    const stage = callbackPhone ? "CALL BACK" : stageFor(settings.stages, send.stage, draft, reason);
     // an UPDATE lead: the customer was already sent at an earlier step (state is "ready" again because the journey moved on)
     const sentBefore = [...(Array.isArray(row.history) ? row.history : [])].reverse().find((e: { state?: string }) => e?.state === "sent") as { reason?: string } | undefined;
     const payload = buildWebhookLead(draft, reason, send, nowIso, stage, sentBefore?.reason ?? null);
+    if (callbackPhone) {
+      payload.leadStage = "CALL BACK";
+      payload.leadSource = "Website - Customer Web Funnel";
+      payload.source = payload.leadSource;
+    }
     const restRecord = deps.restOnly ? funnelRestRecord(draft, reason, restFields) : null;
     const hash = stableHash({ reason, payload: restRecord ?? { ...payload, leadDate: "" } });
     if (!deps.restOnly) log("payload", { phone10, reason, stage: send.stage, payload });

@@ -16,7 +16,8 @@ export default function CallbackThankYouPage() {
   const { form } = useBooking();
   const name = String(state?.name || form?.customer?.name || "").trim();
   const phone = formatPhone(String(state?.phone || form?.customer?.phone || "").trim());
-  const when = callbackTimePhrase(state?.time || form?.callbackTime);
+  const generalCallback = state?.reason === "expert" || state?.reason === "no_preferred_slot";
+  const when = generalCallback ? null : callbackTimePhrase(state?.time || form?.callbackTime);
   const firstName = name.split(/\s+/)[0] || "";
 
   return (
@@ -39,6 +40,13 @@ export default function CallbackThankYouPage() {
       </section>
 
       <div className="mx-auto w-full max-w-[1000px] px-4 pt-8 sm:px-6 sm:pt-10">
+        {generalCallback ? (
+          <section className="lane-card mx-auto max-w-xl text-center">
+            <h2 className="lane-h3">Please wait for our call</h2>
+            <p className="lane-body mt-2">Our team will help with your questions and next steps. No booking or payment is needed now.</p>
+            <Link to="/" className="lane-btn-primary lane-btn-lg mt-5">Back to home</Link>
+          </section>
+        ) : <>
         <div className="grid gap-4 sm:grid-cols-2">
           <section className="lane-card text-left">
             <span className="lane-roundel lane-roundel-lime h-9 w-9">
@@ -69,6 +77,7 @@ export default function CallbackThankYouPage() {
             Back to home
           </Link>
         </p>
+        </>}
       </div>
     </div>
   );

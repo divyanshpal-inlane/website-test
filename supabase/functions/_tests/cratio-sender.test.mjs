@@ -99,7 +99,7 @@ test("the CRM's id is read from its reply when there is one", () => {
 
 // ───────── the run ─────────
 function world(rows, settings = SETTINGS) {
-  const tables = { app_settings: [{ key: "cratio_lead_sync", value: settings }], funnel_lead_drafts: rows.map((r) => ({ attempts: 0, history: [], payload: null, payload_hash: null, cratio_form_id: null, last_error: null, updated_at: iso(0), ...r })) };
+  const tables = { Learner: [], funnel_instructor_shortages: [], funnel_priority_holds: [], app_settings: [{ key: "cratio_lead_sync", value: settings }], funnel_lead_drafts: rows.map((r) => ({ attempts: 0, history: [], payload: null, payload_hash: null, cratio_form_id: null, last_error: null, updated_at: iso(0), ...r })) };
   const builder = (table) => {
     const state = { filters: [], op: "select", patch: null, limit: null, wantRows: false };
     const run = () => {
@@ -131,6 +131,19 @@ const readyRow = (o = {}) => {
 };
 const fetchOk = (calls, status = 200, body = '{"id":"CR-1"}') => async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return { status, text: async () => body }; };
 const deps = (w, extra = {}) => ({ client: w.client, env: (n) => (n === "CRATIO_WEBHOOK_URL" ? "https://crm.example/hook" : undefined), now: () => at(60), ...extra });
+
+test("an explicit callback sends only the single scoped draft as CALL BACK", async () => {
+  const row = readyRow({ reason: "callback_requested", sources: { callbacks: [{ reason: "no_preferred_slot" }] } });
+  const unrelated = { ...readyRow(), phone10: "9000000042" };
+  const w = world([row, unrelated], { ...SETTINGS, send: { ...SEND, enabled: false } });
+  const calls = [];
+  const options = { ...deps(w), callbackPhone: row.phone10, fetchFn: fetchOk(calls) };
+  assert.equal((await sendReadyDrafts(options)).sent, 1);
+  assert.equal(calls[0].body.leadStage, "CALL BACK");
+  assert.equal(calls[0].body.leadSource, "Website - Customer Web Funnel");
+  assert.equal(w.tables.funnel_lead_drafts[1].state, "ready");
+  assert.equal((await sendReadyDrafts(options)).sent, 0);
+});
 
 test("run: a ready DL draft is claimed, posted once, and marked sent with the CRM's reply", async () => {
   const w = world([readyRow()]);

@@ -16,12 +16,17 @@ export function BookingPurchaseGate({ children }) {
   const [lock, setLock] = useState(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const confirmation = pathname === "/book/success";
+  const confirmation = pathname === "/book/success" || pathname === "/book/down-payment/thank-you" || pathname === "/book/callback-thanks";
 
   useEffect(() => {
     const onLocked = (event) => setLock({ session: getFunnelSessionId(), message: event.detail });
     window.addEventListener("funnel-purchase-complete", onLocked);
-    return () => window.removeEventListener("funnel-purchase-complete", onLocked);
+    const onCallback = (event) => setLock({ session: getFunnelSessionId(), message: event.detail, kind: "callback" });
+    window.addEventListener("funnel-callback-requested", onCallback);
+    return () => {
+      window.removeEventListener("funnel-purchase-complete", onLocked);
+      window.removeEventListener("funnel-callback-requested", onCallback);
+    };
   }, []);
 
   useEffect(() => {
@@ -30,8 +35,10 @@ export function BookingPurchaseGate({ children }) {
     const verify = async () => {
       setError("");
       try {
-        await checkFunnelPurchase();
-        if (current) setChecked(key);
+        const status = await checkFunnelPurchase();
+        if (current && status?.locked && status.kind === "callback") {
+          setLock({ session, message: status.message, kind: "callback" });
+        } else if (current) setChecked(key);
       } catch (issue) {
         if (!current) return;
         if (issue.code === "lead_required") setChecked(key);
@@ -47,7 +54,7 @@ export function BookingPurchaseGate({ children }) {
   }, [confirmation, key, lock, retry, session, signedUp]);
 
   if (lock?.session === session && !confirmation) {
-    return <main className="lane-shell p-8"><div className="lane-card mx-auto max-w-xl" role="status"><h1 className="lane-h2">Purchase complete</h1><p className="lane-body mt-3">{lock.message}</p></div></main>;
+    return <main className="lane-shell p-8"><div className="lane-card mx-auto max-w-xl" role="status"><h1 className="lane-h2">{lock.kind === "callback" ? "Callback already requested" : "Purchase complete"}</h1><p className="lane-body mt-3">{lock.message}</p>{lock.kind === "callback" && <a href={import.meta.env.BASE_URL} className="lane-btn-primary mt-5">Back to home</a>}</div></main>;
   }
   if (!confirmation && checked !== key) {
     return <main className="lane-shell p-8" role="status">{error ? <><p>{error}</p><button className="lane-btn-secondary mt-3" onClick={() => setRetry((n) => n + 1)}>Try again</button></> : "Checking your booking…"}</main>;

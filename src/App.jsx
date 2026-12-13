@@ -137,6 +137,10 @@ const router = createBrowserRouter(
           element: <DownPaymentPage />,
         },
         {
+          path: "/book/down-payment/thank-you",
+          element: <DownPaymentPage confirmation />,
+        },
+        {
           path: "/book/callback-thanks",
           element: <CallbackThankYouPage />,
         },

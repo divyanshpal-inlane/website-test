@@ -617,7 +617,7 @@ export default function SchedulePage() {
                   onCancelEdit={closeEdit}
                   notice={plan?.notice || null}
                 >
-                  {planReady && !planLoading ? <div className="mt-3"><PreferredSlotCallback phone={form.customer?.phone || ""} /></div> : null}
+                  {planReady && !planLoading ? <div className="mt-3"><PreferredSlotCallback /></div> : null}
                 </CoursePlanList>
 
               </div>

@@ -43,6 +43,9 @@ async function invoke(name, body) {
     if (issue.code === "purchase_complete" && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("funnel-purchase-complete", { detail: issue.message }));
     }
+    if (issue.code === "callback_already_requested" && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("funnel-callback-requested", { detail: issue.message }));
+    }
     throw issue;
   }
   if (data && data.success === false) {
@@ -281,8 +284,8 @@ export function confirmDpPayment({ shortageId, razorpayOrderId, razorpayPaymentI
  * "Our Sales team will call you back": the end of the branches with no 4W licence + no 2W LL/DL, or a 2W LL/DL from another
  * state. Stores the request (the server also calls a Cratio anchor, a labelled placeholder today). Needs the sign-up first.
  */
-export function requestSalesCallback({ reason, answers }) {
-  return invoke("request-callback", withSession({ reason, answers }));
+export function requestSalesCallback({ reason, answers, origin }) {
+  return invoke("request-callback", withSession({ reason, answers, origin }));
 }
 
 /** The visitor picked when they would like Sales to call (after the request above was noted). */

@@ -27,7 +27,10 @@ import { displayCourseName } from "../../utils/courseDisplay";
  *
  * The payment itself is taken ONLY on this page (the popup before it only collects the preferences).
  */
-export default function DownPaymentPage() {
+const PAYMENT_PATH = "/book/down-payment";
+const THANK_YOU_PATH = "/book/down-payment/thank-you";
+
+export default function DownPaymentPage({ confirmation = false }) {
   const navigate = useNavigate();
   const { form, setForm } = useBooking();
   const { openCheckout } = useRazorpayCheckout();
@@ -46,8 +49,16 @@ export default function DownPaymentPage() {
     try {
       const [req, cfg] = await Promise.all([getDpRequest(shortageId), getDpConfig().catch(() => null)]);
       setPaymentMode(cfg?.paymentMode ?? null);
-      if (req.paymentStatus === "paid") setPaid(true);
-      else if (!req.preferencesSaved) {
+      if (req.paymentStatus === "paid") {
+        if (!confirmation) {
+          navigate(THANK_YOU_PATH, { replace: true });
+          return;
+        }
+        setPaid(true);
+      } else if (confirmation) {
+        navigate(PAYMENT_PATH, { replace: true });
+        return;
+      } else if (!req.preferencesSaved) {
         navigate("/book/schedule", { replace: true, state: { notice: "Please tell us when you'd like to learn first." } });
         return;
       }
@@ -64,17 +75,17 @@ export default function DownPaymentPage() {
     }
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shortageId]);
+  }, [shortageId, confirmation]);
 
   async function pay() {
-    if (busy.current || !data) return;
+    if (busy.current || !data || confirmation) return;
     busy.current = true;
     setPaying(true);
     setPayError("");
     try {
       const order = await createDpOrder(shortageId);
       if (order?.status === "paid") {
-        setPaid(true);
+        navigate(THANK_YOU_PATH, { replace: true });
         return;
       }
       let response;
@@ -99,14 +110,21 @@ export default function DownPaymentPage() {
         setPayError(cancelled ? "The payment window was closed. You can try again whenever you're ready." : e?.message || "The payment didn't go through. Please try again.");
         return;
       }
-      await confirmDpPayment({
+      const result = await confirmDpPayment({
         shortageId,
         razorpayOrderId: response.razorpay_order_id,
         razorpayPaymentId: response.razorpay_payment_id,
         razorpaySignature: response.razorpay_signature,
       });
-      setPaid(true);
+      if (result?.paid !== true) throw new Error("We couldn't confirm your payment yet.");
+      navigate(THANK_YOU_PATH, { replace: true });
     } catch (e) {
+      // The server may have captured the payment even if the browser lost the response.
+      const latest = await getDpRequest(shortageId).catch(() => null);
+      if (latest?.paymentStatus === "paid") {
+        navigate(THANK_YOU_PATH, { replace: true });
+        return;
+      }
       setPayError(e?.message || "We couldn't confirm your payment. If money was deducted, please don't pay again. We'll reach out to you.");
     } finally {
       busy.current = false;
@@ -147,7 +165,7 @@ export default function DownPaymentPage() {
             <RotateCcw className="h-4 w-4" aria-hidden="true" /> Try again
           </button>
         </div>
-      ) : !data ? (
+      ) : !data || (confirmation && !paid) ? (
         <div className="grid place-items-center py-20">
           <Loader2 className="h-6 w-6 animate-spin text-lane-green" aria-hidden="true" />
         </div>

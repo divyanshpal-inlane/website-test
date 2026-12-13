@@ -1,3 +1,4 @@
+import { assertLearnerHasNoCallbackLock } from "../_shared/callbackLock.ts";
 import { assertLearnerHasNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
 
 // Auto-approves the payment for a direct online booking — the payment gateway
@@ -175,7 +176,10 @@ serve(async (req) => {
       .filter((c) => c && c.startsWith("rto_"));
 
     const status = String(booking.status);
-    if (status === "created") await assertLearnerHasNoFunnelPurchase(client, String(booking.learner_id));
+    if (status === "created") {
+      await assertLearnerHasNoFunnelPurchase(client, String(booking.learner_id));
+      await assertLearnerHasNoCallbackLock(client, String(booking.learner_id));
+    }
     if (status === "confirmed") {
       return jsonResponse({ success: true, alreadyConfirmed: true, paymentId: null });
     }

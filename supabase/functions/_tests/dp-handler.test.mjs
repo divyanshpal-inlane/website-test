@@ -676,6 +676,19 @@ test("gateway_test mode enforces rzp_test_ prefix, verifies captured payment, an
   assert.equal(shortages(rec.w)[0].payment_status, "paid");
 });
 
+test("deposit Razorpay switch shares the ledger the Operations Webapp reads", async () => {
+  const { w, order, confirm } = await readyToPay({
+    flow: { payment_mode: "test", deposit_gateway_test: true },
+    razorpay: { env: { FUNNEL_RAZORPAY_TEST_KEY_ID: "rzp_test_dp", FUNNEL_RAZORPAY_TEST_KEY_SECRET: "gt_sec" }, orderId: "order_shared_dp" },
+  });
+  assert.equal(order.mode, "gateway_test");
+  assert.equal(order.key, "rzp_test_dp");
+  assert.equal(w.db.tables.funnel_dp_payments[0].mode, "gateway_test", "the test deposit still lands in funnel_dp_payments");
+  const sig = sign("order_shared_dp", "pay_live_1", "gt_sec");
+  assert.deepEqual(await confirm({ razorpay_payment_id: "pay_live_1", razorpay_signature: sig }), { paid: true });
+  assert.equal(w.db.tables.funnel_dp_payments[0].status, "captured");
+});
+
 test("DP concurrent create_order creates at most one order and reconciles stuck creating claims after lease expiry", async () => {
   const w = world({ flow: { payment_mode: "gateway_test" }, razorpay: { env: { RAZORPAY_KEY_ID: "rzp_test_dp", RAZORPAY_KEY_SECRET: "gt_sec" }, orderId: "order_conc_1" } });
   const dp = await detectAssignmentShortage(gap(w));

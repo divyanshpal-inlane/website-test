@@ -37,6 +37,7 @@ import { readBookingFlowConfig } from "./config.ts";
 import { checkoutPrefill } from "./checkoutPrefill.ts";
 import { deriveHashedClientEventId, emitServerEvent } from "./funnelEvents.ts";
 import { hasFunnelRestCredentials } from "./cratioFunnelRest.ts";
+import { assertNoCallbackLock } from "./callbackLock.ts";
 import { assertNoFunnelPurchase, findFunnelPurchase } from "./funnelPurchase.ts";
 import { isUuid, resolveSessionLead } from "./slotHolds.ts";
 import { istTodayISO } from "./validation.ts";
@@ -160,7 +161,11 @@ async function loadSettings(client: Db) {
 
 async function loadFlow(client: Db) {
   const { data } = await client.from("app_settings").select("value").eq("key", "booking_flow").maybeSingle();
-  return readBookingFlowConfig(data?.value);
+  const flow = readBookingFlowConfig(data?.value);
+  // The deposit Razorpay switch only promotes the mode; every deposit row stays in the shared ledger the
+  // Operations Webapp reads, so a paid test deposit is visible in Payment Tracker / Learner management.
+  const depositTest = flow.payment_mode === "test" && data?.value?.deposit_gateway_test === true;
+  return { ...flow, payment_mode: depositTest ? "gateway_test" as const : flow.payment_mode };
 }
 
 async function loadShortage(client: Db, id: unknown, sessionId: string): Promise<Shortage> {
@@ -459,10 +464,10 @@ export async function completeDpWebhookPayment(
 
 export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<string, unknown>> {
   const client = deps.client;
+  const flow = await loadFlow(client);
   const settings = await loadSettings(client);
 
   if (body.action === "config") {
-    const flow = await loadFlow(client);
     return { enabled: settings.enabled, amount: settings.amount, paymentMode: flow.payment_mode };
   }
   if (!settings.enabled) throw new BookingError(403, "feature_disabled", "This option isn't available right now.");
@@ -546,7 +551,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
     if (s.status !== "open") throw new BookingError(409, "not_open", "This request can't take a payment any more. Please start again.");
     if (!s.preferences) throw new BookingError(422, "preferences_required", "Please tell us when you'd like to learn first.");
 
-    const flow = await loadFlow(client);
+    await assertNoCallbackLock(client, s.phone_normalized);
     const testMode = flow.payment_mode === "test";
     const gatewayEnv = funnelRazorpayEnv(deps.env, flow.payment_mode);
     const keyId = testMode ? "" : gatewayEnv("RAZORPAY_KEY_ID");
@@ -824,9 +829,9 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
     }
     if (!s.preferences) throw new BookingError(409, "not_open", "We couldn't match this payment to a complete request. Please contact us.");
 
-    const flow = await loadFlow(client);
     // Test approvals exist only while BOTH the order and the current config are in test mode.
     const testApproval = flow.payment_mode === "test" && row.mode === "test";
+    if (testApproval) await assertNoCallbackLock(client, s.phone_normalized);
     let rawPayment: Record<string, unknown> | null = null;
     let method: string | null = null;
     if (!testApproval) {

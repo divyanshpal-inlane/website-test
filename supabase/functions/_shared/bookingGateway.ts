@@ -1,4 +1,5 @@
 import { BookingError } from "./errors.ts";
+import { assertLearnerHasNoCallbackLock } from "./callbackLock.ts";
 import { assertGatewayKey, bookingCharge, verifyCapturedPayment, verifyGatewaySignature } from "./razorpayValidation.ts";
 import { llServicesFor } from "./llServices.ts";
 import { pipelineOpenedNote, THANK_YOU_MESSAGE_TYPE } from "./webRecords.ts";
@@ -142,6 +143,7 @@ export async function createBookingGatewayOrder(
     throw new BookingError(409, "booking_mismatch", "Booking does not match this learner.");
   }
 
+  await assertLearnerHasNoCallbackLock(db, String(booking.learner_id));
   const nowMs = (deps.now ? deps.now() : new Date()).getTime();
   let row = await checkoutFor(db, booking.id);
   let claimed = false;

@@ -18,13 +18,16 @@ test("the confirmation dialog: accessible, can be dismissed, never sends by itse
   assert.doesNotMatch(d, /requestSalesCallback|setCallbackTime/, "the dialog only asks; the caller sends");
 });
 
-test("'Not getting your preferred slot?' opens the confirmation; only 'Yes' sends the request", () => {
-  const c = read("src/components/booking/PreferredSlotCallback.jsx");
-  assert.match(c, /import CallbackConfirmDialog/);
-  assert.match(c, /data-testid="slot-callback-button"[\s\S]{0,200}onClick=\{\(\) => setConfirming\(true\)\}|onClick=\{\(\) => setConfirming\(true\)\}[\s\S]{0,200}data-testid="slot-callback-button"/);
-  assert.match(c, /<CallbackConfirmDialog[^>]*onConfirm=\{\(\) => void ask\(\)\}/);
-  assert.equal((c.match(/requestSalesCallback\(/g) ?? []).length, 1, "one call, inside ask()");
-  assert.match(c, /setConfirming\(false\);\s*\n\s*\}\;|await requestSalesCallback[\s\S]{0,120}setConfirming\(false\)/);
+test("both callback entry points share the same two-field popup and submit flow", () => {
+  const schedule = read("src/components/booking/PreferredSlotCallback.jsx");
+  const expert = read("src/components/booking/TalkToExpertButton.jsx");
+  const shared = read("src/components/booking/CallbackRequestButton.jsx");
+  assert.match(schedule, /<CallbackRequestButton origin="schedule"/);
+  assert.match(expert, /<CallbackRequestButton origin="expert"/);
+  assert.equal((shared.match(/<input\b/g) ?? []).length, 2);
+  assert.match(shared, /Phone Number/);
+  assert.match(shared, />Name\s/);
+  assert.match(shared, /await requestSalesCallback[\s\S]*?navigate\("\/book\/callback-thanks"/);
 });
 
 test("the Sales callback card (2W from another state) asks first and no longer sends on its own", () => {

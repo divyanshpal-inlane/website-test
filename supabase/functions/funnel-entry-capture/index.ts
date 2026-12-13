@@ -1,3 +1,4 @@
+import { hasCallbackLock, CALLBACK_REQUESTED_MESSAGE } from "../_shared/callbackLock.ts";
 import { resolveSessionLead } from "../_shared/slotHolds.ts";
 import { errorResponse } from "../_shared/errors.ts";
 
@@ -64,8 +65,10 @@ serve(async (req: Request) => {
 
   if (body.action === "purchase_status") {
     try {
-      await resolveSessionLead(client, body.client_session_id);
-      return jsonResponse({ locked: false });
+      const leadId = await resolveSessionLead(client, body.client_session_id);
+      return jsonResponse(await hasCallbackLock(client, leadId)
+        ? { locked: true, kind: "callback", message: CALLBACK_REQUESTED_MESSAGE }
+        : { locked: false });
     } catch (error) {
       return errorResponse(error);
     }

@@ -179,8 +179,8 @@ test("the four confirmations each have their own headline; the checkout page has
   const err = read("src/pages/booking/BookingErrorPage.jsx");
   assert.match(err, /Someone beat you to those times/);
   assert.match(err, /Pick new times/);
-  const exp = read("src/components/booking/TalkToExpertButton.jsx");
-  for (const t of ["Stuck? Talk to a real human", "Done. Expect a call from us shortly.", "Chat on WhatsApp", "Usually replies in minutes"]) assert.ok(exp.includes(t), t);
+  const exp = read("src/components/booking/CallbackRequestButton.jsx");
+  for (const t of ["Phone Number", ">Name", "Call me back", "/book/callback-thanks"]) assert.ok(exp.includes(t), t);
 });
 
 test("the reservation flow (area opening soon): amber card, banner, popup and payment page", () => {

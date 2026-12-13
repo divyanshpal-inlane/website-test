@@ -157,13 +157,13 @@ test("\"Bring my own LL\" no longer warns about changing or cancelling a selecte
 });
 
 // ---- floating button and analytics
-test("the Talk to an expert button is mounted once, for every booking screen, and tracks the step", () => {
+test("the Talk to an expert button is mounted once, for every booking screen, and saves a callback before redirecting", () => {
   assert.match(read("src/App.jsx"), /element: <BookingLayout \/>/);
   const b = read("src/components/booking/TalkToExpertButton.jsx");
-  assert.match(b, /expert_contact_requested/);
-  assert.match(b, /cta_location: currentPageKey\(\)/);
+  assert.match(b, /<CallbackRequestButton origin="expert"/);
+  assert.match(read("src/components/booking/CallbackRequestButton.jsx"), /await requestSalesCallback\(\{ reason: "no_preferred_slot", origin \}\)/);
   assert.doesNotMatch(b, /cratio/i, "no CRM call from the browser");
-  assert.ok(b.includes('pathname === "/book/success"'), "hidden on the confirmation page");
+  assert.ok(b.includes('["/book/success", "/book/callback-thanks"'), "hidden on the confirmation page");
 });
 test("journey events exist on both sides of the wire", () => {
   const client = read("src/utils/funnelTracking.js");

@@ -29,7 +29,7 @@ const PAGE_ROUTES = [
   [/^\/book\/slot-conflict$/, "booking_error", "booking"],
   [/^\/book\/not-in-area$/, "booking_not_in_zone", "booking"],
   [/^\/book\/callback-thanks$/, "booking_callback_thanks", "booking"],
-  [/^\/book\/down-payment$/, "booking_down_payment", "booking"],
+  [/^\/book\/down-payment(?:\/thank-you)?$/, "booking_down_payment", "booking"],
   [/^\/courses$/, "courses", "content"],
   [/^\/faqs$/, "faqs", "content"],
   [/^\/buyer\/faqs$/, "buyer_faqs", "content"],
