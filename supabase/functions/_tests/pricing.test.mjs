@@ -49,13 +49,13 @@ test("computeBookingAmounts: clamps discount to the payable total", () => {
   assert.equal(r.total, 0);
 });
 
-test("getHalfPaymentLessons mirrors web-app: <=2h => [1]", () => {
+test("getHalfPaymentLessons first installment: <=2h => [1]", () => {
   assert.deepEqual(getHalfPaymentLessons(2), [1]);
   assert.deepEqual(getHalfPaymentLessons(1), [1]);
 });
 
-test("getHalfPaymentLessons mirrors web-app: longer courses unlock 1..total-2", () => {
+test("getHalfPaymentLessons first installment: longer courses unlock only one class", () => {
   assert.deepEqual(getHalfPaymentLessons(3), [1]);
-  assert.deepEqual(getHalfPaymentLessons(4), [1, 2]);
-  assert.deepEqual(getHalfPaymentLessons(6), [1, 2, 3, 4]);
+  assert.deepEqual(getHalfPaymentLessons(4), [1]);
+  assert.deepEqual(getHalfPaymentLessons(6), [1]);
 });

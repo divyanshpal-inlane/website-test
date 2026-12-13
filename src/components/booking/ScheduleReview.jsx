@@ -97,8 +97,8 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
         </div>
       </div>
       <p className="lane-meta mt-2 mb-4">
-        One trainer teaches the whole course. You can change any lesson here — the new time must
-        fit the same trainer.
+        One instructor teaches the whole course. You can change any lesson here; the new time must
+        suit the same instructor.
       </p>
 
       {error && <BookingErrorNotice error={error} className="mb-4" />}
@@ -177,7 +177,7 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
                     </div>
                   ) : (
                     <p className="text-sm text-gray-500">
-                      No alternative times are free with your trainer right now. Try again later.
+                      No other times are free with your instructor right now. Try again later.
                     </p>
                   )}
                   <div className="mt-3 flex items-center gap-3">
@@ -203,8 +203,8 @@ export default function ScheduleReview({ bookingId, heldSlots, holdMinutes, onCh
 
       {typeof holdMinutes === "number" && (
         <p className="lane-meta mt-3 text-[12px]">
-          Times are held for ~{holdMinutes} minutes while you pay. If the hold expires, we'll release
-          the lessons and you can pick fresh times.
+          Your lessons are held for {holdMinutes} minutes while you pay. If the hold ends, we'll release
+          them and you can pick fresh times.
         </p>
       )}
     </section>

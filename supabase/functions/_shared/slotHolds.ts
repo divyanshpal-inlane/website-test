@@ -250,6 +250,8 @@ export async function fetchHoldRows(
   return (data ?? []) as SoftHoldRow[];
 }
 
+import { assertLeadHasNoFunnelPurchase } from "./funnelPurchase.ts";
+
 const LEAD_REQUIRED_MESSAGE = "Share your name, mobile number and email to hold these lesson times.";
 
 /**
@@ -283,6 +285,7 @@ export async function resolveSessionLead(client: any, sessionId: unknown): Promi
   if (!lead) {
     throw new BookingError(422, "lead_required", LEAD_REQUIRED_MESSAGE);
   }
+  await assertLeadHasNoFunnelPurchase(client, leadId);
   return String(leadId);
 }
 

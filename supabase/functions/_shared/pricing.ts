@@ -81,10 +81,7 @@ export function splitInstallment(
   };
 }
 
-// Mirrors getHalfPaymentLessons in create-razorpay-order / complete-payment:
-// 10h -> [1..8], 8h -> [1..6], 6h -> [1..4], 4h -> [1..2], 2h/1h -> [1].
+// New funnel: the first installment permits one class only.
 export function getHalfPaymentLessons(totalHours: number): number[] {
-  if (totalHours <= 2) return [1];
-  const count = totalHours - 2;
-  return Array.from({ length: count }, (_, i) => i + 1);
+  return totalHours > 0 ? [1] : [];
 }

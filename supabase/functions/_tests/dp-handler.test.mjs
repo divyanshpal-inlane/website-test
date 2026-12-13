@@ -52,7 +52,9 @@ function world({ dp = { enabled: true, amount: 1000, cratio_enabled: false }, fl
     const u = String(url);
     fetchCalls.push({ url: u, init });
     if (u.includes("api.razorpay.com/v1/orders") && init?.method === "POST") return { ok: true, status: 200, json: async () => ({ id: razorpay.orderId ?? "order_live_1" }), text: async () => "" };
-    if (u.includes("api.razorpay.com/v1/orders/")) return { ok: true, status: 200, json: async () => ({ amount: razorpay.orderAmount ?? 100000, currency: "INR" }), text: async () => "" };
+    if (u.includes("api.razorpay.com/v1/orders?") ) return { ok: true, status: 200, json: async () => ({ items: razorpay.receiptOrders ?? [] }), text: async () => "" };
+    if (u.includes("/payments") && u.includes("api.razorpay.com/v1/orders/")) return { ok: true, status: 200, json: async () => ({ items: razorpay.orderPayments ?? [] }), text: async () => "" };
+    if (u.includes("api.razorpay.com/v1/orders/")) return { ok: true, status: 200, json: async () => ({ id: razorpay.orderId ?? "order_live_1", amount: razorpay.orderAmount ?? 100000, currency: "INR", status: razorpay.orderStatus ?? "paid" }), text: async () => "" };
     if (u.includes("api.razorpay.com/v1/payments/")) {
       return { ok: true, status: 200, json: async () => ({ id: "pay_live_1", order_id: razorpay.payOrderId ?? razorpay.orderId ?? "order_live_1", amount: razorpay.payAmount ?? 100000, currency: "INR", status: razorpay.payStatus ?? "captured", method: "upi", vpa: "x@upi" }), text: async () => "" };
     }
@@ -335,7 +337,7 @@ test("changing the configured amount supersedes the old unpaid order and issues 
   assert.notEqual(o2.orderId, o1.orderId);
   assert.equal(o2.amount, 1500);
   const rows = w.db.tables.funnel_dp_payments;
-  assert.deepEqual(rows.map((r) => r.status).sort(), ["cancelled", "created"]);
+  assert.deepEqual(rows.map((r) => r.status).sort(), ["created", "superseded"]);
   assert.ok(w.db.tables.funnel_dp_payment_events.some((e) => e.event_type === "order_superseded"));
 });
 
@@ -432,7 +434,7 @@ test("racing callbacks: exactly one wins, one paid event, one CRM lead", async (
 });
 
 const sign = (o, p, secret) => createHmac("sha256", secret).update(`${o}|${p}`).digest("hex");
-const live = { flow: { payment_mode: "live" }, razorpay: { env: { RAZORPAY_KEY_ID: "k", RAZORPAY_KEY_SECRET: "s3cret" }, orderId: "order_live_9" } };
+const live = { flow: { payment_mode: "live" }, razorpay: { env: { RAZORPAY_KEY_ID: "rzp_live_k", RAZORPAY_KEY_SECRET: "s3cret" }, orderId: "order_live_9" } };
 
 test("live: a bad signature is refused and logged; a good signature with matching order AND payment pays and stores the gateway payload", async () => {
   const { w, id, confirm } = await readyToPay(live);
@@ -449,7 +451,7 @@ test("live: a bad signature is refused and logged; a good signature with matchin
 });
 
 test("live: an order or payment that does not match what we asked for (amount, order, status) is refused", async () => {
-  const mismatches = [{ orderAmount: 100 }, { payAmount: 50000 }, { payOrderId: "order_other" }, { payStatus: "failed" }, { payStatus: "created" }];
+  const mismatches = [{ orderAmount: 100 }, { orderStatus: "attempted" }, { payAmount: 50000 }, { payOrderId: "order_other" }, { payStatus: "authorized" }, { payStatus: "failed" }, { payStatus: "created" }];
   for (const m of mismatches) {
     const { w, confirm } = await readyToPay({ ...live, razorpay: { ...live.razorpay, ...m } });
     await rejects(confirm({ razorpay_order_id: "order_live_9", razorpay_payment_id: "pay_live_1", razorpay_signature: sign("order_live_9", "pay_live_1", "s3cret") }), "payment_verification_failed");
@@ -461,7 +463,7 @@ test("live: an order or payment that does not match what we asked for (amount, o
 test("a test-mode order can never be paid with a test signature once the site is live", async () => {
   const { w, confirm } = await readyToPay();
   w.db.tables.app_settings.find((r) => r.key === "booking_flow").value.payment_mode = "live";
-  w.env.RAZORPAY_KEY_ID = "k";
+  w.env.RAZORPAY_KEY_ID = "rzp_live_k";
   w.env.RAZORPAY_KEY_SECRET = "s3cret";
   await rejects(confirm(), "payment_verification_failed");
   assert.equal(shortages(w)[0].payment_status, "pending");
@@ -489,8 +491,8 @@ test("CRM lead: created only after the verified payment, once, with stage 'DP Pa
   assert.deepEqual([p.courseFee, p.priceOffered, p.expectedRevenue, p.courseTenure], ["5800", "5800", "5800", "10 Hours"], "prices come from the courses table");
   assert.equal(p.vehicleType, "Manual Vehicle");
   assert.equal(p.hasCar, "Yes");
-  assert.equal(p.fourWheelerDl, "Yes");
-  assert.equal(p.twoWheelerDl, "No");
+  assert.equal(p.fourWheelerDl, "yes");
+  assert.equal(p.twoWheelerDl, "no");
   assert.equal(p.source, "Website");
   assert.deepEqual([p.campaignName, p.medium, p.utm_source, p.gclid], ["Manual Targeted", "paid_social", "facebook", "g1"]);
   assert.deepEqual([p.paymentId, p.paymentOrderId, p.amountPaid, p.paymentStatus, p.paymentGateway], ["pay_test_1", shortages(w)[0].payment_order_id, "1000", "captured", "razorpay"]);
@@ -563,6 +565,19 @@ test("after a CRM failure, several callbacks arriving together create the lead e
   assert.deepEqual([shortages(w)[0].cratio_status, shortages(w)[0].cratio_lead_id], ["sent", "777"]);
 });
 
+test("paid no-licence reservation keeps the payment and skips Cratio even when sending is enabled", async () => {
+  const { w, id } = await started({ dp: { enabled: true, amount: 1000, cratio_enabled: true }, cratioUrl: "https://crm.example/hook" });
+  await w.call(save(id, { service: "CLASSES_ONLY", licence_type: "DL" }));
+  await w.call(save(id, { service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false } }));
+  assert.equal(shortages(w)[0].licence_type, null);
+  const order = await w.call(base(id, { action: "create_order" }));
+  const confirm = base(id, { action: "confirm", razorpay_order_id: order.orderId, razorpay_payment_id: "pay_test_1", razorpay_signature: "test_signature" });
+  await w.call(confirm);
+  await w.call(confirm);
+  assert.deepEqual([shortages(w)[0].payment_status, shortages(w)[0].cratio_status], ["paid", "disabled"]);
+  assert.equal(w.cratioPosts().length, 0);
+});
+
 test("CRM switch off, or no webhook configured: the payment is recorded and the status says why", async () => {
   const off = await readyToPay();
   await off.confirm();
@@ -595,11 +610,23 @@ test("declining closes the record without losing it; a later genuine request mak
   assert.equal(shortages(w).find((r) => r.id === id).status, "declined");
 });
 
+test("a completed hosted course payment blocks a down-payment order before booking confirmation", async () => {
+  const { w, id } = await started();
+  await w.call(save(id));
+  const phone = shortages(w)[0].phone_normalized;
+  w.db.tables.Learner.push({ id: "buyer", phone: "+91" + phone });
+  w.db.tables.booking.push({ id: "paid-course", learner_id: "buyer", status: "created", course_id: COURSE, created_at: "2026-11-29T09:00:00Z" });
+  w.db.tables.enrollment.push({ learner_id: "buyer", course_id: COURSE, payment_id: "hosted-paid", acquired_via_funnel: true });
+  w.db.tables.payment.push({ id: "hosted-paid", status: "completed", created_at: "2026-11-29T09:01:00Z" });
+  await rejects(w.call(base(id, { action: "create_order" })), "purchase_complete");
+  assert.equal(w.db.tables.funnel_dp_payments.length, 0);
+});
+
 test("a paid record cannot be declined or have its preferences rewritten", async () => {
   const { w, id, confirm } = await readyToPay();
   await confirm();
-  assert.deepEqual(await w.call(base(id, { action: "decline" })), { status: "paid" });
-  await rejects(w.call(save(id)), "not_open");
+  await rejects(w.call(base(id, { action: "decline" })), "purchase_complete");
+  await rejects(w.call(save(id)), "purchase_complete");
   assert.equal(shortages(w)[0].payment_status, "paid");
 });
 
@@ -616,4 +643,138 @@ test("abandoned before paying: the record, its preferences and the unpaid order 
 test("unknown actions are refused", async () => {
   const { w, id } = await started();
   await rejects(w.call(base(id, { action: "refund_everything" })), "validation_error");
+});
+
+test("gateway_test mode enforces rzp_test_ prefix, verifies captured payment, and recovers lost callbacks on create_order", async () => {
+  const gt = { flow: { payment_mode: "gateway_test" }, razorpay: { env: { RAZORPAY_KEY_ID: "rzp_test_dp", RAZORPAY_KEY_SECRET: "gt_sec" }, orderId: "order_gt_1" } };
+  const { w, id, order, confirm } = await readyToPay(gt);
+  assert.equal(order.mode, "gateway_test");
+  assert.equal(order.key, "rzp_test_dp");
+  const sig = sign("order_gt_1", "pay_live_1", "gt_sec");
+  assert.deepEqual(await confirm({ razorpay_payment_id: "pay_live_1", razorpay_signature: sig }), { paid: true });
+  assert.equal(w.db.tables.funnel_dp_payments[0].mode, "gateway_test");
+
+  // Wrong prefix refused
+  const bad = await started({ flow: { payment_mode: "gateway_test" }, razorpay: { env: { RAZORPAY_KEY_ID: "rzp_live_wrong", RAZORPAY_KEY_SECRET: "gt_sec" } } });
+  await bad.w.call(save(bad.id));
+  await rejects(bad.w.call(base(bad.id, { action: "create_order" })), "payment_not_configured");
+
+  // Lost callback recovery on create_order
+  const rec = await started({
+    flow: { payment_mode: "gateway_test" },
+    razorpay: {
+      env: { RAZORPAY_KEY_ID: "rzp_test_dp", RAZORPAY_KEY_SECRET: "gt_sec" },
+      orderId: "order_gt_rec",
+      orderPayments: [{ id: "pay_live_1", status: "captured" }],
+    },
+  });
+  await rec.w.call(save(rec.id));
+  const o1 = await rec.w.call(base(rec.id, { action: "create_order" }));
+  assert.equal(o1.orderId, "order_gt_rec");
+  const o2 = await rec.w.call(base(rec.id, { action: "create_order" }));
+  assert.deepEqual(o2, { status: "paid", shortageId: rec.id });
+  assert.equal(shortages(rec.w)[0].payment_status, "paid");
+});
+
+test("DP concurrent create_order creates at most one order and reconciles stuck creating claims after lease expiry", async () => {
+  const w = world({ flow: { payment_mode: "gateway_test" }, razorpay: { env: { RAZORPAY_KEY_ID: "rzp_test_dp", RAZORPAY_KEY_SECRET: "gt_sec" }, orderId: "order_conc_1" } });
+  const dp = await detectAssignmentShortage(gap(w));
+  const id = dp.shortageId;
+  await w.call(save(id));
+
+  // Racing create_order calls: one creates, the other hits recovery_required (same claim, zero duplicate POST /orders)
+  const settled = await Promise.allSettled([
+    w.call(base(id, { action: "create_order" })),
+    w.call(base(id, { action: "create_order" })),
+  ]);
+  const orderPosts = w.fetchFns.filter((c) => c.url.endsWith("/v1/orders") && c.init?.method === "POST");
+  assert.equal(orderPosts.length, 1);
+  assert.equal(w.db.tables.funnel_dp_payments.length, 1);
+  assert.ok(settled.some((r) => r.status === "fulfilled" && r.value.orderId === "order_conc_1"));
+
+  // Stuck creating row past lease adopts matching order by receipt without creating a duplicate
+  const w2 = world({
+    flow: { payment_mode: "gateway_test" },
+    razorpay: { env: { RAZORPAY_KEY_ID: "rzp_test_dp", RAZORPAY_KEY_SECRET: "gt_sec" } },
+  });
+  const dp2 = await detectAssignmentShortage(gap(w2));
+  await w2.call(save(dp2.shortageId));
+  const stuckId = "44444444-4444-4444-8444-444444444444";
+  w2.db.tables.funnel_dp_payments.push({
+    id: stuckId,
+    shortage_id: dp2.shortageId,
+    client_session_id: S1,
+    mode: "gateway_test",
+    status: "creating",
+    order_id: null,
+    amount: 1000,
+    attempts: 0,
+    created_at: "2026-11-29T08:50:00.000Z",
+    attempt_expires_at: "2026-11-29T08:50:30.000Z",
+  });
+  w2.deps.fetchFn = async (url, init) => {
+    w2.fetchFns.push({ url: String(url), init });
+    if (String(url).includes("orders?receipt=")) {
+      return { ok: true, status: 200, json: async () => ({ items: [{ id: "order_adopted_1", receipt: `dp_${stuckId}` }] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ items: [] }) };
+  };
+  const adopted = await w2.call(base(dp2.shortageId, { action: "create_order" }));
+  assert.equal(adopted.orderId, "order_adopted_1");
+  assert.equal(w2.fetchFns.filter((c) => c.init?.method === "POST").length, 0);
+});
+
+test("DP retry after a price change recovers a captured old-price order instead of double-charging, and supersedes unpaid old orders", async () => {
+  // 1) Old-price order already captured on Razorpay (dropped callback) before price increased 1000 -> 1500:
+  const paidBeforeChange = await started({
+    dp: { enabled: true, amount: 1000, cratio_enabled: false },
+    flow: { payment_mode: "gateway_test" },
+    razorpay: {
+      env: { RAZORPAY_KEY_ID: "rzp_test_dp", RAZORPAY_KEY_SECRET: "gt_sec" },
+      orderId: "order_old_1000",
+      orderPayments: [{ id: "pay_live_1", status: "captured" }],
+    },
+  });
+  await paidBeforeChange.w.call(save(paidBeforeChange.id));
+  const first = await paidBeforeChange.w.call(base(paidBeforeChange.id, { action: "create_order" }));
+  assert.equal(first.orderId, "order_old_1000");
+
+  // Price changes in app_settings from 1000 to 1500
+  const dpSetting = paidBeforeChange.w.db.tables.app_settings.find((r) => r.key === "priority_hold");
+  dpSetting.value = { enabled: true, amount: 1500, cratio_enabled: false };
+  paidBeforeChange.w.fetchFns.length = 0;
+
+  const retriedPaid = await paidBeforeChange.w.call(base(paidBeforeChange.id, { action: "create_order" }));
+  assert.deepEqual(retriedPaid, { status: "paid", shortageId: paidBeforeChange.id });
+  assert.equal(shortages(paidBeforeChange.w)[0].payment_status, "paid");
+  assert.equal(paidBeforeChange.w.fetchFns.filter((c) => c.init?.method === "POST").length, 0, "must not create a second Razorpay order");
+
+  // 2) Old-price order genuinely unpaid before price increased 1000 -> 1500: supersedes old order and creates new 1500 order
+  const unpaidChange = await started({
+    dp: { enabled: true, amount: 1000, cratio_enabled: false },
+    flow: { payment_mode: "gateway_test" },
+    razorpay: {
+      env: { RAZORPAY_KEY_ID: "rzp_test_dp", RAZORPAY_KEY_SECRET: "gt_sec" },
+      orderId: "order_unpaid_1000",
+      orderPayments: [],
+    },
+  });
+  await unpaidChange.w.call(save(unpaidChange.id));
+  await unpaidChange.w.call(base(unpaidChange.id, { action: "create_order" }));
+
+  const dpSetting2 = unpaidChange.w.db.tables.app_settings.find((r) => r.key === "priority_hold");
+  dpSetting2.value = { enabled: true, amount: 1500, cratio_enabled: false };
+  unpaidChange.w.deps.fetchFn = async (url, init) => {
+    unpaidChange.w.fetchFns.push({ url: String(url), init });
+    if (String(url).endsWith("/payments")) return { ok: true, status: 200, json: async () => ({ items: [] }) };
+    if (String(url).endsWith("/v1/orders") && init?.method === "POST") {
+      return { ok: true, status: 200, json: async () => ({ id: "order_new_1500", amount: 150000, currency: "INR" }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const nextOrder = await unpaidChange.w.call(base(unpaidChange.id, { action: "create_order" }));
+  assert.equal(nextOrder.orderId, "order_new_1500");
+  assert.equal(nextOrder.amount, 1500);
+  const oldRow = unpaidChange.w.db.tables.funnel_dp_payments.find((r) => r.order_id === "order_unpaid_1000");
+  assert.equal(oldRow.status, "superseded");
 });

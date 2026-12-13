@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 // The "no 4W licence" branches of the funnel, server side: the 2W answer, the Sales-callback request, and the Cratio
 // anchors (labelled placeholders: no integration, no network, no leads).
 import { test } from "node:test";
@@ -37,7 +38,7 @@ test("2W answer: anything else is refused", () => {
 
 // ───────── the Sales callback ─────────
 test("callback: the ONE reason needs exactly the answers that lead to it", () => {
-  assert.deepEqual([...CALLBACK_REASONS], ["2w_other_state", "no_preferred_slot"], "a callback comes from a 2W licence from another state, or from 'not getting my preferred slot'");
+  assert.deepEqual([...CALLBACK_REASONS], ["2w_other_state", "no_4w_no_2w", "no_preferred_slot"]);
   assert.deepEqual(answersFor("2w_other_state", { licence4W: "none", has2W: true, sameState: false, junk: 1 }), { ok: true, value: { licence4W: "none", has2W: true, sameState: false } });
   // a visitor cannot ask for a callback they were not owed
   for (const a of [
@@ -63,6 +64,13 @@ const rejects = async (p, code) => {
 };
 const ASK = { client_session_id: SESSION, reason: "2w_other_state", answers: { licence4W: "none", has2W: true, sameState: false } };
 
+test("a completed DP blocks a later Sales callback for the same phone", async () => {
+  const w = world();
+  w.db.tables.funnel_instructor_shortages.push({ id: "dp", phone_normalized: "9000000001", payment_status: "paid" });
+  await rejects(w.call(ASK), "purchase_complete");
+  assert.equal(w.db.tables.funnel_callback_requests.length, 0);
+});
+
 test("callback: stored once per session and reason; asking again is harmless", async () => {
   const w = world();
   const first = await w.call(ASK);
@@ -73,9 +81,11 @@ test("callback: stored once per session and reason; asking again is harmless", a
   const row = w.db.tables.funnel_callback_requests[0];
   assert.deepEqual([row.reason, row.lead_id, row.client_session_id], ["2w_other_state", LEAD, SESSION]);
   assert.deepEqual(row.answers, { licence4W: "none", has2W: true, sameState: false });
-  // the old "no 4W + no 2W" reason is gone: that visitor is not called
-  await rejects(w.call({ ...ASK, reason: "no_4w_no_2w", answers: { licence4W: "none", has2W: false } }), "validation_error");
-  assert.equal(w.db.tables.funnel_callback_requests.length, 1);
+  const without2W = { ...ASK, reason: "no_4w_no_2w", answers: { licence4W: "none", has2W: false } };
+  assert.equal((await w.call(without2W)).alreadyRequested, false);
+  assert.equal((await w.call(without2W)).alreadyRequested, true);
+  assert.deepEqual(w.db.tables.funnel_callback_requests[1].answers, { licence4W: "none", has2W: false, sameState: null });
+  assert.equal(w.db.tables.funnel_callback_requests.length, 2);
 });
 
 test("callback: sign-up first, a real session, a known reason, honest answers; nothing is written otherwise", async () => {
@@ -118,7 +128,7 @@ test("anchors: a failing anchor can never affect the caller", async () => {
 });
 
 test("anchors: every call site is tagged CRATIO-ANCHOR with a known id, so they are easy to find and replace", () => {
-  const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const files = [];
   const walk = (d) => { for (const n of readdirSync(d)) { if (n === "_tests") continue; const p = join(d, n); statSync(p).isDirectory() ? walk(p) : p.endsWith(".ts") && files.push(p); } };
   walk(root);

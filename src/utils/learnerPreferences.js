@@ -41,10 +41,10 @@ export function maxStartISO(now = new Date()) {
 
 /** Why the form cannot be submitted yet, or "". */
 export function validateLearnerPrefs(p, earliest = earliestStartISO()) {
-  if (!p || !p.startDate) return "Pick the date you would like to start.";
-  if (p.startDate < earliest) return "Our team schedules classes from a little later. Pick a date from the calendar.";
+  if (!p || !p.startDate) return "Pick the date you'd like to start.";
+  if (p.startDate < earliest) return "We schedule lessons from a little later. Pick a date from the calendar.";
   if (p.startDate > maxStartISO()) return "Pick a start date within the next three months.";
-  if (!p.flexible && (p.selection || []).length === 0) return "Select at least one day and time that works for you.";
+  if (!p.flexible && (p.selection || []).length === 0) return "Tick at least one time to continue";
   return "";
 }
 

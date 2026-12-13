@@ -3,9 +3,10 @@
 // Props and step semantics are unchanged from the previous stepper.
 export default function BookingStepper({ step, step2Label = 'Schedule' }) {
   const steps = [
-    { n: 1, label: 'Your details' },
-    { n: 2, label: step2Label },
-    { n: 3, label: 'Review & Pay' },
+    // The same three labels on every path (the journey no longer renames the middle step).
+    { n: 1, label: 'About you' },
+    { n: 2, label: 'Course & time' },
+    { n: 3, label: 'Review & pay' },
   ];
 
   const index = Math.min(Math.max(step, 1), steps.length) - 1;

@@ -15,6 +15,7 @@ import {
 } from "../../services/bookingApi";
 import { bookingStep2Label } from "../../services/bookingSteps";
 import { needsLicenceFirst } from "../../utils/serviceSelection";
+import { displayCourseName } from "../../utils/courseDisplay";
 
 /**
  * The final page (Review & Pay) when a down payment is taken: the instructor could not be assigned yet, so the customer
@@ -83,7 +84,7 @@ export default function DownPaymentPage() {
           orderId: order.orderId,
           amount: order.amount,
           name: "Lane Driving School",
-          description: "Down payment to request your driving class slot",
+          description: "Reservation for your driving lessons",
           prefill: order.prefill,
           mode: order.mode,
         });
@@ -106,7 +107,7 @@ export default function DownPaymentPage() {
       });
       setPaid(true);
     } catch (e) {
-      setPayError(e?.message || "We couldn't confirm your payment. If money was deducted, please don't pay again - our team will reach out.");
+      setPayError(e?.message || "We couldn't confirm your payment. If money was deducted, please don't pay again. We'll reach out to you.");
     } finally {
       busy.current = false;
       setPaying(false);
@@ -132,10 +133,10 @@ export default function DownPaymentPage() {
       <BookingStepper step={3} step2Label={bookingStep2Label(form)} />
       
       <header className="mb-6 sm:mb-8">
-        <p className="lane-eyebrow">Review & pay</p>
-        <h1 className="lane-h1 mt-2">{paid ? "Request received" : "Almost done!"}</h1>
+        <p className="lane-eyebrow">Step 3 of 3</p>
+        <h1 className="lane-h1 mt-2">{paid ? "Place reserved" : "Almost in the driver's seat"}</h1>
         <p className="lane-body mt-2 max-w-2xl">
-          {paid ? "Your down payment is confirmed. Thank you!" : "Here is exactly what you pay now, and what happens to it."}
+          {paid ? "Your reservation is confirmed. Thank you!" : "Here's exactly what you pay today and what happens to it."}
         </p>
       </header>
 
@@ -157,7 +158,7 @@ export default function DownPaymentPage() {
             <h2 className="lane-h3">Payment summary</h2>
             {data.course?.name ? (
               <p className="lane-meta mt-1">
-                {data.course.name}
+                {displayCourseName(data.course.name)}
                 {data.course.lessons ? ` · ${data.course.lessons} lessons` : ""}
               </p>
             ) : null}
@@ -169,12 +170,12 @@ export default function DownPaymentPage() {
                 </div>
               ) : null}
               <div className="flex items-center justify-between py-2.5">
-                <dt className="text-lane-slate">{paid ? "Down payment paid" : "Down payment (pay now)"}</dt>
+                <dt className="text-lane-slate">{paid ? "Reservation paid" : "Reservation (pay today)"}</dt>
                 <dd className="font-extrabold tabular-nums text-lane-ink" data-testid="dp-down">{down}</dd>
               </div>
               {balance ? (
                 <div className="flex items-center justify-between py-2.5">
-                  <dt className="text-lane-slate">Balance when your instructor is assigned</dt>
+                  <dt className="text-lane-slate">Pay later, when your instructor is assigned</dt>
                   <dd className="font-semibold tabular-nums text-lane-ink" data-testid="dp-balance">{balance}</dd>
                 </div>
               ) : null}
@@ -194,14 +195,13 @@ export default function DownPaymentPage() {
               <li className="flex gap-2">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-lane-ink" aria-hidden="true" />
                 <span>
-                  <strong className="text-lane-ink">If we can't assign an instructor,</strong> we return the full {down} to you.
+                  <strong className="text-lane-ink">Instructor assigned:</strong> it's adjusted{balance ? `, so you pay ${balance} more.` : " against your course fee."}
                 </span>
               </li>
               <li className="flex gap-2">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-lane-ink" aria-hidden="true" />
                 <span>
-                  <strong className="text-lane-ink">If we assign an instructor,</strong> the {down} is adjusted against your course fee
-                  {fee && balance ? `, so you pay only the balance of ${balance} (course fee ${fee} minus ${down}) when your instructor is assigned.` : "."}
+                  <strong className="text-lane-ink">No instructor:</strong> you get the full {down} back.
                 </span>
               </li>
             </ul>
@@ -226,9 +226,9 @@ export default function DownPaymentPage() {
           {paid ? (
             <section className="lane-card" data-testid="dp-done">
               <p className="flex items-center gap-2 text-[15px] font-bold text-lane-ink">
-                <CheckCircle2 className="h-5 w-5" aria-hidden="true" /> Thank you. We've received your {down} down payment.
+                <CheckCircle2 className="h-5 w-5" aria-hidden="true" /> Thank you. We've received your {down} reservation.
               </p>
-              <p className="lane-body mt-2">Our team will contact you shortly to assign your instructor and plan your classes around the times you gave us.</p>
+              <p className="lane-body mt-2">We'll contact you shortly to assign your instructor and plan your lessons around the times you gave us.</p>
               {balance ? <p className="lane-body mt-2">When your instructor is assigned you pay the balance of <strong className="text-lane-ink">{balance}</strong>.</p> : null}
               <div className="mt-5">
                 <button type="button" onClick={finish} className={btn}>Done</button>
@@ -239,9 +239,9 @@ export default function DownPaymentPage() {
               {payError ? <p role="alert" className="lane-note-error w-full">{payError}</p> : null}
               <button type="button" onClick={pay} disabled={paying} className={btn} data-testid="dp-pay">
                 {paying ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-                {paying ? "Processing…" : `Pay ${down} down payment`}
+                {paying ? "Processing…" : `Pay ${down} securely`}
               </button>
-              <p className="lane-meta text-[12px]">Secure payments through Razorpay</p>
+              <p className="lane-meta text-[12px]">Secure payments by Razorpay</p>
               {paymentMode === "test" ? <p className="text-[12px] text-lane-warm">Test payment mode: no money is charged.</p> : null}
               <button type="button" onClick={() => { void trackBack("/book/schedule"); navigate("/book/schedule"); }} disabled={paying} className="inline-flex items-center gap-1 rounded-full px-1 py-1 text-[13px] font-semibold text-lane-slate transition hover:text-lane-ink">
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back

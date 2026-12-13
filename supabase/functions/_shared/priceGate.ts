@@ -440,6 +440,8 @@ export function normalizeIndianMobile(input: unknown): string | null {
   return digits;
 }
 
+import { assertNoFunnelPurchase, PURCHASE_COMPLETE_MESSAGE } from "./funnelPurchase.ts";
+
 export const FUNNEL_ENTRY_CAPTURE_SOURCE = "funnel_entry";
 
 /** Funnel entry: name and phone are required, email is optional (checked only when given). */
@@ -530,6 +532,12 @@ export async function capturePriceLead(
   }
 
   const { name, email, phone10 } = fields.value;
+  try {
+    await assertNoFunnelPurchase(client, phone10);
+  } catch (error) {
+    if ((error as { code?: string })?.code === "purchase_complete") return err(409, "purchase_complete", PURCHASE_COMPLETE_MESSAGE);
+    return err(503, "purchase_status_unavailable", "We could not check your purchase status. Please try again.");
+  }
 
   // --- session ---------------------------------------------------------------
   const pagePath = sanitizePagePath(input.pagePath);

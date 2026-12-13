@@ -5,8 +5,10 @@
 // The webhook keys themselves (name, phone, leadStage, additionalNotes ...) are the existing integration's
 // (dpFlow.DEFAULT_CRATIO_KEYS); this module only chooses the VALUES.
 
+import { cratioCourseOption } from "./cratioCourseOption.ts";
 import { DEFAULT_CRATIO_KEYS } from "./dpFlow.ts";
 import type { LeadStage, LicenceType } from "./licenceFlow.ts";
+import { CUSTOMER_FUNNEL_SOURCE, STAGE } from "./cratioFunnelRest.ts";
 
 export interface CratioMapping {
   /** "Web Funnel" / "website funnel". */
@@ -19,8 +21,8 @@ export interface CratioMapping {
 }
 
 export const DEFAULT_CRATIO_MAPPING: CratioMapping = {
-  source: "Web Funnel",
-  stages: { CLOSED_WON: "Closed Won", DP_PAID: "DP Paid - Classes" },
+  source: CUSTOMER_FUNNEL_SOURCE,
+  stages: { CLOSED_WON: STAGE.CLOSED_WON, DP_PAID: STAGE.DP_CLASSES },
   serviceClasses: "Classes",
   addServices: { key: "addServices", value: "Yes" },
 };
@@ -84,8 +86,8 @@ export function buildFunnelLead(i: FunnelLeadInput, mapping: CratioMapping = DEF
     [K.locality, i.locationLabel],
     [K.customerLocation, i.locationLabel],
     [K.serviceType, mapping.serviceClasses],
-    [K.fourWheelerDl, i.licenceType === "DL" ? "Yes" : ""],
-    [K.courseApplicable, i.course?.name ?? ""],
+    [K.fourWheelerDl, i.licenceType === "DL" ? "yes" : "no"],
+    [K.courseApplicable, cratioCourseOption(i.course?.name, i.licenceType === "DL" ? "dl" : "ll")],
     [K.courseTenure, i.course?.totalLessons != null ? `${i.course.totalLessons} Hours` : ""],
     [K.courseFee, price],
     [K.priceOffered, price],

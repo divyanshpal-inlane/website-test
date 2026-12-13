@@ -36,7 +36,7 @@ export default function CustomerDetails({ areaName, customer, onChange, location
           <p className="lane-eyebrow">Your details</p>
           <h2 className="lane-h2 mt-1">Your details</h2>
           <p className="lane-body mt-1">
-            We use your phone number to reach you about lessons and tests.
+            We'll use your number for lesson and test updates only.
           </p>
         </div>
       </div>
@@ -50,7 +50,7 @@ export default function CustomerDetails({ areaName, customer, onChange, location
 
       <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
         <label className="block">
-          <span className="block text-[13px] font-bold text-lane-ink">Full name *</span>
+          <span className="block text-[13px] font-bold text-lane-ink">Full name</span>
           <input
             type="text"
             autoComplete="name"
@@ -61,7 +61,7 @@ export default function CustomerDetails({ areaName, customer, onChange, location
         </label>
 
         <label className="block">
-          <span className="block text-[13px] font-bold text-lane-ink">Phone number *</span>
+          <span className="block text-[13px] font-bold text-lane-ink">Mobile number</span>
           <input
             type="tel"
             inputMode="numeric"
@@ -72,12 +72,12 @@ export default function CustomerDetails({ areaName, customer, onChange, location
             aria-invalid={phoneInvalid}
           />
           {phoneInvalid ? (
-            <span className="mt-1 block text-[12px] text-red-600">Enter a valid 10-digit number.</span>
+            <span className="mt-1 block text-[12px] text-red-600">Enter a valid 10-digit mobile number</span>
           ) : null}
         </label>
 
         <label className="block">
-          <span className="block text-[13px] font-bold text-lane-ink">Email *</span>
+          <span className="block text-[13px] font-bold text-lane-ink">Email</span>
           <input
             type="email"
             autoComplete="email"
@@ -89,12 +89,12 @@ export default function CustomerDetails({ areaName, customer, onChange, location
       </div>
 
       <label className="mt-4 block">
-        <span className="block text-[13px] font-bold text-lane-ink">Pickup address (optional)</span>
+        <span className="block text-[13px] font-bold text-lane-ink">Pickup address</span>
         <textarea
           rows={2}
           value={customer.address}
           onChange={(e) => onChange({ address: e.target.value })}
-          placeholder="E.g. 12, MG Road, near the park"
+          placeholder="Flat no., building, street, landmark"
           className="mt-1 w-full rounded-[16px] border-[1.5px] border-transparent bg-lane-inset px-4 py-3 text-[15px] text-lane-ink outline-none transition placeholder:text-lane-warm focus:border-lane-green focus:bg-white"
         />
       </label>

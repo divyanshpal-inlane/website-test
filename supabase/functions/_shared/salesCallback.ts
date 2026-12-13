@@ -1,7 +1,7 @@
 // "Our Sales team will call you back": the end of ONE branch of the funnel, for a visitor with no 4W licence:
 //   - 2w_other_state  a 2W LL/DL, but not from the home state
 //   - no_preferred_slot  on the schedule page: "I'm not getting my preferred slot", call me back (no answers needed)
-// (A visitor with no 4W licence and no 2W licence is NOT called: they choose "RTO + Class" or "RTO Only".)
+//   - no_4w_no_2w  neither a 4W nor a 2W licence
 // No booking is made. The request is stored (one row per session and reason; asking again is harmless) so Sales has
 // something to work from, and the Cratio anchor is called (a labelled placeholder today: see cratioAnchors.ts).
 //
@@ -9,13 +9,14 @@
 
 import { BookingError } from "./errors.ts";
 import { cratioSalesCallbackLead, runAnchor } from "./cratioAnchors.ts";
+import { assertLeadHasNoFunnelPurchase } from "./funnelPurchase.ts";
 import { isUuid, resolveSessionLead } from "./slotHolds.ts";
 import { isCallbackTime } from "./callbackTimes.ts";
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
 
-export const CALLBACK_REASONS = ["2w_other_state", "no_preferred_slot"] as const;
+export const CALLBACK_REASONS = ["2w_other_state", "no_4w_no_2w", "no_preferred_slot"] as const;
 export type CallbackReason = (typeof CALLBACK_REASONS)[number];
 
 export interface CallbackBody {
@@ -30,6 +31,10 @@ export function answersFor(reason: CallbackReason, raw: unknown): { ok: true; va
   if (reason === "no_preferred_slot") return { ok: true, value: {} };
   const a = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   if (a.licence4W !== "none") return { ok: false };
+  if (reason === "no_4w_no_2w") {
+    if (a.has2W !== false || a.sameState != null) return { ok: false };
+    return { ok: true, value: { licence4W: "none", has2W: false, sameState: null } };
+  }
   if (a.has2W !== true || a.sameState !== false) return { ok: false };
   return { ok: true, value: { licence4W: "none", has2W: true, sameState: false } };
 }
@@ -49,6 +54,10 @@ export async function handleCallbackTime(
   if (!isUuid(sessionId)) throw new BookingError(422, "validation_error", "We couldn't identify your session. Please refresh the page and try again.");
   if (!(CALLBACK_REASONS as readonly string[]).includes(String(body.reason))) throw new BookingError(422, "validation_error", "We couldn't understand that request.");
   if (!isCallbackTime(body.preferredTime)) throw new BookingError(422, "validation_error", "Please choose one of the times offered.");
+  const request = await client.from("funnel_callback_requests").select("lead_id").eq("client_session_id", sessionId).eq("reason", String(body.reason)).maybeSingle();
+  if (request.error) throw request.error;
+  if (!request.data) throw new BookingError(404, "callback_not_found", "We could not find your request. Please try again.");
+  await assertLeadHasNoFunnelPurchase(client, request.data.lead_id);
   const now = (deps.now ?? (() => new Date()))().toISOString();
   const { data, error } = await client
     .from("funnel_callback_requests")
@@ -58,6 +67,13 @@ export async function handleCallbackTime(
     .select("id, lead_id");
   if (error) throw error;
   if (!data || data.length === 0) throw new BookingError(404, "callback_not_found", "We couldn't find your request. Please try again.");
+  // CRATIO-ANCHOR SALES_CALLBACK: both No Licence exits reach this TODO after the call time is saved.
+  // Use the stored request ID as the future delivery dedupe key when a customer changes their time.
+  if (body.reason !== "no_preferred_slot") {
+    await runAnchor(() => cratioSalesCallbackLead({
+      requestId: data[0].id, leadId: data[0].lead_id, sessionId, reason: body.reason as CallbackReason, preferredTime: body.preferredTime,
+    }));
+  }
   // Cratio lead draft (shadow mode): the note carries the preferred time. Best-effort.
   if (data[0].lead_id) await syncDraftForLeadId(client, String(data[0].lead_id), deps.now);
   return { ok: true, preferredTime: body.preferredTime };
@@ -88,9 +104,10 @@ export async function handleCallbackRequest(body: CallbackBody, deps: { client: 
   if (error) throw error;
   const isNew = Boolean(created?.id);
 
-  // CRATIO-ANCHOR SALES_CALLBACK (placeholder, see _shared/cratioAnchors.ts). Only for a NEW request: asking again must
-  // never create a second lead once the integration exists.
-  if (isNew) await runAnchor(() => cratioSalesCallbackLead({ leadId, sessionId, reason, answers: answers.value }));
+  // CRATIO-ANCHOR SALES_CALLBACK: preserve the existing preferred-slot callback hook, where call time is optional.
+  if (isNew && reason === "no_preferred_slot") {
+    await runAnchor(() => cratioSalesCallbackLead({ leadId, sessionId, reason, answers: answers.value }));
+  }
 
   // Cratio lead draft (shadow mode): a callback request ends the journey. Best-effort.
   if (isNew) await syncDraftForLeadId(client, leadId, deps.now);

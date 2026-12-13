@@ -20,7 +20,7 @@ export default function LegalConsent({ id, checked, onChange, error = "", disabl
           className="mt-[2px] h-5 w-5 shrink-0 cursor-pointer accent-lane-ink"
         />
         <span>
-          I agree to the{" "}
+          I agree to Lane's{" "}
           <a href="/terms-and-conditions" target="_blank" rel="noreferrer" className={link}>
             Terms
           </a>{" "}

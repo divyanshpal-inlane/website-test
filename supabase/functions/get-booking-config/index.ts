@@ -15,7 +15,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
-import { readBookingFlowConfig } from "../_shared/config.ts";
+import { bookingCheckoutMode, readBookingFlowConfig } from "../_shared/config.ts";
 import {
   PRICING_EXPERIMENT_SETTING_KEY,
   buildPriceGatedCatalogue,
@@ -64,7 +64,7 @@ serve(async (req) => {
       instructorGapMinutes: config.instructor_gap_minutes,
       femaleInstructorMode: config.female_instructor_mode,
       installmentModes: config.installment_modes,
-      paymentMode: config.payment_mode,
+      paymentMode: bookingCheckoutMode(config, settingRow?.value),
     };
 
     if (!config.enabled) {

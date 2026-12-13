@@ -1,3 +1,5 @@
+import { assertLearnerHasNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
+
 // Auto-approves the payment for a direct online booking — the payment gateway
 // is deliberately skipped while the funnel runs in test mode
 // (booking_flow.payment_mode = "test"). The frontend switches to this function
@@ -23,7 +25,7 @@ import {
   pipelineServiceAddedNote,
   THANK_YOU_MESSAGE_TYPE,
 } from "../_shared/webRecords.ts";
-import { readBookingFlowConfig } from "../_shared/config.ts";
+import { bookingCheckoutMode, readBookingFlowConfig } from "../_shared/config.ts";
 import { getHalfPaymentLessons } from "../_shared/pricing.ts";
 import {
   deriveHashedClientEventId,
@@ -32,6 +34,7 @@ import {
 import { findLeadByPhone } from "../_shared/funnelStore.ts";
 import { sendFunnelWhatsApp } from "../_shared/messagingFlags.ts";
 import { phoneToLast10 } from "../_shared/funnelTaxonomy.ts";
+import { HOLD_EXPIRED_MESSAGE, extendBookingHold } from "../_shared/holdWindow.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -136,7 +139,7 @@ serve(async (req) => {
         "Online booking is not available right now.",
       );
     }
-    if (config.payment_mode !== "test") {
+    if (bookingCheckoutMode(config, settingRow?.value) !== "test") {
       throw new BookingError(
         409,
         "auto_approve_not_available",
@@ -172,6 +175,7 @@ serve(async (req) => {
       .filter((c) => c && c.startsWith("rto_"));
 
     const status = String(booking.status);
+    if (status === "created") await assertLearnerHasNoFunnelPurchase(client, String(booking.learner_id));
     if (status === "confirmed") {
       return jsonResponse({ success: true, alreadyConfirmed: true, paymentId: null });
     }
@@ -208,6 +212,12 @@ serve(async (req) => {
     }
     if (status === "abandoned") {
       throw new BookingError(422, "booking_abandoned", "This booking was abandoned. Please book again.");
+    }
+    // Too late: the reservation window ended, so the lesson times are (or are about to be) released. Nothing is taken from a customer
+    // who can no longer get their times; one who is in time keeps them for as long as they are paying.
+    if (status === "created" && !isRtoOnlyBooking) {
+      const hold = await extendBookingHold(client, bookingId);
+      if (!hold.ok) throw new BookingError(409, "hold_expired", HOLD_EXPIRED_MESSAGE);
     }
     if (status !== "created" && status !== "payment_completed") {
       throw new BookingError(
@@ -488,6 +498,7 @@ const { error: bookingError } = await client
       .from("booking")
       .update({
         status: "payment_completed",
+        updated_at: new Date().toISOString(),
         gateway_reference: String(paymentRow.gateway_reference ?? "auto-approved"),
       })
       .eq("id", bookingId);
@@ -515,6 +526,7 @@ const { error: bookingError } = await client
         amount: paidAmount,
         gateway: "razorpay",
         payment_id: paymentId,
+        booking_id: bookingId,
       },
     });
 

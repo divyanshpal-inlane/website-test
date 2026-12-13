@@ -7,11 +7,32 @@
 
 import { callbackTimeLabel } from "./callbackTimes.ts";
 
-export const DRAFT_VERSION = 2;
+export const DRAFT_VERSION = 5;
 
 export type DraftState = "draft" | "ready" | "excluded" | "sending" | "sent" | "failed" | "unclear";
-export type EndReason = "booking_paid" | "dp_paid" | "callback_requested" | "no_slot" | "expert_requested" | "payment_failed" | "thank_you" | "abandoned";
-export const END_REASONS: EndReason[] = ["booking_paid", "dp_paid", "callback_requested", "no_slot", "expert_requested", "payment_failed", "thank_you", "abandoned"];
+/**
+ * How a journey ended. The first group ends at once; the "quiet" group is decided once the visitor has been inactive for the wait
+ * time, and says WHERE they stopped (so Sales can tell a visitor who left at the payment page from one who left at the start).
+ */
+import { firstPayment, PAID_BOOKING_STATUSES, PAID_DP_STATUSES } from "./funnelPurchase.ts";
+
+export type EndReason =
+  | "booking_paid" | "dp_paid" | "callback_requested" | "no_slot" | "expert_requested" | "payment_failed" | "thank_you"
+  | "abandoned" | "left_early" | "left_at_payment" | "slots_taken" | "dp_not_paid" | "outside_area";
+export const END_REASONS: EndReason[] = [
+  "booking_paid", "dp_paid", "callback_requested", "no_slot", "expert_requested", "payment_failed", "thank_you",
+  "abandoned", "left_early", "left_at_payment", "slots_taken", "dp_not_paid", "outside_area",
+];
+/** Reasons grouped for the Notes wording. Stage selection uses completion time and the payment lock. */
+export const REASON_RANK: Record<EndReason, number> = {
+  abandoned: 1, left_early: 1, left_at_payment: 1, slots_taken: 1, dp_not_paid: 1, outside_area: 1,
+  callback_requested: 2, no_slot: 2, expert_requested: 2, payment_failed: 2,
+  dp_paid: 3,
+  booking_paid: 4, thank_you: 4,
+};
+/** Which kind of customer a lead is about (decides the scope of the sender and the test stage name). */
+export type Segment = "dl" | "ll" | "none" | "unknown" | "outside";
+export const SEGMENTS: Segment[] = ["dl", "ll", "none", "unknown", "outside"];
 
 export type SyncMode = "off" | "shadow" | "live";
 
@@ -37,14 +58,72 @@ export const DEFAULT_LABELS: FieldLabels = {
   leadSource: "Lead Source",
 };
 
+/**
+ * The sender (the `cratio-lead-send` function, separate from the draft sync): OFF unless enabled here. It only ever sends
+ * drafts of customers who hold a 4W DL / LL (`cases`), and only for phone numbers that start with one of `phonePrefixes`
+ * (an EMPTY list sends nobody: it is how the test phase is kept away from real customers) or, once `all_phones` is true, for
+ * every such customer (go-live). The same scope decides who the draft sender OWNS: see leadOwnership.ts. `stage` is the Cratio stage name
+ * used for every end reason while Sales has not given the real ones. `dryRun` builds and logs the record but posts nothing.
+ */
+export interface SendSettings {
+  enabled: boolean;
+  dryRun: boolean;
+  cases: Segment[];
+  /** Send a lead again when a customer already sent as "left" later pays or asks for help (the webhook can only create, so Sales sees an UPDATE lead). */
+  upgradeResend: boolean;
+  phonePrefixes: string[];
+  /** true = every customer in `cases` (the go-live switch). Without it only `phonePrefixes` are in scope. */
+  allPhones: boolean;
+  stage: string | null;
+  /** Which function secret holds the webhook URL (null = the sender's default). */
+  webhookEnv: string | null;
+  maxAttempts: number;
+  /** Overrides of the JSON -> lead rules (leadMapping.ts): "field": "template", or null to stop sending a field. */
+  mapping: Record<string, string | null>;
+}
+
+export const DEFAULT_SEND_SETTINGS: SendSettings = { enabled: false, dryRun: false, cases: [], upgradeResend: true, phonePrefixes: [], allPhones: false, stage: null, webhookEnv: null, maxAttempts: 4, mapping: {} };
+
+function readMappingOverrides(raw: unknown): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[A-Za-z0-9 _.-]{1,60}$/.test(k)) continue;
+    if (v === null) out[k] = null;
+    else if (typeof v === "string" && v.length <= 500) out[k] = v;
+  }
+  return out;
+}
+
+export function readSendSettings(raw: unknown): SendSettings {
+  const v = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const cases = (Array.isArray(v.cases) ? v.cases : []).filter((c): c is Segment => SEGMENTS.includes(c as Segment));
+  const prefixes = (Array.isArray(v.phone_prefixes) ? v.phone_prefixes : []).filter((p): p is string => typeof p === "string" && /^\d{3,10}$/.test(p));
+  const attempts = Number(v.max_attempts);
+  const env = typeof v.webhook_env === "string" && /^[A-Z][A-Z0-9_]{2,60}$/.test(v.webhook_env) ? v.webhook_env : null;
+  return {
+    enabled: v.enabled === true,
+    dryRun: v.dry_run === true,
+    cases: [...new Set(cases)],
+    upgradeResend: v.upgrade_resend !== false,
+    phonePrefixes: [...new Set(prefixes)],
+    allPhones: v.all_phones === true,
+    stage: text(v.stage),
+    webhookEnv: env,
+    maxAttempts: Number.isInteger(attempts) && attempts >= 1 && attempts <= 10 ? attempts : DEFAULT_SEND_SETTINGS.maxAttempts,
+    mapping: readMappingOverrides(v.mapping),
+  };
+}
+
 export interface SyncSettings {
   mode: SyncMode;
   waitMinutes: number;
   enabledFrom: string | null;
   labels: FieldLabels;
   /** Cratio stage option name per end reason. EMPTY until Sales confirms the exact names: a missing one is left out, never guessed. */
-  stages: Partial<Record<EndReason, string>>;
+  stages: Record<string, string>;
   leadSource: string | null;
+  send: SendSettings;
 }
 
 export const MIN_WAIT_MINUTES = 5;
@@ -61,10 +140,14 @@ export function readSyncSettings(raw: unknown): SyncSettings {
   const labels = { ...DEFAULT_LABELS };
   for (const k of Object.keys(DEFAULT_LABELS) as Array<keyof FieldLabels>) labels[k] = text(labelsIn[k]) ?? DEFAULT_LABELS[k];
   const stagesIn = (v.stages && typeof v.stages === "object" ? v.stages : {}) as Record<string, unknown>;
-  const stages: Partial<Record<EndReason, string>> = {};
-  for (const r of END_REASONS) {
-    const s = text(stagesIn[r]);
-    if (s) stages[r] = s;
+  // a stage per end reason ("abandoned"), or per kind of customer + reason ("dl.abandoned", "existing.booking_paid")
+  const stages: Record<string, string> = {};
+  for (const [k, val] of Object.entries(stagesIn)) {
+    const [a, b] = k.split(".");
+    const okReason = (x: string | undefined) => !!x && END_REASONS.includes(x as EndReason);
+    const ok = b === undefined ? okReason(a) : okReason(b) && (SEGMENTS.includes(a as Segment) || a === "existing");
+    const s = text(val);
+    if (ok && s) stages[k] = s;
   }
   return {
     // without a start time nothing is ever drafted (old leads are never replayed)
@@ -74,6 +157,7 @@ export function readSyncSettings(raw: unknown): SyncSettings {
     labels,
     stages,
     leadSource: text(v.lead_source),
+    send: readSendSettings(v.send),
   };
 }
 
@@ -103,13 +187,21 @@ export interface LeadRow {
 }
 export interface BookingRow {
   id: string;
+  learner_id?: string;
   status: string;
   case_type?: string | null;
   course_id?: string | null;
   course_name?: string | null;
+  course_price?: number | string | null;
   total_amount?: number | string | null;
+  paid_at?: string | null;
+  payment_id?: string | null;
+  gateway_reference?: string | null;
+  updated_at?: string | null;
   installment_mode?: string | null;
   installment1_amount?: number | string | null;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
   licence_type?: string | null;
   service_requirement?: string | null;
   qualification?: { licences?: Record<string, { status?: string }>; ownLicence?: boolean } | null;
@@ -122,16 +214,22 @@ export interface BookingRow {
 export interface ShortageRow {
   id: string;
   payment_status?: string | null;
+  paid_at?: string | null;
   service?: string | null;
   licence_type?: string | null;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
   course_name?: string | null;
   dp_amount?: number | string | null;
+  course_price?: number | string | null;
+  payment_id?: string | null;
   created_at?: string;
 }
 export interface CallbackRow {
   reason: string;
   created_at?: string;
   preferred_time?: string | null;
+  updated_at?: string | null;
 }
 
 export interface DraftSources {
@@ -141,15 +239,19 @@ export interface DraftSources {
   bookings: BookingRow[];
   shortages: ShortageRow[];
   callbacks: CallbackRow[];
+  /** This phone already belonged to a Lane learner before the visitor filled the funnel form (a returning customer). */
+  existingCustomer?: boolean;
+  /** Other mobile numbers that gave the same email (the same person with another number). */
+  otherNumbers?: string[];
   /** The lessons of the visitor's bookings (Schedule rows): 'tentative' while Ops has not approved, 'booked' after. */
-  lessons?: Array<{ booking_id?: string | null; date: string; start_time: string; status: string }>;
+  lessons?: Array<{ booking_id?: string | null; date: string; start_time: string; status: string; instructor_name?: string | null }>;
   /** Ops decisions on the visitor's bookings (funnel_review_decisions), newest first. */
   decisions?: Array<{ booking_id?: string | null; decision: string; reason?: string | null; decided_at?: string | null }>;
   /** The course named by the latest course_selected event, looked up by the store (when no booking exists yet). */
   eventCourse?: { id: string; name: string | null; price: number | null; lessons: number | null } | null;
 }
 
-const PAID_STATUSES = ["confirmed", "payment_completed"];
+
 const num = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
 
@@ -162,16 +264,26 @@ export interface Draft {
   funnel: boolean;
   lead: { id: string; firstSeenAt: string; lastActivityAt: string };
   attribution: { source: string | null; medium: string | null; campaign: string | null; content: string | null; term: string | null; gclid: string | null };
+  tracking?: {
+    events: Array<{ at: string; action: string; step: string | null; details: Record<string, unknown> }>;
+    dropOff: string | null;
+  };
   journey: {
     lastStep: string | null;
     steps: string[];
     location: string | null;
     serviceable: boolean | null;
     outOfZone: boolean;
+    /** Where the customer wants to be picked up (from their booking or down payment), for Cratio's Latitude / Longitude. */
+    coords: { lat: number | null; lng: number | null };
     licence4W: "dl" | "ll" | "none" | null;
     twoWheeler: { has: boolean | null; sameState: boolean | null };
     path: "classes" | "licence_first" | "own_ll" | "down_payment" | "callback" | null;
+    /** Which kind of customer: the licence answer, "outside" (not in our area, no licence answer) or "unknown" (left before the licence question). */
+    segment: Segment;
   };
+  /** What we already know about this person from before. */
+  customer: { existing: boolean; otherNumbers: string[] };
   selections: {
     course: { id: string | null; name: string | null; price: number | null; lessons: number | null } | null;
     licenceService: "LL_DL" | "LL" | "OWN_LL" | null;
@@ -179,7 +291,7 @@ export interface Draft {
     /** The days and times the customer said they are free (from the booking). */
     preferences: { startDate: string | null; flexible: boolean; days: string[]; times: string[] } | null;
     /** The classes the scheduler proposed / Ops approved. */
-    schedule: { lessonCount: number; first: { date: string; startTime: string } | null; state: "held" | "booked" } | null;
+    schedule: { lessonCount: number; first: { date: string; startTime: string } | null; state: "held" | "booked"; instructor?: string | null } | null;
   };
   payment: {
     status: "none" | "dp_paid" | "paid";
@@ -193,7 +305,7 @@ export interface Draft {
   /** Ops' decision on the paid booking (Schedule management > Web funnel requests). */
   ops: { decision: "approved" | "rejected"; reason: string | null; decidedAt: string | null } | null;
   /** Things the visitor ran into, read from the recorded events (each can end the journey; see decide()). */
-  signals: { availabilityProblem: "none" | "slots_no_date" | null; expertRequested: boolean; paymentFailed: boolean };
+  signals: { availabilityProblem: "none" | "slots_no_date" | null; expertRequested: boolean; paymentFailed: boolean; slotsTaken: boolean; dpNotPaid: boolean; /** The city of a visitor who asked to be told when we start there ("waitlist · Mumbai"), else null. */ waitlist: string | null };
   callback: { requested: boolean; reasons: string[]; preferredTime: string | null };
 }
 
@@ -206,6 +318,29 @@ function lastOf<T>(items: T[], pick: (t: T) => boolean): T | undefined {
  * True when the visitor's LAST decisive step was the "we are not in your area" page (so no lead is made for them):
  * the later of {not-in-area page, schedule / review / down-payment page} is the not-in-area page.
  */
+/** The city the visitor asked to be told about, from the last waitlist_joined event. */
+function waitlistCity(events: EventRow[]): string | null {
+  const e = lastOf(events, (x) => x.event_name === "waitlist_joined");
+  if (!e) return null;
+  return str(e.properties?.city) || "your area";
+}
+
+/** The first usable pick-up coordinates among the customer's records. */
+function pickCoords(rows: Array<{ latitude?: number | string | null; longitude?: number | string | null } | null | undefined>): { lat: number | null; lng: number | null } {
+  for (const r of rows) {
+    const lat = r ? Number(r.latitude) : NaN;
+    const lng = r ? Number(r.longitude) : NaN;
+    if (r && r.latitude != null && r.longitude != null && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng };
+  }
+  return { lat: null, lng: null };
+}
+
+/** The last of the given pages the visitor viewed. */
+function lastPage(events: EventRow[], keys: string[]): string | null {
+  const e = lastOf(events, (x) => x.event_name === "page_viewed" && keys.includes(str(x.properties?.page_key)));
+  return e ? str(e.properties?.page_key) : null;
+}
+
 export function wentOutOfZone(events: EventRow[]): boolean {
   const key = (e: EventRow) => str(e.properties?.page_key);
   const last = lastOf(events, (e) => e.event_name === "page_viewed" && ["booking_not_in_zone", "booking_schedule", "booking_review", "booking_down_payment"].includes(key(e)));
@@ -227,7 +362,7 @@ export function isFunnelLead(src: DraftSources): boolean {
 }
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const BAND_NAMES: Record<string, string> = { "6-9": "6 AM - 9 AM", "9-12": "9 AM - 12 PM", "12-15": "12 PM - 3 PM", "15-18": "3 PM - 6 PM", "18-21": "6 PM - 9 PM", "21-23": "9 PM - 11 PM" };
+const BAND_NAMES: Record<string, string> = { "6-9": "6–9 AM", "9-12": "9 AM–12 PM", "12-15": "12–3 PM", "15-18": "3–6 PM", "18-21": "6–9 PM", "21-23": "9–11 PM" };
 
 /** The scheduler's "no slot" / "not from your start date" message (event availability_problem) that is still the last word: it stops counting once the visitor reaches the review page. */
 function availabilitySignal(events: EventRow[]): Draft["signals"]["availabilityProblem"] {
@@ -245,13 +380,21 @@ export function buildDraft(src: DraftSources): Draft {
   for (const p of pages) if (steps[steps.length - 1] !== p) steps.push(p);
   const loc = lastOf(events, (e) => e.event_name === "location_entered");
   const dlEvent = lastOf(events, (e) => e.event_name === "dl_status_selected");
-  const booking = src.bookings.find((b) => PAID_STATUSES.includes(b.status)) ?? src.bookings[0] ?? null;
-  const paidBooking = src.bookings.find((b) => PAID_STATUSES.includes(b.status)) ?? null;
-  const paidDp = src.shortages.find((s) => s.payment_status === "paid") ?? null;
+  const winner = firstPayment([
+    ...src.bookings.filter((b) => PAID_BOOKING_STATUSES.includes(b.status))
+      .map((b) => ({ at: b.paid_at ?? b.updated_at ?? b.created_at ?? "", id: b.id, booking: b, dp: null })),
+    ...src.shortages.filter((s) => PAID_DP_STATUSES.includes(s.payment_status ?? ""))
+      .map((s) => ({ at: s.paid_at ?? s.created_at ?? "", id: s.id, booking: null, dp: s })),
+  ]);
+  const paidBooking = winner?.booking ?? null;
+  const paidDp = winner?.dp ?? null;
+  const booking = paidBooking ?? (paidDp ? null : src.bookings[0] ?? null);
 
   const qualStatus = booking?.qualification?.licences?.["4W"]?.status;
   const dlFromEvent = /^4W_(dl|ll|none)$/.exec(str(dlEvent?.properties?.dl_status));
-  const licence4W = (["dl", "ll", "none"].includes(str(qualStatus)) ? str(qualStatus) : dlFromEvent ? dlFromEvent[1] : null) as Draft["journey"]["licence4W"];
+  const dpLicence = paidDp?.licence_type?.toLowerCase() ?? (paidDp?.service === "CLASSES_AND_RTO" ? "none" : null);
+  const bookingLicence = booking?.licence_type === "DL" ? "dl" : booking?.licence_type === "LL" ? "ll" : null;
+  const licence4W = (["dl", "ll", "none"].includes(str(qualStatus)) ? str(qualStatus) : bookingLicence ?? dpLicence ?? dlFromEvent?.[1] ?? null) as Draft["journey"]["licence4W"];
 
   const ownLl = booking?.qualification?.ownLicence === true;
   const codes = (booking?.rto_lines ?? []).map((l) => str(l.code));
@@ -268,12 +411,10 @@ export function buildDraft(src: DraftSources): Draft {
   const twoWheeler = booking?.two_wheeler_answer;
   const course =
     booking && (booking.course_id || booking.course_name)
-      ? { id: booking.course_id ?? null, name: booking.course_name ?? null, price: null as number | null, lessons: null as number | null }
-      : src.eventCourse
-        ? { id: src.eventCourse.id, name: src.eventCourse.name, price: src.eventCourse.price, lessons: src.eventCourse.lessons }
-        : paidDp?.course_name
-          ? { id: null, name: paidDp.course_name, price: null, lessons: null }
-          : null;
+      ? { id: booking.course_id ?? null, name: booking.course_name ?? null, price: num(booking.course_price), lessons: null as number | null }
+      : paidDp
+        ? (paidDp.course_name ? { id: null, name: paidDp.course_name, price: num(paidDp.course_price), lessons: null } : null)
+        : src.eventCourse ?? null;
   if (course && src.eventCourse && course.id && course.id === src.eventCourse.id) {
     course.price = src.eventCourse.price;
     course.lessons = src.eventCourse.lessons;
@@ -300,14 +441,38 @@ export function buildDraft(src: DraftSources): Draft {
   const lessons = (src.lessons ?? []).filter(own).filter((l) => ["tentative", "booked"].includes(str(l.status).toLowerCase()));
   const sortedLessons = [...lessons].sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
   const schedule: Draft["selections"]["schedule"] = lessons.length
-    ? { lessonCount: lessons.length, first: { date: sortedLessons[0].date, startTime: sortedLessons[0].start_time }, state: lessons.some((l) => str(l.status).toLowerCase() === "tentative") ? "held" : "booked" }
+    ? { lessonCount: lessons.length, first: { date: sortedLessons[0].date, startTime: sortedLessons[0].start_time }, state: lessons.some((l) => str(l.status).toLowerCase() === "tentative") ? "held" : "booked", instructor: sortedLessons.find((l) => l.instructor_name)?.instructor_name ?? null }
     : null;
 
   const decisionRow = (src.decisions ?? []).find((d) => !d.booking_id || !paidBooking || d.booking_id === paidBooking.id);
   const ops: Draft["ops"] = decisionRow && ["approved", "rejected"].includes(str(decisionRow.decision)) ? { decision: str(decisionRow.decision) as "approved" | "rejected", reason: decisionRow.reason ? str(decisionRow.reason) : null, decidedAt: decisionRow.decided_at ?? null } : null;
 
+  const timeline = [
+    { at: lead.created_at, action: "Funnel entry", step: null, details: {} },
+    ...events.map((event) => ({
+      at: event.occurred_at,
+      action: event.event_name,
+      step: str(event.properties?.page_key) || event.page_path || null,
+      details: event.properties ?? {},
+    })),
+    ...src.callbacks.flatMap((callback) => [
+      { at: callback.created_at ?? lead.created_at, action: "Callback requested", step: null, details: { reason: callback.reason } },
+      ...(callback.preferred_time ? [{ at: callback.updated_at ?? callback.created_at ?? lead.created_at, action: "Callback time selected", step: null, details: { preferredTime: callback.preferred_time } }] : []),
+    ]),
+    ...src.bookings.filter((row) => PAID_BOOKING_STATUSES.includes(row.status)).map((row) => ({
+      at: row.paid_at ?? row.updated_at ?? row.created_at ?? lead.created_at, action: "Booking payment completed", step: null,
+      details: { bookingId: row.id, course: row.course_name, amount: row.installment_mode === "first_half" ? row.installment1_amount : row.total_amount, paymentType: row.installment_mode, paymentId: row.payment_id, paymentReference: row.gateway_reference, services: row.rto_lines, schedule: src.lessons?.filter((lesson) => lesson.booking_id === row.id) },
+    })),
+    ...src.shortages.filter((row) => PAID_DP_STATUSES.includes(row.payment_status ?? "")).map((row) => ({
+      at: row.paid_at ?? row.created_at ?? lead.created_at, action: "Deposit paid", step: null,
+      details: { reservationId: row.id, amount: row.dp_amount, course: row.course_name, service: row.service, paymentId: row.payment_id },
+    })),
+  ];
+  timeline.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
   return {
     v: DRAFT_VERSION,
+    tracking: { events: timeline, dropOff: null },
     phone10: lead.phone10,
     name: str(lead.name),
     email: str(lead.email),
@@ -320,10 +485,13 @@ export function buildDraft(src: DraftSources): Draft {
       location: str(loc?.properties?.locality) || str(loc?.properties?.area_name) || booking?.location_name || str(lead.locality) || null,
       serviceable: typeof loc?.properties?.serviceable === "boolean" ? (loc.properties.serviceable as boolean) : null,
       outOfZone: wentOutOfZone(events),
+      coords: pickCoords([paidBooking, booking, paidDp, ...src.shortages]),
       licence4W,
       twoWheeler: { has: typeof twoWheeler?.has === "boolean" ? twoWheeler.has : null, sameState: typeof twoWheeler?.sameState === "boolean" ? twoWheeler.sameState : null },
       path,
+      segment: licence4W ?? (wentOutOfZone(events) ? "outside" : "unknown"),
     },
+    customer: { existing: src.existingCustomer === true, otherNumbers: [...new Set(src.otherNumbers ?? [])].slice(0, 5) },
     selections: { course, licenceService, startDate: booking?.learner_preferences?.startDate ?? null, preferences, schedule },
     payment: { status: paidBooking ? "paid" : paidDp ? "dp_paid" : "none", bookingId: paidBooking?.id ?? null, amount, mode, total, dueLater: total != null && amount != null && mode === "first_half" ? Math.max(0, total - amount) : mode === "full" ? 0 : null },
     ops,
@@ -331,6 +499,9 @@ export function buildDraft(src: DraftSources): Draft {
       availabilityProblem: availabilitySignal(events),
       expertRequested: events.some((e) => e.event_name === "expert_contact_requested"),
       paymentFailed: events.some((e) => e.event_name === "payment_failed"),
+      slotsTaken: lastPage(events, ["booking_error", "booking_schedule", "booking_review", "booking_down_payment", "booking_success"]) === "booking_error",
+      waitlist: waitlistCity(events),
+      dpNotPaid: !paidDp && (events.some((e) => e.event_name === "priority_hold_declined") || lastPage(events, ["booking_schedule", "booking_review", "booking_down_payment", "booking_success"]) === "booking_down_payment"),
     },
     callback: { requested: callbackReasons.length > 0, reasons: callbackReasons, preferredTime: src.callbacks.map((c) => c.preferred_time).filter((t): t is string => typeof t === "string" && t !== "").pop() ?? null },
   };
@@ -345,25 +516,62 @@ export interface Decision {
 
 /**
  * The state of a draft now.
- *   excluded : the visitor ended on the "not in your area" page and never paid or asked for a call (no lead, by decision)
+ *   excluded : not a visitor of the booking funnel (another form on the website)
  *   ready    : the journey ended: payment / down payment / callback request / thank-you page, or the visitor went quiet
  *   draft    : still in progress
  * Priority when several apply: a paid booking, then a paid down payment, a callback request, the thank-you page, quiet.
  */
+/** Where a visitor who went quiet stopped. Every one of these is a lead; the reason only tells Sales where to pick up. */
+export function quietReason(draft: Draft): EndReason {
+  if (draft.journey.outOfZone || draft.signals?.waitlist) return "outside_area";
+  if (draft.signals.dpNotPaid) return "dp_not_paid";
+  if (draft.signals?.slotsTaken) return "slots_taken";
+  if (draft.journey.lastStep === "booking_review") return "left_at_payment";
+  if (draft.journey.segment === "unknown" && draft.payment.status === "none" && !draft.selections.course) return "left_early";
+  return "abandoned";
+}
+
+const STEP_LABELS: Record<string, string> = {
+  booking_plan: "Page 1 (about you)", booking_schedule: "Page 2 (course and times)", booking_review: "Page 3 (review and pay)",
+  booking_down_payment: "Reservation payment page", booking_not_in_zone: "Outside-our-area page", booking_error: "Times-taken page",
+  booking_success: "Thank-you page", booking_callback_thanks: "Call-back thank-you page",
+};
+/** The events that say what the customer DID (answers, choices, payment steps), as opposed to a page being opened. */
+const ACTION_EVENTS = new Set(["dl_status_selected", "location_entered", "course_selected", "service_selected", "start_date_selected", "time_preference_changed", "slot_selected", "payment_option_selected", "expert_contact_requested", "availability_problem", "priority_hold_offer_viewed", "payment_initiated", "payment_failed"]);
+const detailText = (d: Record<string, unknown>) => Object.entries(d).filter(([k, v]) => v != null && v !== "" && !["schema_version", "surface", "page_type", "page_key"].includes(k)).map(([k, v]) => k + "=" + (typeof v === "string" ? v : JSON.stringify(v))).join(", ");
+
+/** "Funnel Drop-off Stage": the last page, when, and the last thing the customer did, in words Sales can read. */
+export function describeDropOff(lastStep: string | null, lastActivityAt: string, events: Array<{ action: string; details: Record<string, unknown> }>): string {
+  const last = [...events].reverse().find((e) => ACTION_EVENTS.has(e.action));
+  const when = Number.isFinite(Date.parse(lastActivityAt)) ? new Date(Date.parse(lastActivityAt) + 330 * 60_000).toISOString().slice(0, 16).replace("T", " ") + " IST" : lastActivityAt;
+  return [
+    `Left at: ${lastStep ? (STEP_LABELS[lastStep] ? STEP_LABELS[lastStep] + " [" + lastStep + "]" : lastStep) : "Funnel entry (before any page)"}`,
+    `Last activity: ${when}`,
+    last ? `Last action: ${last.action.replaceAll("_", " ")}${detailText(last.details) ? " (" + detailText(last.details) + ")" : ""}` : "",
+  ].filter(Boolean).join(" | ");
+}
+
 export function decide(src: DraftSources, draft: Draft, settings: Pick<SyncSettings, "waitMinutes">, now: Date): Decision {
   // Not a funnel visitor (another form on the website): never a lead from here.
   if (!draft.funnel) return { state: "excluded", endReason: null };
   if (draft.payment.status === "paid") return { state: "ready", endReason: "booking_paid" };
   if (draft.payment.status === "dp_paid") return { state: "ready", endReason: "dp_paid" };
-  if (draft.callback.requested) return { state: "ready", endReason: "callback_requested" };
-  // We could not offer a schedule (the visitor is told so on the schedule page): a lead for Sales to solve, at once.
-  if (draft.signals.availabilityProblem) return { state: "ready", endReason: "no_slot" };
-  if (draft.signals.expertRequested) return { state: "ready", endReason: "expert_requested" };
-  if (draft.signals.paymentFailed) return { state: "ready", endReason: "payment_failed" };
-  if (draft.journey.outOfZone) return { state: "excluded", endReason: null };
-  if (src.events.some((e) => e.event_name === "page_viewed" && str(e.properties?.page_key) === "booking_success")) return { state: "ready", endReason: "thank_you" };
+  const actions: { at: string; reason: EndReason }[] = src.callbacks.map((c) => ({ at: c.updated_at ?? c.created_at ?? "", reason: "callback_requested" }));
+  for (const event of src.events) {
+    let reason: EndReason | undefined;
+    if (event.event_name === "waitlist_joined") reason = "outside_area";
+    if (event.event_name === "availability_problem" && draft.signals.availabilityProblem) reason = "no_slot";
+    if (event.event_name === "expert_contact_requested" && event.properties?.cta_location !== "sales_callback_confirmed") reason = "expert_requested";
+    if (event.event_name === "payment_failed") reason = "payment_failed";
+    if (event.event_name === "page_viewed" && event.properties?.page_key === "booking_success") reason = "thank_you";
+    if (reason) actions.push({ at: event.occurred_at, reason });
+  }
+  const latest = actions.sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  const resumed = lastOf(src.events, (event) => ["dl_status_selected", "course_selected", "rto_services_changed", "slot_selected", "payment_option_selected"].includes(event.event_name));
+  if (latest && (!resumed || latest.at >= resumed.occurred_at)) return { state: "ready", endReason: latest.reason };
   const last = Date.parse(draft.lead.lastActivityAt);
-  if (Number.isFinite(last) && now.getTime() - last >= settings.waitMinutes * 60_000) return { state: "ready", endReason: "abandoned" };
+  if (draft.callback.requested && Number.isFinite(last) && now.getTime() - last >= settings.waitMinutes * 60_000) return { state: "ready", endReason: "callback_requested" };
+  if (Number.isFinite(last) && now.getTime() - last >= settings.waitMinutes * 60_000) return { state: "ready", endReason: quietReason(draft) };
   return { state: "draft", endReason: null };
 }
 
@@ -378,25 +586,51 @@ const REASON_TEXT: Record<EndReason, string> = {
   payment_failed: "Payment failed or was cancelled",
   thank_you: "Reached the thank-you page",
   abandoned: "Left the website without paying",
+  left_early: "Left before saying whether they hold a 4W licence",
+  left_at_payment: "Reached the payment page and left without paying",
+  slots_taken: "Chosen slots were taken and they did not come back",
+  dp_not_paid: "Was offered the down payment and did not pay it",
+  outside_area: "Is outside our service area",
 };
 const LICENCE_TEXT = { dl: "has a 4W driving licence", ll: "has a 4W learner's licence", none: "has no 4W licence" } as const;
 const SERVICE_TEXT = { LL_DL: "4W LL+DL", LL: "4W LL only", OWN_LL: "bringing their own LL" } as const;
 
+const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "2026-12-15" -> "Tue, 15 Dec 2026" (anything else is returned as it came). */
+export function niceDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return `${WEEKDAY_SHORT[d.getUTCDay()]}, ${Number(m[3])} ${MONTH_SHORT[Number(m[2]) - 1]} ${m[1]}`;
+}
+/** "09:00:00" -> "9:00 AM". */
+export function niceTime(t: string): string {
+  const m = /^(\d{1,2}):(\d{2})/.exec(t);
+  if (!m) return t;
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h >= 12 ? "PM" : "AM"}`;
+}
+
 /** The readable note for Sales: only what is actually in the draft. */
 export function buildNote(draft: Draft, reason: EndReason): string {
   const lines = [`Website funnel: ${REASON_TEXT[reason]}.`];
+  if (draft.signals?.waitlist) lines.unshift(`Waitlist · ${draft.signals.waitlist}.`);
   const j = draft.journey;
+  if (draft.customer?.existing) lines.push("Existing Lane customer (this number already has a Lane account).");
+  if ((draft.customer?.otherNumbers ?? []).length) lines.push(`Same email as other number(s): ${(draft.customer?.otherNumbers ?? []).join(", ")}.`);
   if (j.licence4W) lines.push(`Customer ${LICENCE_TEXT[j.licence4W]}.`);
   if (j.twoWheeler.has !== null) lines.push(`2W licence: ${j.twoWheeler.has ? "yes" : "no"}${j.twoWheeler.sameState === false ? " (another state)" : ""}.`);
   if (j.location) lines.push(`Location: ${j.location}.`);
   const c = draft.selections.course;
   if (c?.name) lines.push(`Course: ${c.name}${c.price != null ? ` (Rs ${Math.round(c.price)})` : ""}.`);
   if (draft.selections.licenceService) lines.push(`Licence service: ${SERVICE_TEXT[draft.selections.licenceService]}.`);
-  if (draft.selections.startDate) lines.push(`Preferred start: ${draft.selections.startDate}.`);
+  if (draft.selections.startDate) lines.push(`Preferred start: ${niceDate(draft.selections.startDate)}.`);
   const pf = draft.selections.preferences;
   if (pf) lines.push(pf.flexible ? "Flexible on days and times." : `Free on ${pf.days.join(", ") || "any day"}; ${pf.times.join(", ") || "any time"}.`);
   const sc = draft.selections.schedule;
-  if (sc) lines.push(`Proposed schedule: ${sc.lessonCount} classes${sc.first ? ` from ${sc.first.date} ${sc.first.startTime.slice(0, 5)}` : ""} (${sc.state === "booked" ? "approved by Ops" : "waiting for Ops approval"}).`);
+  if (sc?.instructor) lines.push(`Instructor: ${sc.instructor}.`);
+  if (sc) lines.push(`Proposed schedule: ${sc.lessonCount} classes${sc.first ? ` from ${niceDate(sc.first.date)} ${niceTime(sc.first.startTime)}` : ""} (${sc.state === "booked" ? "approved by Ops" : "waiting for Ops approval"}).`);
   if (draft.payment.status === "dp_paid" && draft.payment.amount != null) lines.push(`Down payment: Rs ${Math.round(draft.payment.amount)}.`);
   if (draft.payment.status === "paid" && draft.payment.amount != null) {
     lines.push(draft.payment.mode === "first_half" ? `Paid Rs ${Math.round(draft.payment.amount)} now (first half)${draft.payment.dueLater ? `, Rs ${Math.round(draft.payment.dueLater)} due after the first class` : ""}.` : `Paid Rs ${Math.round(draft.payment.amount)} in full.`);
@@ -408,7 +642,13 @@ export function buildNote(draft: Draft, reason: EndReason): string {
   if (draft.callback.reasons.includes("no_preferred_slot")) lines.push("Asked for a call back: not getting the preferred slot.");
   if (draft.callback.requested && !draft.callback.reasons.some((r) => r === "2w_other_state" || r === "no_preferred_slot")) lines.push("Asked for a call back.");
   if (draft.callback.preferredTime) lines.push(`Preferred time to call: ${callbackTimeLabel(draft.callback.preferredTime) ?? draft.callback.preferredTime}.`);
-  if (reason === "abandoned" && j.lastStep) lines.push(`Last step: ${j.lastStep}.`);
+  if (draft.signals?.slotsTaken && reason === "slots_taken") lines.push("The slots they picked were taken while they were booking.");
+  if (draft.journey.licence4W === "dl") lines.push("This customer already has a 4W driving licence: we can offer him our 2W RTO services (two-wheeler licence work).");
+  if (draft.payment.status === "none" && !draft.callback.requested && draft.tracking?.dropOff) {
+    const how: Partial<Record<EndReason, string>> = { payment_failed: "payment failed", left_at_payment: "left at the payment page", no_slot: "no slot for the chosen days and times", slots_taken: "the chosen slots were taken", dp_not_paid: "was offered the down payment and did not pay", outside_area: "outside our service area", expert_requested: "asked to talk to an expert", left_early: "left right after sign-up", abandoned: "left before finishing" };
+    lines.push(`Did not complete (Lead Stage stays NEW): ${how[reason] ?? "left"}. ${draft.tracking.dropOff}.`);
+  }
+  if (REASON_RANK[reason] === 1 && j.lastStep) lines.push(`Last step: ${j.lastStep}.`);
   return lines.join(" ").slice(0, 1500);
 }
 

@@ -370,19 +370,19 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
           </span>
           <div className="min-w-0">
             <p className="text-[15px] font-bold text-lane-ink">Good news! Lane drives in {isPlaceName(form.areaName) ? form.areaName : displayLocation(form)}.</p>
-            <p className="lane-meta mt-0.5 break-words">{displayLocation(form)}</p>
+            <p className="lane-meta mt-0.5 break-words">Pickup: {displayLocation(form)}</p>
           </div>
         </div>
       )}
 
       {form.inActivationZone && !form.serviceable && !checking && !error && (
-        <div className="mt-3 flex items-start gap-3 rounded-[16px] border-[1.5px] border-lane-ink bg-lane-palelime p-4">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-lane-green text-white">
+        <div className="mt-3 flex items-start gap-3 rounded-[16px] border-[1.5px] border-[#F2C14E] bg-[#FFF8E6] p-4">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-lane-yellow text-lane-ink">
             <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <p className="text-[15px] font-bold text-lane-ink">Good news! We teach at this location.</p>
-            <p className="lane-meta mt-0.5 break-words">{displayLocation(form)}</p>
+            <p className="text-[15px] font-bold text-lane-ink">Lane is starting in {isPlaceName(form.areaName) ? form.areaName : displayLocation(form)} soon.</p>
+            <p className="lane-meta mt-0.5 break-words">Instructors are joining now. Reserve your place today and be first in line.</p>
           </div>
         </div>
       )}
@@ -393,7 +393,7 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
             <XCircle className="h-5 w-5" aria-hidden="true" />
           </span>
           <p className="text-[13px] leading-[1.35] text-[#6B5320]">
-            We don't teach at this exact spot yet. Try a nearby place where you can meet your trainer.
+            We don't teach at this exact spot yet. Try a nearby place where you can meet your instructor.
           </p>
         </div>
       )}
@@ -409,7 +409,7 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
       >
         <span className="flex min-w-0 items-center gap-2">
           <MapPin className="h-4 w-4 shrink-0 text-lane-green" aria-hidden="true" />
-          <span className="truncate">{expanded ? (form.locationName ? "Hide the map" : "Where do you want your lessons?") : "Change location"}</span>
+          <span className="truncate">{expanded ? (form.locationName ? "Hide map" : "Where should we pick you up?") : "Change pickup location"}</span>
         </span>
         <ChevronDown className={"h-4 w-4 shrink-0 transition-transform duration-200 " + (expanded ? "rotate-180" : "")} aria-hidden="true" />
       </button>
@@ -423,7 +423,7 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
               ref={inputRef}
               type="text"
               autoComplete="off"
-              placeholder="Apartment or nearest landmark"
+              placeholder="Search your apartment or landmark"
               className="lane-input pl-11"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -482,7 +482,7 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
             <div className="pointer-events-none absolute inset-x-0 top-2 flex justify-center px-2">
               <div className="rounded-full border-[1.2px] border-lane-ink bg-white/95 px-4 py-1.5 text-[12px] font-semibold text-lane-ink shadow-md">
                 <MapPin className="mr-1 inline h-3.5 w-3.5 text-lane-green" aria-hidden="true" />
-                Search your area, then drag the pin to your exact pickup point
+                Drag the pin to your exact pickup point
               </div>
             </div>
           )}

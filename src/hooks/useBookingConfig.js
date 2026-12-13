@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getBookingConfig } from "../services/bookingApi";
+import { decorateCourses } from "../utils/courseDisplay";
+
+// The course names and one-line descriptions as Marketing wrote them (see utils/courseDisplay.js).
+const decorate = (data) => (data && Array.isArray(data.courses) ? { ...data, courses: decorateCourses(data.courses) } : data);
 
 // v2: a catalogue cached under the old key was fetched before the pricing
 // experiment existed, so it still carries prices. Bumping the key discards every
@@ -64,7 +68,7 @@ export function useBookingConfig() {
         }
 
         if (!cancelled && mounted.current) {
-          setConfig(data);
+          setConfig(decorate(data));
           setLoading(false);
         }
       } catch (e) {
@@ -93,8 +97,8 @@ export function useBookingConfig() {
   const refresh = useCallback(async () => {
     const data = await getBookingConfig();
     writeCache(data);
-    if (mounted.current) setConfig(data);
-    return data;
+    if (mounted.current) setConfig(decorate(data));
+    return decorate(data);
   }, []);
 
   return { config, loading, error, refetch, refresh };

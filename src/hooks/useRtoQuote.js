@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getRtoQuote } from "../services/bookingApi";
 import { qualificationKey } from "../utils/serviceSelection";
+import { decorateQuote } from "../utils/courseDisplay";
 
 /**
  * The server's answer for the current answers and ticks: which RTO services apply, which are mandatory, the line items
@@ -27,7 +28,7 @@ export function useRtoQuote({ qualification, selected, courseId }) {
       try {
         const q = await getRtoQuote({ qualification, selected, courseId });
         if (seq.current === mine) {
-          setQuote(q);
+          setQuote(decorateQuote(q));
           setError(null);
         }
       } catch (e) {
@@ -46,7 +47,7 @@ export function useRtoQuote({ qualification, selected, courseId }) {
     if (qualification) {
       setLoading(true);
       getRtoQuote({ qualification, selected, courseId })
-        .then((q) => setQuote(q))
+        .then((q) => setQuote(decorateQuote(q)))
         .catch((e) => setError(e))
         .finally(() => setLoading(false));
     }

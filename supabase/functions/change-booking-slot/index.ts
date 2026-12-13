@@ -41,6 +41,8 @@ import {
   timeToMinutes,
 } from "../_shared/validation.ts";
 
+import { assertLearnerHasNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface ChangeRequest {
@@ -110,7 +112,7 @@ serve(async (req) => {
 
     const { data: booking } = await client
       .from("booking")
-      .select("id, learner_id, course_id, area_name, status, created_at, selected_slots")
+      .select("id, learner_id, course_id, area_name, status, created_at, hold_started_at, selected_slots")
       .eq("id", body.bookingId)
       .maybeSingle();
     if (!booking) {
@@ -118,6 +120,7 @@ serve(async (req) => {
     }
     const bookingId = String(booking.id);
     const status = String(booking.status);
+    await assertLearnerHasNoFunnelPurchase(client, String(booking.learner_id));
     if (status !== "created" && status !== "payment_completed" && status !== "confirmed") {
       throw new BookingError(
         409,
@@ -128,7 +131,7 @@ serve(async (req) => {
 
     const holdMs = config.hold_minutes * 60 * 1000;
     if (status !== "confirmed" && status !== "payment_completed") {
-      const createdMs = new Date(String(booking.created_at)).getTime();
+      const createdMs = new Date(String(booking.hold_started_at || booking.created_at)).getTime();
       if (Date.now() - createdMs > holdMs) {
         throw new BookingError(
           409,
@@ -187,7 +190,7 @@ serve(async (req) => {
 
     const { data: scheduleRows } = await client
       .from("Schedule")
-      .select("id, instructor_id, date, start_time, end_time, status, booking_id, booking:booking_id(created_at)")
+      .select("id, instructor_id, date, start_time, end_time, status, booking_id, booking:booking_id(created_at, hold_started_at)")
       .eq("instructor_id", scheduleRow.instructor_id)
       .not("status", "in", "(cancelled,rejected)")
       .gte("date", dateFrom)
@@ -208,7 +211,7 @@ serve(async (req) => {
           startMinute: toMinutes(String(r.start_time)),
           endMinute: toMinutes(String(r.end_time)),
           status: "pending_payment",
-          bookingCreatedAt: String(booking.created_at),
+          bookingCreatedAt: String(booking.hold_started_at || booking.created_at),
           ownerBookingId: bookingId,
         };
         blocks.push(own);
@@ -219,7 +222,7 @@ serve(async (req) => {
           startMinute: toMinutes(String(r.start_time)),
           endMinute: toMinutes(String(r.end_time)),
           status: String(r.status),
-          bookingCreatedAt: (r.booking as { created_at?: string } | null)?.created_at ?? null,
+          bookingCreatedAt: (r.booking as { created_at?: string; hold_started_at?: string | null } | null)?.hold_started_at || (r.booking as { created_at?: string } | null)?.created_at || null,
           ownerBookingId: r.booking_id == null ? null : String(r.booking_id),
         });
       }

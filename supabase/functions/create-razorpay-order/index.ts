@@ -263,12 +263,20 @@ serve(async (req) => {
     // ---------------------------------------------------------------------------
     // 2. Payment record (gateway = razorpay)
     // ---------------------------------------------------------------------------
+    const enrollmentTotal = resolveEnrollmentTotal(
+      body.totalAmount,
+      body.installment1Amount,
+      body.installment2Amount,
+      body.amount,
+    );
+
     const { data: paymentRecord, error: dbError } = await client
       .from("payment")
       .insert([
         {
           learner_id: learnerId,
           amount,
+          total_amount: enrollmentTotal ?? amount,
           email,
           phone,
           payment_type: paymentType,
@@ -283,13 +291,6 @@ serve(async (req) => {
       .select("id")
       .single();
     if (dbError) throw dbError;
-
-    const enrollmentTotal = resolveEnrollmentTotal(
-      body.totalAmount,
-      body.installment1Amount,
-      body.installment2Amount,
-      body.amount,
-    );
 
     if (body.isDemoUpgrade && typeof body.demoPaymentId === "string") {
       await client

@@ -165,7 +165,7 @@ const toggleCell = (day, band) => {
                 <CalendarClock className="h-5 w-5" />
               </span>
               <h2 id={titleId} className="lane-h2">
-                {step === "intro" && "Down payment"}
+                {step === "intro" && "Reserve your place"}
                 {step === "preferences" && "When would you like to learn?"}
               </h2>
             </div>
@@ -177,31 +177,29 @@ const toggleCell = (day, band) => {
           <div id={descId} className="overflow-y-auto p-5 text-[14px] leading-[1.35] text-lane-slate">
             {step === "intro" && (
               <div className="space-y-3">
-                <p data-testid="dp-message" className="text-[15px] font-bold leading-[1.35] text-lane-ink">{offer.message}</p>
-                <p>
-                  {skipPreferences
-                    ? "Next you'll see exactly what to pay, on the final page."
-                    : `Next we'll ask when you'd like to learn, so our team can arrange ${courseName || "your course"} for you. You'll then see exactly what to pay, on the final page.`}
+                <p data-testid="dp-message" className="text-[15px] font-bold leading-[1.35] text-lane-ink">
+                  We're adding instructors in your area. Pay {money} today to be first in line for {courseName ? `the ${courseName}` : "your course"}.
                 </p>
-                <p className="lane-note" data-testid="dp-refund-note">
-                  The {money} is returned in full if we can't assign an instructor. If we do, it is adjusted against your course fee.
-                </p>
+                <ul className="space-y-2" data-testid="dp-refund-note">
+                  <li className="flex gap-2"><span aria-hidden="true">✓</span><span>Adjusted against your course fee when your instructor is assigned.</span></li>
+                  <li className="flex gap-2"><span aria-hidden="true">✓</span><span>Refunded in full if we can't assign one.</span></li>
+                </ul>
               </div>
             )}
 
             {step === "preferences" && (
               <div className="space-y-4">
                 <div>
-                  <p className="mb-1.5 font-medium text-gray-900">When do you want to start?</p>
+                  <p className="mb-1.5 font-medium text-gray-900">Preferred start date</p>
                   <MiniCalendar value={prefs.startDate} minDate={minDate} disabled={busy} onChange={(iso) => update({ startDate: iso })} />
                 </div>
 
                 <div>
                   <div className="mb-2 flex items-center justify-between gap-3">
-                    <p className="font-medium text-gray-900">When are you available?</p>
+                    <p className="font-medium text-gray-900">When are you free?</p>
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-gray-700">
                       <input type="checkbox" className="h-4 w-4 accent-[#00ce84]" checked={prefs.flexible} onChange={(e) => update({ flexible: e.target.checked })} data-testid="dp-flexible" />
-                      I'm flexible
+                      I'm free any time
                     </label>
                   </div>
                   <div className={`rounded-[14px] border border-lane-hairline p-2 transition-opacity ${prefs.flexible ? "opacity-50" : ""}`} data-testid="dp-grid">
@@ -238,14 +236,14 @@ const toggleCell = (day, band) => {
                     {prefs.flexible
                       ? "Any day, any time works for you."
                       : prefs.selection.length === 0
-                        ? "Tap the times that suit you."
-                        : `${prefs.selection.length} time slot${prefs.selection.length === 1 ? "" : "s"} selected.`}
+                        ? "Tick the times that suit you"
+                        : `${prefs.selection.length} ${prefs.selection.length === 1 ? "time" : "times"} selected`}
                   </p>
                 </div>
 
                 <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-gray-700">Anything else we should know? (optional)</span>
-                  <textarea rows={2} maxLength={300} value={prefs.notes} onChange={(e) => update({ notes: e.target.value })} className={field} />
+                  <span className="mb-1 block text-xs font-medium text-gray-700">Anything we should know? (optional)</span>
+                  <textarea rows={2} maxLength={300} value={prefs.notes} onChange={(e) => update({ notes: e.target.value })} placeholder="E.g. I'm a nervous driver, or weekends only" className={field} />
                 </label>
               </div>
             )}
@@ -258,9 +256,9 @@ const toggleCell = (day, band) => {
             {step === "intro" && (
               <>
                 <button type="button" onClick={close} className={ghost}>Not now</button>
-                <button type="button" onClick={() => (skipPreferences ? void persist(NO_SCHEDULE_PREFS) : setStep("preferences"))} disabled={busy} className={btn}>
+                <button type="button" onClick={() => (skipPreferences ? void persist(NO_SCHEDULE_PREFS) : setStep("preferences"))} disabled={busy} className={btn} data-testid="dp-reserve">
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  Continue
+                  Reserve for {money}
                 </button>
               </>
             )}
@@ -269,7 +267,7 @@ const toggleCell = (day, band) => {
                 <button type="button" onClick={() => setStep("intro")} disabled={busy} className={ghost}>Back</button>
                 <button type="button" onClick={savePreferences} disabled={busy} className={btn}>
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  {busy ? "Saving…" : "Save and review payment"}
+                  {busy ? "Saving…" : "Continue"}
                 </button>
               </>
             )}

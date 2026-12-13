@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { useBooking } from "../../context/BookingContext";
 import { useBookingConfig } from "../../hooks/useBookingConfig";
@@ -8,6 +8,7 @@ import { useRazorpayCheckout } from "../../hooks/useRazorpayCheckout";
 import {
   confirmBooking,
   createRazorpayOrder,
+  checkFunnelPurchase,
   verifyRazorpayPayment,
   approveBookingPayment,
   sendBookingOnboardingEmail,
@@ -15,6 +16,8 @@ import {
   isHoldExpired,
   isHoldInvalid,
   getSoftHoldStatus,
+  extendBookingHold,
+  getBookingHoldStatus,
 } from "../../services/bookingApi";
 import { getBookingRules } from "../../services/bookingRules";
 import { bookingStep2Label } from "../../services/bookingSteps";
@@ -23,7 +26,8 @@ import BookingSummary from "../../components/booking/BookingSummary";
 import PaymentSummary from "../../components/booking/PaymentSummary";
 import { useRtoQuote } from "../../hooks/useRtoQuote";
 import { buildQualification, includesClasses, needsLicenceFirst, usesSlots } from "../../utils/serviceSelection";
-import { twoWheelerAnswerFor } from "../../utils/licenceJourney";
+import { LL_CODE } from "../../components/booking/LicenceServiceSection";
+import { noLicenceReady, twoWheelerAnswerFor } from "../../utils/licenceJourney";
 import { toLearnerPayload } from "../../utils/learnerPreferences";
 import CustomerDetails from "../../components/booking/CustomerDetails";
 import PaymentSection from "../../components/booking/PaymentSection";
@@ -33,6 +37,7 @@ import { trackBack } from "../../utils/journeyEvents";
 import { displayLocation } from "../../utils/locationLabel";
 import HoldTimer from "../../components/booking/HoldTimer";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
+import { bookingPaymentAmounts, bookingPriceQuote, paymentAmounts, paymentAmountsChanged, toPaise } from "../../utils/reviewPricing";
 
 const PHONE_RE = /^\d{10}$/;
 
@@ -47,13 +52,20 @@ export default function ReviewPaymentPage() {
   const [payError, setPayError] = useState(null);
   const [formError, setFormError] = useState(null);
   const [notice, setNotice] = useState(null);
+  // When the lesson times of the created booking stop being held (the server's word; moved forward while the customer pays).
+  const [bookingHoldEnd, setBookingHoldEnd] = useState(null);
+  // True while a booking is being made or paid: nothing may throw the customer out of the page then.
+  const busyRef = useRef(false);
+  busyRef.current = paying || reserving || creating;
+  const holdBookingId = bookingResult?.booking?.bookingId || null;
+  const holdPending = Boolean(holdBookingId) && ["awaiting_payment", "order_created"].includes(bookingResult?.status);
 
   // Service-selection flow: the server's quote (course + RTO lines + total). The server recomputes it again when the
   // booking is created, so this is what the customer sees, never what they are trusted to pay.
   const serviceFlow = Boolean(form.service);
   const wantsClasses = includesClasses(form);
   const qualification = serviceFlow ? buildQualification(form) : null;
-  const { quote } = useRtoQuote({ qualification, selected: form.rtoSelected || [], courseId: wantsClasses ? form.courseId || null : null });
+  const { quote, loading: quoteLoading, error: quoteError } = useRtoQuote({ qualification, selected: form.rtoSelected || [], courseId: wantsClasses ? form.courseId || null : null });
   // What the success page needs to say (the form is reset when it opens).
   const journeyState = { rtoOnly: form.service === "RTO_ONLY", licenceFirst: needsLicenceFirst(form), ownLL: qualification?.ownLicence === true };
   const serviceFields = () => ({
@@ -105,7 +117,7 @@ export default function ReviewPaymentPage() {
       navigate("/book/schedule", { replace: true, state: { notice: message } });
     };
     if (!form.softHold) {
-      sendBack("Please pick your lesson times to hold them.");
+      sendBack("Pick your lesson times to hold them.");
       return undefined;
     }
     getSoftHoldStatus()
@@ -113,7 +125,7 @@ export default function ReviewPaymentPage() {
         if (cancelled) return;
         const live = res?.softHold;
         if (!live || live.holdGroup !== form.softHold.holdGroup) {
-          sendBack("Your hold on those lesson times has expired. Please pick your times again.");
+          sendBack("Your hold on those lessons has ended. Please pick your times again.");
         } else if (live.expiresAt !== form.softHold.expiresAt) {
           setForm({ softHold: { ...form.softHold, expiresAt: live.expiresAt } });
         }
@@ -125,6 +137,42 @@ export default function ReviewPaymentPage() {
     // Once per mount; the hold is re-checked whenever this page is opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The lesson times of a created booking are held for a limited time. Opening the page again (or a reload) asks the server whether
+  // the hold is still alive: if it ended, the customer is told and asked to pick again, BEFORE they can pay.
+  useEffect(() => {
+    if (!holdPending) return undefined;
+    let cancelled = false;
+    getBookingHoldStatus(holdBookingId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.held && res.expiresAt) setBookingHoldEnd(res.expiresAt);
+      })
+      .catch((e) => {
+        if (!cancelled && isHoldExpired(e)) {
+          setBookingResult(null);
+          setForm({ softHold: null, planPreview: null });
+          navigate("/book/schedule", { replace: true, state: { notice: e.message } });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [holdBookingId, holdPending]);
+
+  // While the customer is paying (the payment window is open), keep their times: the server moves the hold forward every minute.
+  // If the hold cannot be extended any more the payment is not interrupted: a payment that still goes through is kept safe
+  // server-side (the customer is contacted to schedule).
+  useEffect(() => {
+    if (!paying || !holdBookingId) return undefined;
+    const beat = () =>
+      extendBookingHold(holdBookingId)
+        .then((res) => res?.expiresAt && setBookingHoldEnd(res.expiresAt))
+        .catch(() => {});
+    const id = setInterval(beat, 60_000);
+    return () => clearInterval(id);
+  }, [paying, holdBookingId]);
 
   if (configLoading) {
     return <div className="grid place-items-center py-32 text-gray-400">Loading…</div>;
@@ -138,48 +186,80 @@ export default function ReviewPaymentPage() {
   const heldSlots = booking?.heldSlots || null;
 
   // Compute effective installment mode early so it can be used in handlers
-  const modes = getBookingRules(config).installmentModes || [];
-  const effectiveInstallmentMode = modes.includes(form.installmentMode)
+  const modes = journeyState.licenceFirst ? ["full"] : getBookingRules(config).installmentModes || [];
+  const effectiveInstallmentMode = booking?.installment?.mode || (modes.includes(form.installmentMode)
     ? form.installmentMode
-    : modes[0] || null;
+    : modes[0] || null);
 
   const validate = () => {
     if (!form.customer.name || form.customer.name.trim().length < 2) {
-      return "Please enter your full name.";
+      return "Please enter your name";
     }
     const phone = (form.customer.phone || "").replace(/\D/g, "");
     if (!PHONE_RE.test(phone)) {
-      return "Please enter a valid 10-digit phone number.";
+      return "Enter a valid 10-digit mobile number";
     }
     const email = (form.customer.email || "").trim();
     if (!email) {
-      return "Please enter your email address — it is required for your booking.";
+      return "Please enter your email. We send your booking confirmation there.";
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-      return "Please enter a valid email address.";
+      return "Please enter a valid email address";
+    }
+    if (!(form.customer.address || "").trim()) {
+      return "Please enter your pickup address";
     }
     return null;
   };
 
-  const totalAmount = serviceFlow && quote ? quote.summary.total : (config?.courses?.find((c) => c.id === form.courseId)?.price || 0) +
+  const handleInstallmentChange = (installmentMode) => {
+    if (installmentMode === effectiveInstallmentMode) return;
+    // The booking owns its saved installment amounts and may already have a
+    // gateway order. Clearing only browser state does not cancel either one.
+    if (booking) {
+      setNotice("Your payment plan is saved for this booking. You can retry payment with this plan. Contact our team if you need to change it.");
+      return;
+    }
+    setPayError(null);
+    setForm({ installmentMode });
+  };
+
+  const needsFreshHold = () => {
+    if (!direct || booking || form.softHold?.holdGroup) return false;
+    resetKey();
+    setForm({ softHold: null, planPreview: null, selectedSlots: [] });
+    navigate("/book/schedule", {
+      replace: true,
+      state: { notice: "Please choose your lesson times again before continuing. Your previous lesson plan no longer has an active hold." },
+    });
+    return true;
+  };
+
+  const quotedTotal = serviceFlow ? quote?.summary?.total : Number(config?.courses?.find((c) => c.id === form.courseId)?.price || 0) +
     (config?.addons || [])
       .filter((a) => (form.addonIds || []).includes(a.id))
       .reduce((sum, a) => sum + Number(a.price || 0), 0);
+  const reviewAmounts = booking ? bookingPaymentAmounts(booking) : paymentAmounts(quotedTotal, effectiveInstallmentMode);
+  const totalAmount = reviewAmounts?.total ?? 0;
+  const priceReady = Boolean(reviewAmounts) && (Boolean(booking) || !serviceFlow || (!quoteLoading && !quoteError && Boolean(quote)));
+  const priceError = booking && !reviewAmounts
+    ? { message: "We couldn't load your saved booking price. Please reload before paying." }
+    : !booking && serviceFlow ? quoteError : null;
 
   // Display only: what the confirmation page shows (first class, pickup, what was paid / is due). Nothing here is sent to
   // any server; it travels in the router state of the redirect to /book/success.
-  const confirmedSummary = (() => {
-    const lessons = [...(heldSlots || [])]
+  const confirmedSummary = (paidBooking) => {
+    const paidAmounts = bookingPaymentAmounts(paidBooking);
+    const lessons = [...(paidBooking?.heldSlots || [])]
       .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start_time).localeCompare(String(b.start_time)))
       .map((l) => ({ lesson: l.lesson, date: l.date, start: l.start_time, end: l.end_time, instructor: l.instructorName || null }));
-    const paidToday = effectiveInstallmentMode === "first_half" ? Math.round(totalAmount / 2) : totalAmount;
     return {
       lessons,
       pickup: displayLocation(form) || null,
-      paidToday,
-      dueLater: Math.max(0, totalAmount - paidToday),
+      paidToday: paidAmounts?.payNow,
+      dueLater: paidAmounts?.dueLater,
     };
-  })();
+  };
 
   const redirectOnConflict = (e) => {
     if (isSlotConflict(e)) {
@@ -191,6 +271,7 @@ export default function ReviewPaymentPage() {
     // times again (the lead and details are kept in the form).
     if (isHoldExpired(e) || isHoldInvalid(e)) {
       resetKey();
+      setBookingResult(null);
       setForm({ softHold: null, planPreview: null });
       navigate("/book/schedule", { replace: true, state: { notice: e.message } });
       return true;
@@ -211,6 +292,8 @@ export default function ReviewPaymentPage() {
   // Stage A: hold the entire course schedule (licensed learners). Creates the
   // booking + reserves all lessons for the hidden same-instructor plan.
   const handleReserve = async () => {
+    if (!priceReady || reserving || creating) return;
+    if (needsFreshHold()) return;
     setPayError(null);
     setFormError(null);
     setNotice(null);
@@ -234,7 +317,7 @@ export default function ReviewPaymentPage() {
         kaLicence: form.kaLicence,
         femaleInstructorPreference: form.femalePreference,
         addonIds: form.addonIds,
-        installmentMode: form.installmentMode,
+        installmentMode: effectiveInstallmentMode,
         latitude: form.latitude,
         longitude: form.longitude,
         locationName: displayLocation(form) || undefined,
@@ -250,9 +333,12 @@ export default function ReviewPaymentPage() {
             : undefined,
       });
       setBookingResult({ booking: created, customer: buildCustomer(), status: "awaiting_payment", at: Date.now() });
-      // The hold became real Schedule rows; it no longer needs a countdown.
+      // The hold became real Schedule rows held for a limited time: show the countdown of THAT hold from now on.
+      setBookingHoldEnd(new Date(Date.now() + (getBookingRules(config).holdMinutes || 15) * 60_000).toISOString());
       setForm({ softHold: null });
-      setNotice("Your lesson times are held while you complete payment.");
+      setNotice(paymentAmountsChanged(reviewAmounts, bookingPaymentAmounts(created))
+        ? "Your lesson times are held. The price or payment plan has changed; please review the updated amounts before paying."
+        : "Your lesson times are held while you complete payment.");
     } catch (e) {
       if (redirectOnConflict(e)) return;
       setPayError(e);
@@ -262,6 +348,8 @@ export default function ReviewPaymentPage() {
   };
 
   const handlePay = async () => {
+    if (!priceReady || paying || creating) return;
+    if (needsFreshHold()) return;
     setPayError(null);
     setFormError(null);
     setNotice(null);
@@ -276,11 +364,16 @@ export default function ReviewPaymentPage() {
     try {
       // Already paid but confirmation crashed mid-way (e.g. network) —
       // re-run confirmation only; never creates a second order.
-      if (bookingResult?.status === "paid" && booking) {
-        const confirmed = await confirmBooking(booking.bookingId);
+      if (bookingResult?.status === "paid" && bookingResult?.booking) {
+        const confirmed = await confirmBooking(bookingResult.booking.bookingId);
+        try {
+          await sendBookingOnboardingEmail({ bookingId: bookingResult.booking.bookingId });
+        } catch (emailError) {
+          console.error("Onboarding email failed:", emailError);
+        }
         navigate("/book/success", {
           replace: true,
-          state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary },
+          state: { bookingId: bookingResult.booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary(bookingResult.booking) },
         });
         return;
       }
@@ -305,6 +398,7 @@ export default function ReviewPaymentPage() {
           latitude: form.latitude,
           longitude: form.longitude,
           locationName: displayLocation(form) || undefined,
+          softHoldGroup: direct ? form.softHold?.holdGroup ?? null : null,
           firstSlot: undefined,
           slots:
             form.planPreview?.ok === true && Array.isArray(form.planPreview.lessons)
@@ -324,12 +418,30 @@ export default function ReviewPaymentPage() {
         at: Date.now(),
       });
 
+      // A new booking or idempotent replay can differ from the quote the
+      // learner accepted. Render its saved amounts and require a fresh click.
+      const savedAmounts = bookingPaymentAmounts(booking);
+      if (!savedAmounts) throw new Error("We couldn't load your saved booking price. Please reload before paying.");
+      if (paymentAmountsChanged(reviewAmounts, savedAmounts)) {
+        setNotice("The price or payment plan has changed. Please review the updated amounts, then select Pay securely to continue.");
+        return;
+      }
+
+      // Starting to pay: a customer who is in time keeps their lesson times for as long as they are paying; one who is too late is
+      // stopped HERE (hold_expired, handled below), before any payment can be taken.
+      const held = await extendBookingHold(booking.bookingId);
+      if (held?.expiresAt) setBookingHoldEnd(held.expiresAt);
+
       // Payment gateway is deliberately skipped while the booking is in test
       // payment mode: the payment is auto-approved and the booking finalized
       // without any gateway credentials or checkout modal. The live path
       // (Razorpay order -> checkout -> verify) below stays untouched for when
       // live keys are supplied.
-      if (getBookingRules(config).paymentMode === "test") {
+      const { paymentMode, paymentModuleEnabled } = getBookingRules(config);
+      if (paymentModuleEnabled === undefined) {
+        throw new Error("Payment configuration isn't available. Please refresh and try again.");
+      }
+      if (!paymentModuleEnabled) {
         const approved = await approveBookingPayment(booking.bookingId);
         setBookingResult({
           booking,
@@ -346,67 +458,50 @@ export default function ReviewPaymentPage() {
         }
         navigate("/book/success", {
           replace: true,
-          state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary },
+          state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary(booking) },
         });
         return;
       }
 
-      // Reuse any existing Razorpay order so retries never create a second
-      // charge; if the last modal attempt never paid, the order is still open.
-      let order =
-        typeof bookingResult?.orderPaymentId === "string"
-          ? {
-              orderId: bookingResult.orderId,
-              paymentId: bookingResult.orderPaymentId,
-              keyId: bookingResult.orderKeyId,
-              currency: bookingResult.orderCurrency,
-            }
-          : null;
+      // The server owns order reuse and recovers a captured payment if the browser callback was lost.
+      const order = await createRazorpayOrder({
+        bookingId: booking.bookingId,
+        learnerId: booking.learnerId,
+      });
+      if (order.alreadyCompleted) {
+        setBookingResult({ booking, customer, status: "paid", at: Date.now() });
+        const confirmed = await confirmBooking(booking.bookingId);
+        try {
+          await sendBookingOnboardingEmail({ bookingId: booking.bookingId });
+        } catch (emailError) {
+          console.error("Onboarding email failed:", emailError);
+        }
+        navigate("/book/success", {
+          replace: true,
+          state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary(booking) },
+        });
+        return;
+      }
+      setBookingResult({ booking, customer, status: "order_created", orderId: order.orderId, orderPaymentId: order.paymentId, at: Date.now() });
 
-      if (!order) {
-        const created = await createRazorpayOrder({
-          learnerId: booking.learnerId,
-          courseId: booking.courseId,
-          amount: Number(booking.amounts.total),
-          email: customer.email || "",
-          phone: customer.phone,
-          paymentType: "course",
-          name: customer.name,
-          installmentType: booking.installment.mode === "first_half" ? "first_half" : "full",
-          totalAmount: Number(booking.amounts.total),
-          installment1Amount: Number(booking.installment.installment1),
-          installment2Amount: Number(booking.installment.installment2),
-        });
-        order = {
-          orderId: created.orderId,
-          paymentId: created.paymentId,
-          keyId: created.keyId,
-          currency: created.currency || "INR",
-        };
-        setBookingResult({
-          booking,
-          customer,
-          status: "order_created",
-          orderId: order.orderId,
-          orderPaymentId: order.paymentId,
-          orderKeyId: order.keyId,
-          orderCurrency: order.currency,
-          at: Date.now(),
-        });
+      if (Number(order.amount) !== toPaise(savedAmounts.payNow) || (order.currency && order.currency !== "INR")) {
+        throw new Error("The checkout amount doesn't match your booking. Please reload before paying.");
       }
 
+      await checkFunnelPurchase();
       const payment = await openCheckout({
         key: order.keyId,
         orderId: order.orderId,
-        amount: Number(booking.amounts.total),
+        amount: Number(order.amount) / 100,
         currency: order.currency || "INR",
         name: "Lane Driving School",
         description: booking.courseName,
         prefill: { name: customer.name, email: customer.email, phone: customer.phone },
-        mode: getBookingRules(config).paymentMode,
+        mode: paymentMode,
       });
 
       await verifyRazorpayPayment({
+        bookingId: booking.bookingId,
         razorpay_order_id: payment.razorpay_order_id,
         razorpay_payment_id: payment.razorpay_payment_id,
         razorpay_signature: payment.razorpay_signature,
@@ -425,10 +520,15 @@ export default function ReviewPaymentPage() {
       });
 
       const confirmed = await confirmBooking(booking.bookingId);
+      try {
+        await sendBookingOnboardingEmail({ bookingId: booking.bookingId });
+      } catch (emailError) {
+        console.error("Onboarding email failed:", emailError);
+      }
 
       navigate("/book/success", {
         replace: true,
-        state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary },
+        state: { bookingId: booking.bookingId, confirmed: confirmed.success !== false, ...journeyState, summary: confirmedSummary(booking) },
       });
     } catch (e) {
       if (redirectOnConflict(e)) return;
@@ -446,20 +546,42 @@ export default function ReviewPaymentPage() {
   };
 
   const handleReviewHoldExpired = () => {
+    // The countdown must never throw out a customer whose booking is being made or paid right now (that booking has taken over
+    // the hold; if it failed because the hold really ended, the server's answer sends them back).
+    if (busyRef.current) return;
     setForm({ softHold: null, planPreview: null });
     navigate("/book/schedule", {
       replace: true,
-      state: { notice: "Your hold on those lesson times has expired. Please pick your times again." },
+      state: { notice: "Your hold on those lessons has ended. Please pick your times again." },
     });
   };
 
   // UI only: the order summary lives at the top of the payment rail; the hold countdown sits beside the title.
-  const summaryNode = serviceFlow ? (
-    <PaymentSummary quote={quote} />
+  const summaryNode = booking || serviceFlow ? (
+    <PaymentSummary quote={booking ? bookingPriceQuote(booking) : quote} loading={!booking && quoteLoading} />
   ) : (
     <BookingSummary config={config} form={form} heldSlots={heldSlots} />
   );
   const showHold = isDirect && !booking && Boolean(form.softHold);
+  // After the booking is made its lesson times are held for a limited time too (extended while paying).
+  const showBookingHold = holdPending && Boolean(bookingHoldEnd) && !paying;
+  const handleBookingHoldExpired = () => {
+    if (busyRef.current) return;
+    setBookingResult(null);
+    resetKey();
+    setForm({ softHold: null, planPreview: null });
+    navigate("/book/schedule", {
+      replace: true,
+      state: { notice: "Your hold on those lessons has ended. No payment was taken. Please pick your times again." },
+    });
+  };
+
+  if (form.licences?.["4W"]?.status === "none" && !bookingResult?.booking && (!journeyState.licenceFirst || !noLicenceReady(form))) {
+    return <Navigate to="/book" replace />;
+  }
+  if (journeyState.licenceFirst && !bookingResult?.booking && form.serviceable !== true && !(form.rtoSelected || []).includes(LL_CODE)) {
+    return <Navigate to="/book/schedule" replace />;
+  }
 
   return (
     <div className="lane-shell min-h-[70vh] pb-6">
@@ -467,15 +589,16 @@ export default function ReviewPaymentPage() {
       <BookingStepper step={3} step2Label={bookingStep2Label(form)} />
       
       <header className="mb-6 sm:mb-8">
-        <p className="lane-eyebrow">Review & pay</p>
+        <p className="lane-eyebrow">Step 3 of 3</p>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="lane-h1">Almost done!</h1>
+          <h1 className="lane-h1">Almost in the driver's seat</h1>
           {showHold ? <HoldTimer expiresAt={form.softHold.expiresAt} onExpired={handleReviewHoldExpired} /> : null}
+          {showBookingHold ? <HoldTimer key={bookingHoldEnd} expiresAt={bookingHoldEnd} onExpired={handleBookingHoldExpired} /> : null}
         </div>
         <p className="lane-body mt-2 max-w-2xl">
-          {isDirect && !booking
-            ? "Review your plan, add your details, and hold your lesson times."
-            : "Review your schedule, then pay online."}
+          {needsLicenceFirst(form)
+            ? "Check your plan, add your details and pay. We'll start on your licence right away."
+            : "Check your plan, add your details and pay to lock your lessons."}
         </p>
       </header>
 
@@ -504,11 +627,11 @@ export default function ReviewPaymentPage() {
 
       {needsLicenceFirst(form) && (
         <div className="lane-card mb-5" data-testid="review-licence-first">
-          <p className="lane-h3">{journeyState.ownLL ? "You're bringing your own Learner's Licence" : "Your learner's licence comes first"}</p>
+          <p className="lane-h3">{journeyState.ownLL ? "You're getting your own learner's licence" : "Licence first, lessons next"}</p>
           <p className="lane-body mt-2">
             {journeyState.ownLL
-              ? "After you pay, our team will contact you to schedule your classes once your Learner's Licence is ready."
-              : "We don't provide classes without a learner's or driving licence. After you pay, our licence team will first get your learner's licence made, and then schedule your classes with you."}
+              ? "Once it's ready, share it in the Lane app or on WhatsApp and we'll plan your lessons."
+              : "After you pay, we apply for your learner's licence. Once it's ready, we plan your lessons with you."}
           </p>
         </div>
       )}
@@ -525,16 +648,15 @@ export default function ReviewPaymentPage() {
           }
           summary={summaryNode}
           totalAmount={totalAmount}
+          amounts={reviewAmounts}
+          disabled={!priceReady}
           installmentMode={effectiveInstallmentMode}
-          modes={modes}
-          onInstallmentChange={(installmentMode) => {
-            setBookingResult(null);
-            setPayError(null);
-            setForm({ installmentMode });
-          }}
+          modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
+          installmentLocked={Boolean(booking)}
+          onInstallmentChange={handleInstallmentChange}
           onPay={handlePay}
           paying={paying || creating}
-          error={payError || (formError ? { message: formError } : null)}
+          error={payError || priceError || (formError ? { message: formError } : null)}
         />
       ) : booking ? (
         <PaymentSection
@@ -553,16 +675,15 @@ export default function ReviewPaymentPage() {
           }
           summary={summaryNode}
           totalAmount={totalAmount}
+          amounts={reviewAmounts}
+          disabled={!priceReady}
           installmentMode={effectiveInstallmentMode}
-          modes={modes}
-          onInstallmentChange={(installmentMode) => {
-            setBookingResult(null);
-            setPayError(null);
-            setForm({ installmentMode });
-          }}
+          modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
+          installmentLocked={Boolean(booking)}
+          onInstallmentChange={handleInstallmentChange}
           onPay={handlePay}
           paying={paying || creating}
-          error={payError || (formError ? { message: formError } : null)}
+          error={payError || priceError || (formError ? { message: formError } : null)}
         />
       ) : (
         <PaymentSection
@@ -576,17 +697,16 @@ export default function ReviewPaymentPage() {
           }
           summary={summaryNode}
           totalAmount={totalAmount}
-          installmentMode={form.installmentMode}
-          modes={modes}
-          onInstallmentChange={(installmentMode) => {
-            setBookingResult(null);
-            setPayError(null);
-            setForm({ installmentMode });
-          }}
+          amounts={reviewAmounts}
+          disabled={!priceReady}
+          installmentMode={effectiveInstallmentMode}
+          modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
+          installmentLocked={Boolean(booking)}
+          onInstallmentChange={handleInstallmentChange}
           onPay={handleReserve}
-          payLabel="Review & hold my lessons"
+          payLabel="Hold my lessons"
           paying={reserving || creating}
-          error={payError || (formError ? { message: formError } : null)}
+          error={payError || priceError || (formError ? { message: formError } : null)}
         />
       )}
       </div>

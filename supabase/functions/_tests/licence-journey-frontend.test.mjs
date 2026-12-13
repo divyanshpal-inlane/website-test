@@ -23,16 +23,16 @@ test("4W LL holder: no extra question, straight to classes (never sold another L
   assert.equal(schedulesClasses(f("ll")), true);
 });
 
-test("no 4W licence and NO 2W licence: no callback and no \"What would you like?\", straight on to page 2", () => {
+test("no 4W licence and NO 2W licence: Sales callback", () => {
   assert.deepEqual(journeyStep(f("none")), { step: "two_wheeler" });
-  for (const service of [null, "CLASSES_AND_RTO"]) assert.deepEqual(journeyStep(f("none", { has: false }, service)), { step: "ready" });
-  assert.equal(noLicenceReady(f("none", { has: false }, null)), true);
+  for (const service of [null, "CLASSES_AND_RTO"]) assert.deepEqual(journeyStep(f("none", { has: false }, service)), { step: "callback", callbackReason: "no_4w_no_2w" });
+  assert.equal(noLicenceReady(f("none", { has: false }, null)), false);
   // the "same state" question is only for someone who HAS a 2W licence
   assert.notEqual(journeyStep(f("none", { has: false }, null)).step, "same_state");
   assert.ok(!("service" === journeyStep(f("none", { has: false }, null)).step), "the service choice step no longer exists");
 });
 
-test("no 4W licence, 2W LL/DL from ANOTHER state -> Sales callback: the only way to a callback", () => {
+test("no 4W licence, 2W LL/DL from ANOTHER state -> Sales callback", () => {
   assert.deepEqual(journeyStep(f("none", { has: true }, null)), { step: "same_state" });
   assert.equal(noLicenceReady(f("none", { has: true }, null)), false, "not before 'same state?' is answered");
   assert.deepEqual(journeyStep(f("none", { has: true, sameState: false }, null)), { step: "callback", callbackReason: "2w_other_state" });
@@ -45,7 +45,7 @@ test("no callback in any other case", () => {
   for (const status of [null, "dl", "ll", "none"]) for (const has of [null, true, false]) for (const sameState of [null, true, false]) for (const service of [null, "CLASSES_ONLY", "CLASSES_AND_RTO", "RTO_ONLY"]) {
     if (journeyStep(f(status, { has, sameState }, service)).step === "callback") callbacks.push([status, has, sameState]);
   }
-  assert.deepEqual([...new Set(callbacks.map((c) => c.join()))], ["none,true,false"], "only: no 4W licence + a 2W licence + not the home state");
+  assert.deepEqual([...new Set(callbacks.map((c) => c.join()))], ["none,true,false", "none,false,", "none,false,true", "none,false,false"]);
 });
 
 test("no 4W licence, 2W from the same state: ready, no choice to make", () => {
@@ -78,7 +78,8 @@ test("the 2W answer sent to the server is separate from the 4W licence and only 
 });
 
 test("the callback request carries exactly the answers that lead to it", () => {
-  assert.deepEqual(callbackAnswersFor(), { licence4W: "none", has2W: true, sameState: false });
+  assert.deepEqual(callbackAnswersFor(f("none", { has: true, sameState: false })), { licence4W: "none", has2W: true, sameState: false });
+  assert.deepEqual(callbackAnswersFor(f("none", { has: false })), { licence4W: "none", has2W: false, sameState: null });
 });
 
 test("\"Bring my own LL\" goes to the server as part of the qualification, only where it applies", () => {

@@ -1,3 +1,4 @@
+import { assertGatewayKey, verifyCapturedPayment } from "./razorpayValidation.ts";
 // The logic behind the `priority-hold` edge function (the DP flow). Dependencies (database client, fetch, environment,
 // user agent) are injected so the same code runs under the Node test harness.
 //
@@ -23,14 +24,20 @@
 //   * Cancelled / failed payments are recorded and retried on the SAME order; nothing is charged twice.
 //   * A CRM problem never loses a payment: the money is recorded first, the lead status is kept separately and the
 //     lead is retried (never duplicated) on the next confirm.
-//   * Nothing here touches Schedule, bookings, enrollments or the hosted payment functions.
+//   * The captured receipt's database trigger provisions the ordinary course enrollment and scheduling request.
+//     It never assigns an instructor or confirms a class; Ops uses the existing scheduling flow.
 
 import { BookingError } from "./errors.ts";
 import { isLicenceType, outcomeReasonFromShortage, readLicenceFlowSettings, salesNoteFor } from "./licenceFlow.ts";
 import { readCratioMapping } from "./cratioMapping.ts";
 import { runAfterTokenPaid } from "./licenceActions.ts";
+import { draftOwnsLeadFor } from "./leadOwnership.ts";
+import { cratioHeaders } from "./cratioWebhook.ts";
 import { readBookingFlowConfig } from "./config.ts";
+import { checkoutPrefill } from "./checkoutPrefill.ts";
 import { deriveHashedClientEventId, emitServerEvent } from "./funnelEvents.ts";
+import { hasFunnelRestCredentials } from "./cratioFunnelRest.ts";
+import { assertNoFunnelPurchase, findFunnelPurchase } from "./funnelPurchase.ts";
 import { isUuid, resolveSessionLead } from "./slotHolds.ts";
 import { istTodayISO } from "./validation.ts";
 import {
@@ -110,13 +117,40 @@ interface Shortage {
 interface Payment {
   id: string;
   shortage_id: string;
+  client_session_id?: string;
   mode: string;
-  order_id: string;
+  order_id: string | null;
   payment_id: string | null;
   amount: number;
   status: string;
   attempts: number;
+  attempt_expires_at?: string | null;
   created_at: string;
+}
+
+const DP_ORDER_LEASE_MS = 30_000;
+const dpRecoveryError = () =>
+  new BookingError(
+    409,
+    "payment_recovery_required",
+    "Your down payment is being checked. Please retry shortly; do not pay again.",
+  );
+
+async function dpGatewayRequest(deps: DpDeps, keyId: string, keySecret: string, path: string, init: RequestInit = {}) {
+  try {
+    const res = await deps.fetchFn(`https://api.razorpay.com/v1/${path}`, {
+      ...init,
+      signal: AbortSignal.timeout(15000),
+      headers: { Authorization: razorpayAuth(keyId, keySecret), "Content-Type": "application/json" },
+    });
+    if (!res.ok) {
+      console.error("dp: gateway_http_error", path, res.status);
+      throw new Error(`gateway ${res.status}`);
+    }
+    return await res.json();
+  } catch {
+    throw new BookingError(502, "payment_unavailable", "We couldn't confirm the payment gateway right now. Please try again.");
+  }
 }
 
 async function loadSettings(client: Db) {
@@ -210,7 +244,17 @@ const CRATIO_RETRYABLE = ["not_attempted", "failed"];
 async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: string; orderId: string; status: string; paidAtIso: string }, settings: ReturnType<typeof readDpSettings>): Promise<string> {
   const client = deps.client;
   try {
-    if (!settings.cratioEnabled) {
+    // The no-licence reservation uses the post-payment TODO in licenceActions.ts.
+    const purchase = await findFunnelPurchase(client, s.phone_normalized);
+    const superseded = purchase && (purchase.stage !== "dp_paid" || purchase.id !== s.id);
+    const noLicenceReservation = s.service === "CLASSES_AND_RTO" && !isLicenceType(s.licence_type) && s.licence?.hasFourWheelerDl !== true;
+    if (hasFunnelRestCredentials(deps.env) || superseded || noLicenceReservation || !settings.cratioEnabled) {
+      await client.from("funnel_instructor_shortages").update({ cratio_status: "disabled", updated_at: new Date().toISOString() }).eq("id", s.id).in("cratio_status", CRATIO_RETRYABLE);
+      return "disabled";
+    }
+    // ONE lead system: a 4W DL / LL holder in the draft sender's scope gets the draft's lead (end reason dp_paid), not this one.
+    const dpLicence = isLicenceType(s.licence_type) ? (String(s.licence_type).toLowerCase() as "dl" | "ll") : s.licence?.hasFourWheelerDl === true ? "dl" : null;
+    if (dpLicence && s.phone_normalized && (await draftOwnsLeadFor(client, dpLicence, s.phone_normalized))) {
       await client.from("funnel_instructor_shortages").update({ cratio_status: "disabled", updated_at: new Date().toISOString() }).eq("id", s.id).in("cratio_status", CRATIO_RETRYABLE);
       return "disabled";
     }
@@ -293,7 +337,7 @@ async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: strin
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const res = await deps.fetchFn(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(payload), signal: controller.signal });
+      const res = await deps.fetchFn(url, { method: "POST", headers: cratioHeaders(url, deps.env), body: JSON.stringify(payload), signal: controller.signal });
       clearTimeout(timer);
       status = res.status;
       ok = res.status >= 200 && res.status < 300;
@@ -330,6 +374,85 @@ async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: strin
     console.error("dp: cratio_failed", e instanceof Error ? e.message : e);
     return "failed";
   }
+}
+
+async function completeDpPayment(
+  deps: DpDeps,
+  s: Shortage,
+  row: Payment,
+  args: { orderId: string; paymentId: string; method: string | null; rawPayment: Record<string, unknown> | null; mode: string },
+  settings: ReturnType<typeof readDpSettings>,
+): Promise<{ paid: true; alreadyPaid?: boolean }> {
+  const client = deps.client;
+  const now = (deps.now ?? (() => new Date()))();
+  const paidAtIso = now.toISOString();
+
+  const { data: rpcOut, error: rpcError } = await client.rpc("complete_dp_gateway_payment", {
+    p_shortage_id: s.id,
+    p_dp_payment_id: row.id,
+    p_order_id: args.orderId,
+    p_gateway_payment_id: args.paymentId,
+    p_method: args.method,
+    p_raw_payment: args.rawPayment,
+    p_paid_at: paidAtIso,
+    p_mode: args.mode,
+  });
+  if (rpcError) throw rpcError;
+
+  const alreadyPaid = rpcOut?.alreadyPaid === true;
+  if (!alreadyPaid) {
+    await emit(deps, s, "priority_hold_paid", { course_id: s.course_id, amount: Number(s.dp_amount) }, [s.id, args.paymentId]);
+  }
+
+  const cratio = await sendCratioLead(deps, s, { paymentId: args.paymentId, orderId: args.orderId, status: "captured", paidAtIso }, settings);
+  await runAfterTokenPaid({ client, env: deps.env, fetchFn: deps.fetchFn as typeof fetch }, s.id);
+  console.log("dp: paid", { id: s.id, cratio, alreadyPaid });
+  return alreadyPaid ? { paid: true, alreadyPaid: true } : { paid: true };
+}
+
+/** Used by the Razorpay webhook when a payment.captured / order.paid event matches funnel_dp_payments. */
+import { funnelRazorpayEnv } from "./funnelRazorpayEnv.ts";
+
+export async function completeDpWebhookPayment(
+  db: Db,
+  dpRow: Payment,
+  gatewayPaymentId: string,
+  deps: { env: (name: string) => string; fetchFn: typeof fetch; userAgent?: string | null; now?: () => Date },
+) {
+  const fullDeps: DpDeps = { client: db, fetchFn: deps.fetchFn, env: deps.env, userAgent: deps.userAgent ?? null, now: deps.now };
+  const settings = await loadSettings(db);
+  const { data: s, error } = await db.from("funnel_instructor_shortages").select("*").eq("id", dpRow.shortage_id).maybeSingle();
+  if (error) throw error;
+  if (!s) throw new BookingError(404, "not_found", "Shortage record not found.");
+  if (!["live", "gateway_test"].includes(dpRow.mode) || !dpRow.order_id) {
+    throw new BookingError(409, "payment_verification_failed", "DP order is not in a gateway mode.");
+  }
+  const env = funnelRazorpayEnv(deps.env, dpRow.mode);
+  const keyId = env("RAZORPAY_KEY_ID");
+  const secret = env("RAZORPAY_KEY_SECRET");
+  if (!secret || !keyId) throw new BookingError(503, "payment_not_configured", "Payment credentials are not configured.");
+  assertGatewayKey(dpRow.mode, keyId);
+  const pay = await verifyCapturedPayment({
+    orderId: dpRow.order_id,
+    paymentId: gatewayPaymentId,
+    amount: Number(dpRow.amount),
+    keyId,
+    secret,
+    fetchFn: deps.fetchFn,
+  });
+  return await completeDpPayment(
+    fullDeps,
+    s as Shortage,
+    dpRow,
+    {
+      orderId: dpRow.order_id,
+      paymentId: gatewayPaymentId,
+      method: typeof pay.method === "string" ? pay.method : null,
+      rawPayment: pay,
+      mode: dpRow.mode,
+    },
+    settings,
+  );
 }
 
 // ───────────────────────── the handler ─────────────────────────
@@ -371,10 +494,10 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
 
   // ───────────── save_preferences ─────────────
   if (body.action === "save_preferences") {
+    const leadId = await resolveSessionLead(client, sessionId); // 422 lead_required when not captured
     if (s.status !== "open" || s.payment_status === "paid") {
       throw new BookingError(409, "not_open", "This request is already complete.");
     }
-    const leadId = await resolveSessionLead(client, sessionId); // 422 lead_required when not captured
     const prefs = normalizeDpPreferences(body.preferences, istTodayISO());
     if (!prefs.ok) throw new BookingError(422, "validation_error", prefs.message);
 
@@ -382,6 +505,8 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
     if (leadError) throw leadError;
     if (!lead?.phone_normalized) throw new BookingError(422, "lead_required", "Please share your details first.");
 
+    const licence = sanitizeLicence(body.licence);
+    const licenceType = isLicenceType(body.licence_type) ? body.licence_type : null;
     const patch: Record<string, unknown> = {
       lead_id: leadId,
       contact_name: lead.name ?? null,
@@ -389,8 +514,8 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       phone_normalized: lead.phone_normalized,
       preferences: prefs.value,
       preferences_submitted_at: now.toISOString(),
-      licence: sanitizeLicence(body.licence),
-      ...(isLicenceType(body.licence_type) ? { licence_type: body.licence_type } : {}),
+      licence,
+      ...(licenceType || body.service === "CLASSES_AND_RTO" ? { licence_type: licenceType } : {}),
       ...(body.service === "CLASSES_ONLY" || body.service === "CLASSES_AND_RTO" ? { service: body.service } : {}),
       outcome_reason: outcomeReasonFromShortage(String(s.shortage_reason)),
       updated_at: now.toISOString(),
@@ -417,81 +542,231 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
   // ───────────── create_order ─────────────
   if (body.action === "create_order") {
     if (s.payment_status === "paid") return { status: "paid", shortageId: s.id };
+    await assertNoFunnelPurchase(client, s.phone_normalized);
     if (s.status !== "open") throw new BookingError(409, "not_open", "This request can't take a payment any more. Please start again.");
     if (!s.preferences) throw new BookingError(422, "preferences_required", "Please tell us when you'd like to learn first.");
 
     const flow = await loadFlow(client);
     const testMode = flow.payment_mode === "test";
-    const keyId = testMode ? "" : deps.env("RAZORPAY_KEY_ID");
-    const keySecret = testMode ? "" : deps.env("RAZORPAY_KEY_SECRET");
+    const gatewayEnv = funnelRazorpayEnv(deps.env, flow.payment_mode);
+    const keyId = testMode ? "" : gatewayEnv("RAZORPAY_KEY_ID");
+    const keySecret = testMode ? "" : gatewayEnv("RAZORPAY_KEY_SECRET");
     if (!testMode && (!keyId || !keySecret)) {
       throw new BookingError(500, "payment_not_configured", "Payments aren't available right now. Please try again later.");
     }
 
+    if (!testMode) assertGatewayKey(flow.payment_mode, keyId);
+
     const rows = await ledger(client, s.id);
-    if (rows.some((r) => r.status === "captured" || r.status === "authorized")) return { status: "paid", shortageId: s.id };
+    if (rows.some((r) => r.status === "captured")) return { status: "paid", shortageId: s.id };
+
+    const recoverDpOrder = async (candidate: Payment): Promise<boolean> => {
+      if (testMode || !candidate.order_id) return false;
+      const result = await dpGatewayRequest(deps, keyId, keySecret, `orders/${encodeURIComponent(candidate.order_id)}/payments`);
+      const captured = result.items?.find((p: any) => p.status === "captured");
+      if (captured) {
+        const pay = await verifyCapturedPayment({
+          orderId: candidate.order_id,
+          paymentId: String(captured.id),
+          amount: Number(candidate.amount),
+          keyId,
+          secret: keySecret,
+          fetchFn: deps.fetchFn,
+        });
+        await completeDpPayment(
+          deps,
+          s,
+          candidate,
+          {
+            orderId: candidate.order_id,
+            paymentId: String(captured.id),
+            method: typeof pay.method === "string" ? pay.method : null,
+            rawPayment: pay,
+            mode: candidate.mode,
+          },
+          settings,
+        );
+        return true;
+      }
+      if (result.items?.some((p: any) => p.status === "authorized")) throw dpRecoveryError();
+      return false;
+    };
+
     // A retry re-uses the same order (same amount, same mode): the customer can never be charged twice for one record.
-    let order = rows.find((r) => ["created", "failed", "cancelled"].includes(r.status) && Number(r.amount) === settings.amount && r.mode === flow.payment_mode);
-    if (!order) {
-      for (const old of rows.filter((r) => ["created", "failed"].includes(r.status))) {
-        await client.from("funnel_dp_payments").update({ status: "cancelled", updated_at: now.toISOString() }).eq("id", old.id);
+    let order = rows.find(
+      (r) => ["created", "failed", "cancelled", "authorized"].includes(r.status) && Number(r.amount) === settings.amount && r.mode === flow.payment_mode,
+    );
+    if (order) {
+      if (await recoverDpOrder(order)) return { status: "paid", shortageId: s.id };
+    } else {
+      for (const old of rows.filter((r) => ["created", "failed", "cancelled", "authorized"].includes(r.status))) {
+        if (!testMode && old.mode === flow.payment_mode && (await recoverDpOrder(old))) {
+          return { status: "paid", shortageId: s.id };
+        }
+        await client.from("funnel_dp_payments").update({ status: "superseded", updated_at: now.toISOString() }).eq("id", old.id);
         await logPaymentEvent(client, s.id, old.id, "order_superseded", { reason: "amount or mode changed" });
       }
-      let orderId: string;
-      let rawOrder: unknown = null;
       if (testMode) {
-        orderId = `order_test_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+        const orderId = `order_test_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+        const { data: created, error } = await client
+          .from("funnel_dp_payments")
+          .insert({
+            shortage_id: s.id,
+            client_session_id: sessionId,
+            lead_id: s.lead_id,
+            gateway: "razorpay",
+            mode: flow.payment_mode,
+            order_id: orderId,
+            amount: settings.amount,
+            currency: "INR",
+            raw_order: null,
+          })
+          .select("*")
+          .single();
+        if (error) throw error;
+        order = created as Payment;
+        await logPaymentEvent(client, s.id, order.id, "order_created", { orderId, amount: settings.amount, mode: flow.payment_mode });
+        await emit(deps, s, "priority_hold_initiated", { course_id: s.course_id, amount: settings.amount }, [s.id, orderId]);
       } else {
-        const res = await deps.fetchFn("https://api.razorpay.com/v1/orders", {
-          method: "POST",
-          headers: { Authorization: razorpayAuth(keyId, keySecret), "Content-Type": "application/json" },
-          body: JSON.stringify({
+        let claim = rows.find((r) => r.status === "creating" && Number(r.amount) === settings.amount && r.mode === flow.payment_mode);
+        let claimed = false;
+        if (!claim) {
+          for (const old of rows.filter((r) => r.status === "creating")) {
+            const expMs = old.attempt_expires_at ? new Date(old.attempt_expires_at).getTime() : new Date(old.created_at).getTime() + DP_ORDER_LEASE_MS;
+            if (now.getTime() < expMs) throw dpRecoveryError();
+            if (old.mode === flow.payment_mode) {
+              const { data: leasedOld, error: leaseOldErr } = await client
+                .from("funnel_dp_payments")
+                .update({ attempt_expires_at: new Date(now.getTime() + DP_ORDER_LEASE_MS).toISOString(), updated_at: now.toISOString() })
+                .eq("id", old.id)
+                .eq("status", "creating")
+                .is("order_id", null)
+                .lte("attempt_expires_at", now.toISOString())
+                .select("*")
+                .maybeSingle();
+              if (leaseOldErr) throw leaseOldErr;
+              if (!leasedOld) throw dpRecoveryError();
+              const oldReceipt = `dp_${old.id}`;
+              const oldLookup = await dpGatewayRequest(deps, keyId, keySecret, `orders?receipt=${encodeURIComponent(oldReceipt)}`);
+              const oldMatches = (oldLookup.items ?? []).filter((o: any) => o.receipt === oldReceipt);
+              if (oldMatches.length > 1) throw dpRecoveryError();
+              if (oldMatches.length === 1 && typeof oldMatches[0]?.id === "string" && oldMatches[0].id.startsWith("order_")) {
+                const recoveredOrderId = String(oldMatches[0].id);
+                const { data: finalizedOld, error: finErr } = await client
+                  .from("funnel_dp_payments")
+                  .update({ order_id: recoveredOrderId, status: "created", raw_order: oldMatches[0], updated_at: now.toISOString() })
+                  .eq("id", old.id)
+                  .eq("status", "creating")
+                  .select("*")
+                  .single();
+                if (finErr) throw finErr;
+                if (await recoverDpOrder(finalizedOld as Payment)) return { status: "paid", shortageId: s.id };
+              }
+            }
+            await client.from("funnel_dp_payments").update({ status: "superseded", updated_at: now.toISOString() }).eq("id", old.id).in("status", ["creating", "created"]);
+            await logPaymentEvent(client, s.id, old.id, "order_superseded", { reason: "amount or mode changed" });
+          }
+          const { data: inserted, error: insertError } = await client
+            .from("funnel_dp_payments")
+            .insert({
+              shortage_id: s.id,
+              client_session_id: sessionId,
+              lead_id: s.lead_id,
+              gateway: "razorpay",
+              mode: flow.payment_mode,
+              order_id: null,
+              status: "creating",
+              amount: settings.amount,
+              currency: "INR",
+              attempt_expires_at: new Date(now.getTime() + DP_ORDER_LEASE_MS).toISOString(),
+            })
+            .select("*")
+            .single();
+          if (insertError && insertError.code !== "23505") throw insertError;
+          claimed = !insertError;
+          if (claimed) {
+            claim = inserted as Payment;
+          } else {
+            const latest = await ledger(client, s.id);
+            if (latest.some((r) => r.status === "captured")) return { status: "paid", shortageId: s.id };
+            const existing = latest.find(
+              (r) => ["created", "failed", "cancelled", "authorized"].includes(r.status) && Number(r.amount) === settings.amount && r.mode === flow.payment_mode,
+            );
+            if (existing) {
+              if (await recoverDpOrder(existing)) return { status: "paid", shortageId: s.id };
+              order = existing;
+            } else {
+              claim = latest.find((r) => r.status === "creating");
+              if (!claim) throw dpRecoveryError();
+            }
+          }
+        }
+        if (!order && claim) {
+          const receipt = `dp_${claim.id}`;
+          const payload = {
             amount: Math.round(settings.amount * 100),
             currency: "INR",
-            receipt: `dp_${s.id.slice(0, 8)}`,
+            receipt,
             notes: { purpose: "dp_shortage", shortage_id: s.id },
-          }),
-        });
-        if (!res.ok) {
-          console.error("dp: razorpay_order_failed", res.status);
-          throw new BookingError(502, "payment_unavailable", "We couldn't start the payment. Please try again.");
+          };
+          let rawOrder: any;
+          let recoveredFromReceipt = false;
+          if (claimed) {
+            rawOrder = await dpGatewayRequest(deps, keyId, keySecret, "orders", { method: "POST", body: JSON.stringify(payload) });
+          } else {
+            const expMs = claim.attempt_expires_at ? new Date(claim.attempt_expires_at).getTime() : new Date(claim.created_at).getTime() + DP_ORDER_LEASE_MS;
+            if (now.getTime() < expMs) throw dpRecoveryError();
+            const { data: leased, error: leaseError } = await client
+              .from("funnel_dp_payments")
+              .update({ attempt_expires_at: new Date(now.getTime() + DP_ORDER_LEASE_MS).toISOString(), updated_at: now.toISOString() })
+              .eq("id", claim.id)
+              .eq("status", "creating")
+              .is("order_id", null)
+              .lte("attempt_expires_at", now.toISOString())
+              .select("*")
+              .maybeSingle();
+            if (leaseError) throw leaseError;
+            if (!leased) throw dpRecoveryError();
+            const lookup = await dpGatewayRequest(deps, keyId, keySecret, `orders?receipt=${encodeURIComponent(receipt)}`);
+            const matches = (lookup.items ?? []).filter((o: any) => o.receipt === receipt);
+            if (matches.length > 1) throw dpRecoveryError();
+            if (matches.length === 1) {
+              rawOrder = matches[0];
+              recoveredFromReceipt = true;
+            } else {
+              rawOrder = await dpGatewayRequest(deps, keyId, keySecret, "orders", { method: "POST", body: JSON.stringify(payload) });
+            }
+          }
+          if (typeof rawOrder?.id !== "string" || !rawOrder.id.startsWith("order_")) throw dpRecoveryError();
+          const orderId = String(rawOrder.id);
+          const { data: finalized, error: finalizeError } = await client
+            .from("funnel_dp_payments")
+            .update({ order_id: orderId, status: "created", raw_order: rawOrder, updated_at: now.toISOString() })
+            .eq("id", claim.id)
+            .eq("status", "creating")
+            .select("*")
+            .single();
+          if (finalizeError) throw finalizeError;
+          order = finalized as Payment;
+          await logPaymentEvent(client, s.id, order.id, "order_created", { orderId, amount: settings.amount, mode: flow.payment_mode });
+          await emit(deps, s, "priority_hold_initiated", { course_id: s.course_id, amount: settings.amount }, [s.id, orderId]);
+          if (recoveredFromReceipt && (await recoverDpOrder(order))) return { status: "paid", shortageId: s.id };
         }
-        rawOrder = await res.json();
-        orderId = String((rawOrder as { id: string }).id);
       }
-      const { data: created, error } = await client
-        .from("funnel_dp_payments")
-        .insert({
-          shortage_id: s.id,
-          client_session_id: sessionId,
-          lead_id: s.lead_id,
-          gateway: "razorpay",
-          mode: flow.payment_mode,
-          order_id: orderId,
-          amount: settings.amount,
-          currency: "INR",
-          raw_order: rawOrder,
-        })
-        .select("*")
-        .single();
-      if (error) throw error;
-      order = created as Payment;
-      await logPaymentEvent(client, s.id, order.id, "order_created", { orderId, amount: settings.amount, mode: flow.payment_mode });
-      await emit(deps, s, "priority_hold_initiated", { course_id: s.course_id, amount: settings.amount }, [s.id, orderId]);
     }
     await client
       .from("funnel_instructor_shortages")
-      .update({ payment_status: "pending", payment_order_id: order.order_id, dp_amount: settings.amount, updated_at: now.toISOString() })
+      .update({ payment_status: "pending", payment_order_id: order!.order_id, dp_amount: settings.amount, updated_at: now.toISOString() })
       .eq("id", s.id)
       .neq("payment_status", "paid");
     return {
       shortageId: s.id,
-      orderId: order.order_id,
+      orderId: order!.order_id,
       amount: settings.amount,
       currency: "INR",
       mode: flow.payment_mode,
       key: keyId,
-      prefill: { name: s.contact_name ?? "", email: s.contact_email ?? "", phone: s.phone_normalized ?? "" },
+      prefill: await checkoutPrefill(client, s),
     };
   }
 
@@ -552,67 +827,36 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
     const flow = await loadFlow(client);
     // Test approvals exist only while BOTH the order and the current config are in test mode.
     const testApproval = flow.payment_mode === "test" && row.mode === "test";
-    let gatewayStatus = "captured";
     let rawPayment: Record<string, unknown> | null = null;
     let method: string | null = null;
     if (!testApproval) {
-      const secret = deps.env("RAZORPAY_KEY_SECRET");
-      const keyId = deps.env("RAZORPAY_KEY_ID");
+      const gatewayEnv = funnelRazorpayEnv(deps.env, row.mode);
+      const secret = gatewayEnv("RAZORPAY_KEY_SECRET");
+      const keyId = gatewayEnv("RAZORPAY_KEY_ID");
       const fail = async (why: string) => {
         await logPaymentEvent(client, s.id, row.id, "verification_failed", { why, paymentId: cleanText(paymentId, 80) });
         throw new BookingError(409, "payment_verification_failed", "Payment verification failed.");
       };
-      if (!secret || !keyId || row.mode !== "live") return await fail("not_live_or_unconfigured");
+      if (!secret || !keyId || !["live", "gateway_test"].includes(row.mode)) return await fail("not_live_or_unconfigured");
       if (!(await verifyRazorpaySignature(orderId, paymentId, signature, secret))) return await fail("bad_signature");
-      // Re-read the order and the payment from Razorpay: what we asked for must be what was paid.
-      const [orderRes, payRes] = await Promise.all([
-        deps.fetchFn(`https://api.razorpay.com/v1/orders/${orderId}`, { headers: { Authorization: razorpayAuth(keyId, secret) } }),
-        deps.fetchFn(`https://api.razorpay.com/v1/payments/${paymentId}`, { headers: { Authorization: razorpayAuth(keyId, secret) } }),
-      ]);
-      if (!orderRes.ok || !payRes.ok) throw new BookingError(502, "payment_unavailable", "We couldn't confirm your payment yet. Please try again in a moment.");
-      const order = await orderRes.json();
-      const pay = await payRes.json();
-      const expectedPaise = Math.round(Number(row.amount) * 100);
-      if (Number(order.amount) !== expectedPaise || String(order.currency || "INR") !== "INR") return await fail("order_mismatch");
-      if (String(pay.order_id) !== orderId || Number(pay.amount) !== expectedPaise || String(pay.currency || "INR") !== "INR") return await fail("payment_mismatch");
-      if (!["captured", "authorized"].includes(String(pay.status))) return await fail(`status_${String(pay.status)}`);
-      gatewayStatus = String(pay.status);
+      assertGatewayKey(row.mode, keyId);
+      const pay = await verifyCapturedPayment({ orderId, paymentId, amount: Number(row.amount), keyId, secret, fetchFn: deps.fetchFn });
       method = typeof pay.method === "string" ? pay.method : null;
-      rawPayment = pay as Record<string, unknown>;
+      rawPayment = pay;
     }
 
-    // Mark paid exactly once: only one request can flip the record, whatever the number of callbacks or retries.
-    const paidAtIso = now.toISOString();
-    const { data: won, error: claimError } = await client
-      .from("funnel_instructor_shortages")
-      .update({ payment_status: "paid", status: "paid", payment_id: paymentId, payment_order_id: orderId, paid_at: paidAtIso, updated_at: paidAtIso })
-      .eq("id", s.id)
-      .neq("payment_status", "paid")
-      .select("id");
-    if (claimError) throw claimError;
-    if (!won || won.length === 0) {
-      await logPaymentEvent(client, s.id, row.id, "duplicate_confirm", { paymentId: cleanText(paymentId, 80), raced: true });
-      return { paid: true, alreadyPaid: true };
-    }
-    try {
-      await client
-        .from("funnel_dp_payments")
-        .update({ status: gatewayStatus, payment_id: paymentId, method, raw_payment: rawPayment, attempts: (row.attempts ?? 0) + 1, paid_at: paidAtIso, failure_code: null, failure_description: null, failure_reason: null, updated_at: paidAtIso })
-        .eq("id", row.id);
-    } catch (e) {
-      console.error("dp: ledger_update_failed", e instanceof Error ? e.message : e);
-    }
-    await logPaymentEvent(client, s.id, row.id, "payment_captured", { paymentId: cleanText(paymentId, 80), gatewayStatus, mode: row.mode });
-    await emit(deps, s, "priority_hold_paid", { course_id: s.course_id, amount: Number(s.dp_amount) }, [s.id, paymentId]);
-
-    const cratio = await sendCratioLead(deps, s, { paymentId, orderId, status: gatewayStatus, paidAtIso }, settings);
-    await runAfterTokenPaid({ client, env: deps.env, fetchFn: deps.fetchFn as typeof fetch }, s.id);
-    console.log("dp: paid", { id: s.id, cratio });
-    return { paid: true };
+    return await completeDpPayment(
+      deps,
+      s,
+      row,
+      { orderId, paymentId, method, rawPayment, mode: row.mode },
+      settings,
+    );
   }
 
   // ───────────── decline ─────────────
   if (body.action === "decline") {
+    await assertNoFunnelPurchase(client, s.phone_normalized);
     if (s.status !== "open" || s.payment_status === "paid") return { status: s.status };
     const { data: updated, error } = await client
       .from("funnel_instructor_shortages")

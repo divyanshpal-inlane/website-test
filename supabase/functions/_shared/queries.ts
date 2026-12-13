@@ -14,7 +14,7 @@ export interface ScheduleWindowRow {
   end_time: string;
   status: string;
   booking_id?: string | null;
-  booking?: { created_at?: string } | null;
+  booking?: { created_at?: string; hold_started_at?: string | null } | null;
 }
 
 const PAGE_SIZE = 1000;
@@ -38,7 +38,7 @@ export async function fetchAllScheduleWindow(
   for (let offset = 0; ; offset += PAGE_SIZE) {
     let query = client
       .from("Schedule")
-      .select("id, instructor_id, date, start_time, end_time, status, booking_id, booking:booking_id(created_at)")
+      .select("id, instructor_id, date, start_time, end_time, status, booking_id, booking:booking_id(created_at, hold_started_at)")
       .not("status", "in", "(cancelled,rejected)")
       .gte("date", dateFrom)
       .lte("date", dateTo);
@@ -47,6 +47,11 @@ export async function fetchAllScheduleWindow(
       .order("id", { ascending: true })
       .range(offset, offset + PAGE_SIZE - 1);
     if (error) throw error;
+    // A booking whose hold was extended while its customer pays: every reader sees the window start as the extension (so other
+    // customers keep seeing those times as held until the extended hold really ends).
+    for (const r of (data ?? []) as ScheduleWindowRow[]) {
+      if (r.booking && r.booking.hold_started_at) r.booking = { created_at: r.booking.hold_started_at };
+    }
     rows.push(...((data ?? []) as ScheduleWindowRow[]));
     if (!data || data.length < PAGE_SIZE) break;
   }

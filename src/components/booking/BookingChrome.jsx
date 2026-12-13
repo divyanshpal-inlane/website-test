@@ -1,13 +1,61 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import TalkToExpertButton from "./TalkToExpertButton";
 import { trackExit } from "../../utils/journeyEvents";
+import { useLocation } from "react-router-dom";
+import { useBooking } from "../../context/BookingContext";
+import { checkFunnelPurchase } from "../../services/bookingApi";
+import { getFunnelSessionId } from "../../utils/funnelTracking";
 
-/**
- * What every booking screen shares besides its own content: the floating "Talk to an expert" button, and the report
- * of the customer leaving the journey (`journey_exited`, sent when the tab is closed or navigated away on a booking step).
- * Mounted once, by the /book layout.
- */
+export function BookingPurchaseGate({ children }) {
+  const { form } = useBooking();
+  const { key, pathname } = useLocation();
+  const session = getFunnelSessionId();
+  const signedUp = form.entrySession === session;
+  const [checked, setChecked] = useState(null);
+  const [lock, setLock] = useState(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const confirmation = pathname === "/book/success";
+
+  useEffect(() => {
+    const onLocked = (event) => setLock({ session: getFunnelSessionId(), message: event.detail });
+    window.addEventListener("funnel-purchase-complete", onLocked);
+    return () => window.removeEventListener("funnel-purchase-complete", onLocked);
+  }, []);
+
+  useEffect(() => {
+    if (confirmation || lock?.session === session) return;
+    let current = true;
+    const verify = async () => {
+      setError("");
+      try {
+        await checkFunnelPurchase();
+        if (current) setChecked(key);
+      } catch (issue) {
+        if (!current) return;
+        if (issue.code === "lead_required") setChecked(key);
+        else if (issue.code !== "purchase_complete") setError(issue.message);
+      }
+    };
+    void verify();
+    window.addEventListener("focus", verify);
+    return () => {
+      current = false;
+      window.removeEventListener("focus", verify);
+    };
+  }, [confirmation, key, lock, retry, session, signedUp]);
+
+  if (lock?.session === session && !confirmation) {
+    return <main className="lane-shell p-8"><div className="lane-card mx-auto max-w-xl" role="status"><h1 className="lane-h2">Purchase complete</h1><p className="lane-body mt-3">{lock.message}</p></div></main>;
+  }
+  if (!confirmation && checked !== key) {
+    return <main className="lane-shell p-8" role="status">{error ? <><p>{error}</p><button className="lane-btn-secondary mt-3" onClick={() => setRetry((n) => n + 1)}>Try again</button></> : "Checking your booking…"}</main>;
+  }
+  return children;
+}
+
+/** Shared metadata, expert contact, and exit tracking for the active booking screens. */
 export default function BookingChrome() {
   useEffect(() => {
     const onHide = () => {
@@ -20,7 +68,9 @@ export default function BookingChrome() {
     <>
       {/* The booking pages are a private journey, not pages for search results: they are kept out of the index. */}
       <Helmet>
-        <meta name="robots" content="noindex, nofollow" />
+        <title>Book Driving Lessons Online in Bangalore | Lane</title>
+        <meta name="description" content="Pick your course, lesson times and pickup point. See live availability and book car driving lessons in Bengaluru online." />
+        <meta name="robots" content="noindex, follow" />
       </Helmet>
       <TalkToExpertButton />
     </>

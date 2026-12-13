@@ -25,7 +25,6 @@ import Blog from "./blog/Blog";
 import BlogPage from "./blog/BlogPage";
 import NewCoursePage from "./components/Courses/NewCoursePage";
 import { HelmetProvider } from "react-helmet-async";
-import SignupPopup from "./components/SignupPopup";
 import BuyerFAQs from "./components/FAQ/BuyerFAQs";
 
 import FAQPage from "./components/FAQ/FAQPage"; // Fixed casing to match actual file
@@ -51,7 +50,7 @@ import BookingErrorPage from "./pages/booking/BookingErrorPage";
 import NotInActivationZonePage from "./pages/booking/NotInActivationZonePage";
 import DownPaymentPage from "./pages/booking/DownPaymentPage";
 import CallbackThankYouPage from "./pages/booking/CallbackThankYouPage";
-import BookingChrome from "./components/booking/BookingChrome";
+import BookingChrome, { BookingPurchaseGate } from "./components/booking/BookingChrome";
 import ScrollToTop from "./components/ScrollToTop";
 import { startPageTracking } from "./utils/funnelPageTracker";
 
@@ -86,8 +85,10 @@ const Layout2 = () => {
 // The /book journey: the usual layout plus what every booking screen shares (floating expert button, exit tracking).
 const BookingLayout = () => (
   <>
-    <Layout2 />
-    <BookingChrome />
+    <BookingPurchaseGate>
+      <Layout2 />
+      <BookingChrome />
+    </BookingPurchaseGate>
   </>
 );
 
@@ -289,7 +290,6 @@ function App() {
 
   return (
     <HelmetProvider>
-      <SignupPopup router={router} />
       <BookingProvider>
         <RouterProvider router={router} />
       </BookingProvider>

@@ -74,10 +74,10 @@ test("a changed answer re-derives the case type and legacy fields", () => {
 });
 
 test("step labels follow the journey", () => {
-  assert.equal(bookingStep2Label({ service: "RTO_ONLY" }), "RTO services");
+  assert.equal(bookingStep2Label({ service: "RTO_ONLY" }), "Licence help");
   assert.equal(bookingStep2Label({ service: "CLASSES_AND_RTO" }), "Course, schedule & RTO");
-  assert.match(bookingStep2Headline({ service: "CLASSES_ONLY" }).title, /course and schedule/i);
-  assert.equal(bookingStep2Label(true), "Add-ons & Schedule", "old callers are unchanged");
+  assert.match(bookingStep2Headline({ service: "CLASSES_ONLY" }).title, /pick your course/i);
+  assert.equal(bookingStep2Label(true), "Licence help & schedule", "old callers are unchanged");
 });
 
 test("LL -> DL pipeline board: purchased services tick the vehicle-specific boxes (2W LL, 2W DL, 4W LL, 4W DL)", () => {

@@ -261,11 +261,13 @@ serve(async (req) => {
     }
 
     // Ensure the payment actually completed via the payment gateway.
-    const { data: enrollment } = await client
+    const enrollmentQuery = client
       .from("enrollment")
       .select("id, payment_id")
       .eq("learner_id", booking.learner_id)
-      .eq("course_id", booking.course_id)
+      .eq("course_id", booking.course_id);
+    if (booking.payment_enrollment_id) enrollmentQuery.eq("id", booking.payment_enrollment_id);
+    const { data: enrollment } = await enrollmentQuery
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -311,6 +313,12 @@ serve(async (req) => {
 
     const planScheduling = async (): Promise<void> => {
       await client.from("Learner").update({ needs_scheduling: true }).eq("id", booking.learner_id);
+      // No tentative Schedule rows exist on assign_later, so review-booking will not activate this enrollment.
+      await client
+        .from("enrollment")
+        .update({ status: "active" })
+        .eq("id", enrollment.id)
+        .eq("status", "pending");
     };
 
     if (!rpcOut.ok) {

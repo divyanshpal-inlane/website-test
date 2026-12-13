@@ -70,10 +70,12 @@ test("selections: LL+DL, LL only, bring my own LL, from what was booked", () => 
 test("a visitor who is still active is a draft: no lead yet", () => {
   assert.deepEqual(decideNow(src({ events: [page("booking_plan", 2)] }), 30), { state: "draft", endReason: null });
 });
-test("a visitor who goes quiet for the wait becomes ready (abandoned); one minute earlier is still a draft", () => {
+test("a visitor who goes quiet for the wait becomes ready; one minute earlier is still a draft", () => {
   const s = src({ lead: lead({ last_activity_at: iso(5) }) });
   assert.equal(decideNow(s, 5 + 59).state, "draft");
-  assert.deepEqual(decideNow(s, 5 + 60), { state: "ready", endReason: "abandoned" });
+  assert.deepEqual(decideNow(s, 5 + 60), { state: "ready", endReason: "left_early" }, "nothing but the sign-up: left before the licence question");
+  const dl = src({ lead: lead({ last_activity_at: iso(5) }), events: [{ event_name: "dl_status_selected", occurred_at: iso(3), properties: { dl_status: "4W_dl" } }, page("booking_plan", 4)] });
+  assert.deepEqual(decideNow(dl, 5 + 60), { state: "ready", endReason: "abandoned" });
 });
 test("every end: paid booking, paid down payment, callback request, the thank-you page", () => {
   assert.equal(decideNow(src({ bookings: [{ id: "b", status: "confirmed", total_amount: 10000 }] }), 6).endReason, "booking_paid");
@@ -84,20 +86,31 @@ test("every end: paid booking, paid down payment, callback request, the thank-yo
   assert.equal(decideNow(src({ callbacks: [{ reason: "2w_other_state" }] }), 6).endReason, "callback_requested");
   assert.equal(decideNow(src({ events: [page("booking_success", 6)] }), 6).endReason, "thank_you");
 });
-test("priority: a payment beats a callback, a callback beats the thank-you page", () => {
+test("priority: a payment wins, otherwise the latest completed action wins", () => {
   const all = src({ bookings: [{ id: "b", status: "confirmed" }], callbacks: [{ reason: "x" }], events: [page("booking_success", 6)] });
   assert.equal(decideNow(all, 6).endReason, "booking_paid");
-  assert.equal(decideNow(src({ callbacks: [{ reason: "x" }], events: [page("booking_success", 6)] }), 6).endReason, "callback_requested");
+  assert.equal(decideNow(src({ callbacks: [{ reason: "x", created_at: iso(5) }], events: [page("booking_success", 6)] }), 6).endReason, "thank_you");
 });
-test("outside the activation zone: no lead, ever (unless they paid or asked for a call)", () => {
+test("before payment, a later completed callback replaces an older request and resuming clears its priority", () => {
+  const s = src({
+    callbacks: [{ reason: "2w_other_state", created_at: iso(6), updated_at: iso(8) }],
+    events: [{ event_name: "expert_contact_requested", occurred_at: iso(7), properties: {} }],
+  });
+  assert.equal(decideNow(s, 9).endReason, "callback_requested");
+  s.events.push({ event_name: "rto_services_changed", occurred_at: iso(10), properties: {} });
+  assert.equal(decideNow(s, 11).state, "draft");
+});
+
+test("outside the activation zone: a lead too (after the wait), saying so", () => {
   const out = src({ events: [page("booking_plan", 2), page("booking_not_in_zone", 3)] });
   assert.equal(wentOutOfZone(out.events), true);
-  assert.deepEqual(decideNow(out, 5), { state: "excluded", endReason: null });
-  assert.deepEqual(decideNow(out, 5 + 600), { state: "excluded", endReason: null }, "quiet for hours is still excluded, not abandoned");
+  assert.deepEqual(decideNow(out, 5), { state: "draft", endReason: null }, "they may still try another place");
+  assert.deepEqual(decideNow(out, 5 + 600), { state: "ready", endReason: "outside_area" });
+  assert.equal(buildDraft(out).journey.segment, "outside");
   // he then tries another location that works: the later schedule page wins
   const back = src({ events: [page("booking_not_in_zone", 3), page("booking_schedule", 8)] });
   assert.equal(wentOutOfZone(back.events), false);
-  assert.equal(decideNow(back, 8 + 90).endReason, "abandoned");
+  assert.equal(decideNow(back, 8 + 90).endReason, "left_early");
   // a white-zone visitor (in the zone, no instructor yet) reaches the schedule page, so is a normal lead
   assert.equal(wentOutOfZone([page("booking_plan", 1), page("booking_schedule", 2), page("booking_down_payment", 3)]), false);
 });
@@ -178,9 +191,9 @@ test("store: quiet for the wait -> ready (abandoned) with the record that would 
   const s = await run(db, 5 + 61);
   assert.equal(s.ready, 1);
   const d = drafts(db)[0];
-  assert.deepEqual([d.state, d.end_reason], ["ready", "abandoned"]);
+  assert.deepEqual([d.state, d.end_reason], ["ready", "left_early"]);
   assert.equal(d.payload.record["Mobile"], "9000000001");
-  assert.deepEqual(d.payload.missing, ["stage:abandoned", "lead_source"]);
+  assert.deepEqual(d.payload.missing, ["stage:left_early", "lead_source"]);
   assert.equal(d.cratio_form_id ?? null, null);
   assert.equal(d.history.length, 2);
 });
@@ -194,7 +207,7 @@ test("store: he comes back and pays -> the SAME draft becomes ready for the new 
   assert.equal(drafts(db).length, 1, "still one draft per person");
   const d = drafts(db)[0];
   assert.deepEqual([d.state, d.end_reason], ["ready", "booking_paid"]);
-  assert.deepEqual(d.history.map((h) => h.reason), [null, "abandoned", "booking_paid"]);
+  assert.deepEqual(d.history.map((h) => h.reason), [null, "left_early", "booking_paid"]);
   assert.match(d.payload.record["Additional Notes"], /Paid in full/);
 });
 test("store: the payment hook makes the draft ready at once (no waiting for the sweep) and never throws", async () => {
@@ -204,10 +217,10 @@ test("store: the payment hook makes the draft ready at once (no waiting for the 
   await syncDraftAfterBooking({ from() { throw new Error("db down"); } }, "b1"); // must not throw
   await syncDraftForLeadId({ from() { throw new Error("db down"); } }, "lead1");
 });
-test("store: a visitor outside the activation zone is excluded, even after hours", async () => {
+test("store: a visitor outside the activation zone becomes an outside_area lead after the wait", async () => {
   const db = world({ extra: { lead_events: [{ id: "e1", lead_id: "lead1", event_name: "page_viewed", occurred_at: iso(2), properties: { page_key: "booking_not_in_zone" } }] } });
   await run(db, 5 + 600);
-  assert.deepEqual([drafts(db)[0].state, drafts(db)[0].end_reason, drafts(db)[0].payload], ["excluded", null, null]);
+  assert.deepEqual([drafts(db)[0].state, drafts(db)[0].end_reason, drafts(db)[0].payload], ["ready", "outside_area", { reason: "outside_area", record: drafts(db)[0].payload.record, missing: drafts(db)[0].payload.missing }]);
 });
 test("store: mode off, no start time, or a lead from before the start time -> nothing is written", async () => {
   for (const settings of [{ mode: "off", enabled_from: iso(-1000) }, { mode: "shadow" }]) {
@@ -227,10 +240,48 @@ test("store: a lead from another form on the website is never a lead from here; 
   // upsertLead() writes lead_source = NULL on a repeat capture: the booking pages he viewed still make him a funnel visitor
   const nulled = world({ leadOver: { lead_source: null } });
   await run(nulled, 5 + 61);
-  assert.deepEqual([drafts(nulled)[0].state, drafts(nulled)[0].end_reason], ["ready", "abandoned"]);
+  assert.deepEqual([drafts(nulled)[0].state, drafts(nulled)[0].end_reason], ["ready", "left_early"]);
   assert.equal(drafts(nulled)[0].draft.funnel, true);
 });
-test("store: a draft the sender has taken (sending / sent) keeps its state; only the draft JSON refreshes", async () => {
+test("first payment wins over later purchases, enquiries, and form changes", () => {
+  const s = src({
+    shortages: [{ id: "dp", payment_status: "paid", course_name: "Reserved course", dp_amount: 1000, paid_at: iso(10) }],
+    bookings: [{ id: "course", status: "confirmed", course_name: "Later purchase", total_amount: 9000, paid_at: iso(20) }],
+    callbacks: [{ reason: "no_4w_no_2w", created_at: iso(25) }],
+    events: [{ event_name: "rto_services_changed", occurred_at: iso(26), properties: {} }],
+    eventCourse: { id: "later", name: "Later selection", price: 123, lessons: 2 },
+  });
+  const draft = buildDraft(s);
+  assert.equal(decide(s, draft, SETTINGS, at(30)).endReason, "dp_paid");
+  assert.equal(draft.selections.course.name, "Reserved course");
+  assert.equal(draft.payment.amount, 1000);
+});
+
+test("a hosted course payment is the final stage before the booking is confirmed", async () => {
+  const db = world({ extra: {
+    booking: [{ id: "b1", learner_id: "l1", course_id: "c1", status: "created", total_amount: 10000, created_at: iso(1) }],
+    enrollment: [{ learner_id: "l1", course_id: "c1", payment_id: "p1", acquired_via_funnel: true }],
+    payment: [{ id: "p1", status: "completed", created_at: iso(2), updated_at: iso(3) }],
+    funnel_callback_requests: [{ lead_id: "lead1", reason: "no_4w_no_2w", created_at: iso(2) }],
+  } });
+  await run(db, 10);
+  assert.equal(drafts(db)[0].end_reason, "booking_paid");
+  assert.equal(drafts(db)[0].draft.payment.amount, 10000);
+});
+
+test("a legacy priority-hold payment locks the stored draft when the customer later buys a course", async () => {
+  const db = world({ extra: {
+    funnel_priority_holds: [{ id: "hold", phone_normalized: "9000000001", status: "paid", course_id: "c1", amount: 1000, paid_at: iso(3) }],
+  } });
+  await run(db, 10);
+  db.tables.booking.push({ id: "later", learner_id: "l1", status: "confirmed", total_amount: 10000, updated_at: iso(25) });
+  db.tables.funnel_leads[0].last_activity_at = iso(30);
+  await run(db, 31);
+  assert.equal(drafts(db)[0].end_reason, "dp_paid");
+  assert.equal(drafts(db)[0].draft.payment.amount, 1000);
+});
+
+test("store: a paid draft keeps its snapshot after later activity", async () => {
   const db = world();
   await run(db, 10);
   Object.assign(drafts(db)[0], { state: "sent", end_reason: "booking_paid", cratio_form_id: "F-1", payload_hash: "h1", payload: { keep: true } });
@@ -238,7 +289,7 @@ test("store: a draft the sender has taken (sending / sent) keeps its state; only
   await run(db, 400);
   const d = drafts(db)[0];
   assert.deepEqual([d.state, d.end_reason, d.cratio_form_id, d.payload_hash, d.payload], ["sent", "booking_paid", "F-1", "h1", { keep: true }]);
-  assert.equal(d.draft.lead.lastActivityAt, iso(300));
+  assert.equal(d.draft.lead.lastActivityAt, iso(5));
 });
 test("store: one bad lead does not stop the others", async () => {
   const db = world();
@@ -287,9 +338,9 @@ const LESSONS = [
 
 test("v2 draft for a paid DL holder: preferences, proposed schedule, payment mode, and Ops' decision", () => {
   const d = buildDraft(src({ bookings: [PAID_DL], lessons: LESSONS }));
-  assert.equal(d.v, 2);
-  assert.deepEqual(d.selections.preferences, { startDate: "2026-12-15", flexible: false, days: ["Monday", "Wednesday"], times: ["9 AM - 12 PM", "6 PM - 9 PM"] });
-  assert.deepEqual(d.selections.schedule, { lessonCount: 2, first: { date: "2026-12-15", startTime: "09:00:00" }, state: "held" });
+  assert.equal(d.v, 5);
+  assert.deepEqual(d.selections.preferences, { startDate: "2026-12-15", flexible: false, days: ["Monday", "Wednesday"], times: ["9 AM–12 PM", "6–9 PM"] });
+  assert.deepEqual(d.selections.schedule, { lessonCount: 2, first: { date: "2026-12-15", startTime: "09:00:00" }, state: "held", instructor: null });
   assert.deepEqual([d.payment.status, d.payment.mode, d.payment.amount, d.payment.total, d.payment.dueLater], ["paid", "first_half", 2000, 4000, 2000]);
   assert.equal(d.ops, null);
   // Ops approves: the lessons become booked and the decision is in the draft
@@ -303,8 +354,8 @@ test("v2 draft for a paid DL holder: preferences, proposed schedule, payment mod
 test("v2 note for Sales carries the schedule, payment split and Ops' decision", () => {
   const s = src({ bookings: [PAID_DL], lessons: LESSONS, decisions: [{ booking_id: "b1", decision: "approved", decided_at: iso(30) }] });
   const note = buildNote(buildDraft(s), "booking_paid");
-  assert.match(note, /Free on Monday, Wednesday; 9 AM - 12 PM, 6 PM - 9 PM\./);
-  assert.match(note, /Proposed schedule: 2 classes from 2026-12-15 09:00 \(waiting for Ops approval\)\./);
+  assert.match(note, /Free on Monday, Wednesday; 9 AM–12 PM, 6–9 PM\./);
+  assert.match(note, /Proposed schedule: 2 classes from Tue, 15 Dec 2026 9:00 AM \(waiting for Ops approval\)\./);
   assert.match(note, /Paid Rs 2000 now \(first half\), Rs 2000 due after the first class\./);
   assert.match(note, /Ops: approved\./);
   assert.ok(note.length <= 1500);
@@ -332,7 +383,7 @@ test("expert request and a failed payment each end the journey; a paid booking a
   assert.equal(decide(failed, buildDraft(failed), SETTINGS, at(5)).endReason, "payment_failed");
   const paid = src({ bookings: [PAID_DL], events: [{ event_name: "payment_failed", occurred_at: iso(4), properties: {} }, { event_name: "expert_contact_requested", occurred_at: iso(2), properties: {} }] });
   assert.equal(decide(paid, buildDraft(paid), SETTINGS, at(5)).endReason, "booking_paid");
-  // a callback request still outranks them
-  const cb = src({ callbacks: [{ reason: "no_preferred_slot" }], events: [{ event_name: "expert_contact_requested", occurred_at: iso(2), properties: {} }] });
+  // A callback made afterwards takes priority before payment.
+  const cb = src({ callbacks: [{ reason: "no_preferred_slot", created_at: iso(3) }], events: [{ event_name: "expert_contact_requested", occurred_at: iso(2), properties: {} }] });
   assert.equal(decide(cb, buildDraft(cb), SETTINGS, at(5)).endReason, "callback_requested");
 });

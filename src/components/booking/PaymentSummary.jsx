@@ -7,14 +7,14 @@ export default function PaymentSummary({ quote, loading }) {
   if (!quote) return null;
   const { course, lines = [], summary } = quote;
   const rows = [];
-  if (quote.includesClasses && course) rows.push({ key: "course", label: course.name, tag: "Course", amount: course.price });
+  if (quote.includesClasses && course) rows.push({ key: "course", label: course.name, tag: null, amount: course.price });
   for (const l of lines) {
     // Only what is charged is listed: a service that is included in another one (price 0) is not shown.
     if (l.includedIn || !(Number(l.price) > 0)) continue;
     rows.push({
       key: l.code,
       label: l.name,
-      tag: l.mandatory ? "Required" : null,
+      tag: null,
       note: l.includedIn ? `Included in ${l.includedIn}` : null,
       amount: l.price,
     });
@@ -24,7 +24,7 @@ export default function PaymentSummary({ quote, loading }) {
     <section className="lane-card" data-testid="payment-summary" aria-live="polite">
       <h2 className="lane-eyebrow">Order summary</h2>
       {empty ? (
-        <p className="lane-meta mt-2">Nothing selected yet.</p>
+        <p className="lane-meta mt-2">Nothing picked yet</p>
       ) : (
         <ul className="mt-3">
           {rows.map((r) => (

@@ -25,6 +25,7 @@
 //         invalid_session · 409 session_identity_conflict · 429 rate_limited ·
 //         503 price_unlock_unavailable · 500 internal
 
+import { cratioHeaders } from "../_shared/cratioWebhook.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { serviceClient } from "../_shared/client.ts";
@@ -51,7 +52,7 @@ async function postToCratio(url: string, payload: Record<string, string>): Promi
   try {
     const response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: cratioHeaders(url, (n) => Deno.env.get(n)),
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -155,7 +156,7 @@ serve(async (req: Request) => {
     // TEMPORARY Cratio test delivery, decided only by the server switch in
     // priceGate.ts (decideCratioDelivery). Nothing in the request body can
     // influence it.
-    cratio: {
+    cratio: (Deno.env.get("CRATIO_REST_BASE_URL") && Deno.env.get("CRATIO_REST_API_KEY")) ? undefined : {
       settings: readCratioTestSettings(experimentRow?.value),
       url: Deno.env.get("CRATIO_WEBHOOK_URL") ?? null,
       send: postToCratio,

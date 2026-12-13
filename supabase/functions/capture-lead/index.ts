@@ -1,3 +1,7 @@
+import { hasFunnelRestCredentials } from "../_shared/cratioFunnelRest.ts";
+import { assertNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
+import { BookingError, errorResponse } from "../_shared/errors.ts";
+
 // Authoritative lead capture for the acquisition funnel.
 //
 // This is the funnel's COMMIT POINT: the `lead_captured` event is written only
@@ -56,6 +60,7 @@
 //
 // Response: { ok, leadId, sessionId, duplicate, delivery, clientFallback }
 
+import { cratioHeaders } from "../_shared/cratioWebhook.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { serviceClient } from "../_shared/client.ts";
@@ -145,10 +150,7 @@ async function postJson(
     const timer = setTimeout(() => controller.abort(), 8000);
     const response = await fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers: cratioHeaders(url, (n) => Deno.env.get(n)),
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -270,6 +272,7 @@ serve(async (req: Request) => {
 
   let capture;
   try {
+    await assertNoFunnelPurchase(client, phoneNormalized);
     capture = await captureLead(client as never, {
       phone: phoneNormalized,
       name: str(body.name, 120),
@@ -292,6 +295,7 @@ serve(async (req: Request) => {
       userAgent: req.headers.get("user-agent"),
     });
   } catch (error) {
+    if (error instanceof BookingError) return errorResponse(error);
     console.error("capture-lead: capture_failed", error?.message ?? error);
     return jsonResponse(
       { error: { code: "internal", message: "Could not capture the lead." } },
@@ -362,7 +366,8 @@ serve(async (req: Request) => {
     new Date().toISOString(),
   );
 
-  const cratioUrl = isRto
+  const fromBooking = typeof body.page_path === "string" && /^\/book(?:\/|$)/.test(body.page_path);
+  const cratioUrl = fromBooking && hasFunnelRestCredentials((name) => Deno.env.get(name)) ? undefined : isRto
     ? envFirst("CRATIO_RTO_WEBHOOK_URL", "VITE_CRATIO_RTO_WEBHOOK_URL")
     : envFirst("CRATIO_WEBHOOK_URL", "VITE_CRATIO_WEBHOOK_URL");
 

@@ -1,3 +1,6 @@
+import { resolveSessionLead } from "../_shared/slotHolds.ts";
+import { errorResponse } from "../_shared/errors.ts";
+
 // Funnel entry capture: the visitor gives their name and phone as they enter the booking funnel.
 //
 // Creates or matches the lead (never duplicating it), stitches the session to it and records `lead_captured`.
@@ -57,6 +60,15 @@ serve(async (req: Request) => {
   } catch (error) {
     console.error("funnel-entry-capture: service_client_failed", (error as Error)?.message ?? error);
     return jsonResponse({ error: { code: "internal", message: "Could not unlock pricing." } }, 500);
+  }
+
+  if (body.action === "purchase_status") {
+    try {
+      await resolveSessionLead(client, body.client_session_id);
+      return jsonResponse({ locked: false });
+    } catch (error) {
+      return errorResponse(error);
+    }
   }
 
   // --- rate limits (own buckets: never shares counters with the popup) -------

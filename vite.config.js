@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react-swc' // Use only SWC version
-import path from 'path'
 
 // GitHub Pages deploys to /<repo-name>/, so set base accordingly
 // Only use GitHub Pages base when explicitly building for GitHub Pages (VITE_GITHUB_PAGES='true')
@@ -38,11 +37,8 @@ const prefixPublicAssets = (basePath) => ({
 export default defineConfig({
   plugins: [react(), prefixPublicAssets(base)],
   base,
-  resolve: {
-    alias: {
-      '@mui/styled-engine': '@mui/styled-engine-sc',
-    },
-  },
+  // MUI v5 uses its default Emotion engine. Don't alias it to the v6
+  // styled-components adapter; direct styled-components imports still work.
   build: {
     rollupOptions: {
       output: {
@@ -58,6 +54,6 @@ export default defineConfig({
     sourcemap: false
   },
   optimizeDeps: {
-    include: ['react', 'react-dom', '@mui/icons/material']
+    include: ['react', 'react-dom', '@emotion/react', '@emotion/styled']
   }
 })

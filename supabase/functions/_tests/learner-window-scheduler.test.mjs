@@ -75,7 +75,7 @@ test("touching bands merge, so a lesson across two picked bands is comfortable; 
 
 test("a readable summary", () => {
   const p = normalizeLearnerPrefs({ startDate: MON, slots: [cell(1, "6-9"), cell(1, "9-12"), cell(6, "18-21")] }, TODAY).value;
-  assert.match(summariseLearnerPrefs(p), /Mon 6 AM - 9 AM, 9 AM - 12 PM; Sat 6 PM - 9 PM/);
+  assert.match(summariseLearnerPrefs(p), /Mon 6–9 AM, 9 AM–12 PM; Sat 6–9 PM/);
 });
 
 // ───────────────────────── the one-month and two-month windows ─────────────────────────

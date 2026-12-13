@@ -66,30 +66,27 @@ export default function LearnerOnboardingPreferences({ value, onChange, onSubmit
       {/* 1 · start date */}
       <div className="space-y-3 px-5 pt-5">
         <h3 className="flex items-center gap-2.5 text-[17px] font-extrabold leading-[1.35] text-lane-ink sm:text-[18px]">
-          <StepNumber n={1} /> When do you want to start your lessons?
+          <StepNumber n={1} /> When do you want to start?
         </h3>
         <MiniCalendar
           value={prefs.startDate}
           minDate={earliest}
           maxDate={maxStart}
           disabled={loading}
-          windowNote={`The next ${OPERATIONAL_WINDOW_DAYS} days are kept for our Operations team to coordinate with you. Pick a date from ${formatLongDate(earliest)}.`}
+          windowNote="Greyed-out dates are booked or kept free so we can assign your instructor."
           onChange={pickStart}
         />
         <p className="text-[13px] font-semibold text-lane-ink" data-testid="first-available">
-          First available slot is from {formatLongDate(earliest)}.
-        </p>
-        <p className="lane-meta text-[12px]" data-testid="start-date-note">
-          Pick a later date if you like. Our Operations team confirms your final schedule with you.
+          Earliest start: {formatLongDate(earliest)}. Pick a later date if you like.
         </p>
       </div>
 
       {/* 2 · availability */}
       <div className="mt-6 space-y-3 px-5">
         <h3 className="flex items-center gap-2.5 text-[17px] font-extrabold leading-[1.35] text-lane-ink sm:text-[18px]">
-          <StepNumber n={2} /> When are you available for lessons?
+          <StepNumber n={2} /> When are you free?
         </h3>
-        <p className="lane-meta">Set your preferences for each time slot.</p>
+        <p className="lane-meta">Tick every time that works. More ticks, earlier start.</p>
         <label
           htmlFor="flexible"
           className={`inline-flex cursor-pointer items-center gap-2 rounded-full border-[1.5px] border-lane-ink px-4 py-2 text-[13px] font-semibold text-lane-ink transition ${
@@ -105,14 +102,14 @@ export default function LearnerOnboardingPreferences({ value, onChange, onSubmit
             className="h-4 w-4 accent-lane-ink"
             data-testid="flexible-toggle"
           />
-          I am flexible with my time slot selection
+          I'm free any time
         </label>
       </div>
 
       <div className="px-5 pt-3">
         <label htmlFor="apply-all" className="inline-flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-lane-ink">
           <input type="checkbox" id="apply-all" checked={applyToAll} disabled={loading || flexible} onChange={() => setApplyToAll((v) => !v)} className="h-4 w-4 accent-lane-ink" data-testid="apply-all-toggle" />
-          Use the same times on every day
+          Same times every day
         </label>
       </div>
 
@@ -187,7 +184,7 @@ export default function LearnerOnboardingPreferences({ value, onChange, onSubmit
           className="lane-btn-primary lane-btn-lg lane-btn-block"
         >
           {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-          {loading ? "Finding your schedule…" : "Find my schedule"}
+          {loading ? "Building your schedule…" : "Show my schedule"}
         </button>
         {problem ? <p className="lane-meta mt-2 text-center text-[12px]">{problem}</p> : null}
       </div>

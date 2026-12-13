@@ -122,7 +122,7 @@ test("payload: contact, source, notes and course; no lead stage; empty values om
   assert.deepEqual([p.adName, p.serviceInterest, p.locality], ["Website Funnel - Not Paid", "Comprehensive/Beginner's course", "Kasavanahalli"], "the keys the CRM webhook needs to create a lead");
   assert.match(p.additionalNotes, /DID NOT PAY \/ BUY ANYTHING/);
   assert.equal(p.nextFollowUpNotes, "FUNNEL VISITOR - NO PAYMENT - CALL TO HELP THEM BOOK");
-  assert.deepEqual([p.courseFee, p.courseTenure, p.courseApplicable, p.customerLocation], ["10000", "10 Hours", "Comprehensive/Beginner's course", "Kasavanahalli"]);
+  assert.deepEqual([p.courseFee, p.courseTenure, p.courseApplicable, p.customerLocation], ["10000", "10 Hours", undefined, "Kasavanahalli"]);
   assert.deepEqual([p.utm_source, p.campaignName], ["facebook", "Manual Targeted"]);
   const q = buildAbandonedPayload(ctx({ email: "a@b.co", courseName: null, courseLessons: null, coursePrice: null }), { additionalNotes: "Additional Notes", funnelStatus: null });
   assert.equal(q.email, "a@b.co");
@@ -246,7 +246,7 @@ test("job: the course and location the visitor reached are in the notes", async 
   });
   await j.run();
   const p = j.posts[0].body;
-  assert.equal(p.courseApplicable, "Mini Course - Flyover");
+  assert.equal(p.courseApplicable, undefined, "unknown 4W status cannot choose a Yes/No option");
   assert.equal(p.courseFee, "2000");
   assert.ok(p.additionalNotes.includes("Location: Kasavanahalli") && p.additionalNotes.includes("Course looked at: Mini Course - Flyover - 2 lessons - Rs 2,000"));
 });

@@ -26,7 +26,7 @@ const FALLBACK_ACTION =
   "Please try again in a moment. If it keeps happening, contact support and "
   + "mention this error message so we can chase it down for you.";
 
-function Shell({ className, title, reason, action, rawMessage, onRetry }) {
+function Shell({ className, title, reason, action, rawMessage, onRetry, children }) {
   return (
     <div
       role="alert"
@@ -47,6 +47,8 @@ function Shell({ className, title, reason, action, rawMessage, onRetry }) {
             </p>
           )}
 
+          {children ? <div className="mt-3 flex flex-wrap items-center gap-2">{children}</div> : null}
+
           {onRetry && (
             <button
               type="button"
@@ -62,7 +64,7 @@ function Shell({ className, title, reason, action, rawMessage, onRetry }) {
   );
 }
 
-export default function BookingErrorNotice({ error, onRetry, className = "" }) {
+export default function BookingErrorNotice({ error, onRetry, className = "", children = null }) {
   if (!error) return null;
 
   const rawMessage = typeof error === "string" ? error : error?.message;
@@ -96,6 +98,8 @@ export default function BookingErrorNotice({ error, onRetry, className = "" }) {
       action={action}
       rawMessage={showRaw ? error.message : null}
       onRetry={onRetry}
-    />
+    >
+      {children}
+    </Shell>
   );
 }

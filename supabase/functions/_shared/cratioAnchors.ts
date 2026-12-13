@@ -38,14 +38,13 @@ export function cratioSalesCallbackLead(_ctx: AnchorContext): Promise<CratioAnch
   return Promise.resolve(notImplemented("SALES_CALLBACK"));
 }
 
-/** CRATIO-ANCHOR RTO_AND_CLASS_FULL_PAYMENT. TODO(CRATIO): create the RTO + Class paid lead (provisional name/stage, configurable). */
+/** CRATIO-ANCHOR RTO_AND_CLASS_FULL_PAYMENT. TODO(CRATIO): create the provisional "Web Funnel | Closed Won - add services" lead. */
 export function cratioRtoAndClassFullPaymentLead(_ctx: AnchorContext): Promise<CratioAnchorResult> {
   return Promise.resolve(notImplemented("RTO_AND_CLASS_FULL_PAYMENT"));
 }
 
 /**
- * CRATIO-ANCHOR RTO_AND_CLASS_DP_PAID. TODO(CRATIO): create BOTH leads the diagram shows for this path, in parallel and
- * independently (the DP-paid lead and the additional one); a failure of one must not block the other or the payment.
+ * CRATIO-ANCHOR RTO_AND_CLASS_DP_PAID. TODO(CRATIO): create the provisional "DP paid - LL/DL - add services" lead.
  */
 export function cratioRtoAndClassDpPaidLeads(_ctx: AnchorContext): Promise<CratioAnchorResult> {
   return Promise.resolve(notImplemented("RTO_AND_CLASS_DP_PAID"));

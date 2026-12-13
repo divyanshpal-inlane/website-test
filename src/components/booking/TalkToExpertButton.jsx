@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { Headphones, Phone, X } from "lucide-react";
+import { Headphones, MessageCircle, Phone, PhoneCall, X } from "lucide-react";
+import { formatPhone } from "../../utils/formatPhone";
 import { useBooking } from "../../context/BookingContext";
-import { EXPERT_PHONE, EXPERT_PHONE_LABEL, TALK_TO_EXPERT_ENABLED } from "../../config/journey";
+import { EXPERT_HOURS, EXPERT_PHONE, EXPERT_PHONE_LABEL, TALK_TO_EXPERT_ENABLED, WHATSAPP_URL } from "../../config/journey";
 import { currentPageKey } from "../../utils/journeyEvents";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
 
@@ -74,8 +75,10 @@ export default function TalkToExpertButton() {
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="lane-h3">Talk to an expert</h2>
-                <p className="lane-meta mt-1">Our team can help you with your booking.</p>
+                <h2 className="lane-h3">Stuck? Talk to a real human</h2>
+                <p className="lane-meta mt-1">
+                  Questions about courses, licences or timings?{EXPERT_HOURS ? ` We're here ${EXPERT_HOURS}, every day.` : ""}
+                </p>
               </div>
               <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="rounded-full p-1.5 text-lane-ink hover:bg-lane-inset">
                 <X className="h-4 w-4" />
@@ -84,11 +87,12 @@ export default function TalkToExpertButton() {
 
             {done ? (
               <p className="lane-note mt-4" data-testid="expert-done">
-                Thanks{name ? `, ${name.split(" ")[0]}` : ""}! We've noted your request.
+                Done. Expect a call from us shortly.
               </p>
             ) : phone ? (
               <button type="button" onClick={requestCallback} data-testid="expert-request" className="lane-btn-primary lane-btn-lg lane-btn-block mt-4">
-                Request a callback on {phone}
+                <PhoneCall className="h-4 w-4" aria-hidden="true" /> Call me back
+                <span className="block text-[12px] font-normal opacity-90">We'll call you on {formatPhone(phone)}.</span>
               </button>
             ) : (
               <p className="lane-meta mt-4" data-testid="expert-no-phone">
@@ -97,7 +101,11 @@ export default function TalkToExpertButton() {
             )}
 
             <a href={`tel:${EXPERT_PHONE}`} data-testid="expert-call" className="lane-btn-secondary lane-btn-lg lane-btn-block mt-3 text-center">
-              <Phone className="h-4 w-4" aria-hidden="true" /> Call {EXPERT_PHONE_LABEL}
+              <Phone className="h-4 w-4" aria-hidden="true" /> Call us · {EXPERT_PHONE_LABEL}
+            </a>
+            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" data-testid="expert-whatsapp" className="lane-btn-secondary lane-btn-lg lane-btn-block mt-3 text-center">
+              <MessageCircle className="h-4 w-4" aria-hidden="true" /> Chat on WhatsApp
+              <span className="block text-[12px] font-normal text-lane-grey">Usually replies in minutes</span>
             </a>
           </div>
         </div>

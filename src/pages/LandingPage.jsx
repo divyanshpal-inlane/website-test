@@ -10,6 +10,8 @@ import {
   IconButton,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
+import { Helmet } from "react-helmet-async";
+import { HOME_STATS } from "../config/homeStats";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import styled from "styled-components";
 import { motion, useAnimation, useScroll } from "framer-motion";
@@ -67,12 +69,7 @@ const StripRow = styled.div`
   }
 `;
 
-const stats = [
-  { value: 5500, label: "Confident Learners" },
-  { value: 50000, label: "Hours on road" },
-  { value: 90, label: "Vetted Instructors" },
-  { value: null, staticLabel: "4.7 ★", label: "star rated" },
-];
+const stats = HOME_STATS;
 
 const LandingPage = () => {
   const theme = useTheme();
@@ -151,6 +148,29 @@ const LandingPage = () => {
 
   return (
     <>
+      {/* What search engines read: the school, where it is and its licence (facts from the site footer; no rating count is invented). */}
+      <Helmet>
+        <script type="application/ld+json">
+          {JSON.stringify({
+            "@context": "https://schema.org",
+            "@type": "DrivingSchool",
+            name: "Lane Driving School",
+            url: "https://inlane.in/",
+            logo: "https://inlane.in/LANE_LOGO.svg",
+            description: "Govt-licensed car driving school in Bengaluru: 10-lesson beginner course, dual-control cars, home pickup and licence help.",
+            areaServed: "Bengaluru",
+            identifier: "KA032026DSL00004",
+            address: {
+              "@type": "PostalAddress",
+              streetAddress: "3rd floor, Akruti Chambers, Stage 2, Hoysala Nagar, Indiranagar",
+              addressLocality: "Bengaluru",
+              addressRegion: "Karnataka",
+              postalCode: "560038",
+              addressCountry: "IN",
+            },
+          })}
+        </script>
+      </Helmet>
       {/* ============ FUNDING BANNER ============ */}
       <div className="w-full bg-[#D1B3FF] py-2.5 overflow-hidden">
         {/* Mobile: scrolling ticker so the sentence + link never gets clipped */}
@@ -161,8 +181,8 @@ const LandingPage = () => {
               aria-hidden={i === 1 ? "true" : undefined}
               className="font-['Bricolage_Grotesque'] font-medium text-[#3C4856] text-[13px] shrink-0 px-4"
             >
-              We Have <span className="font-bold">Raised Funding</span> To Fix
-              How India Learns Driving.{" "}
+              We raised <span className="font-bold">8.5 Cr</span> to fix how
+              India learns driving.{" "}
               <a
                 href="https://entrepreneur.economictimes.indiatimes.com/news/funding/lane-raises-8-5-cr-funding-led-by-kae-capital/133170006"
                 target="_blank"
@@ -177,8 +197,8 @@ const LandingPage = () => {
 
         {/* Tablet/Desktop: static centered text, fits on one line */}
         <p className="hidden sm:block text-center font-['Bricolage_Grotesque'] font-medium text-[#3C4856] sm:text-[16px] md:text-[18px] px-4">
-          We Have <span className="font-bold">Raised Funding</span> To Fix How
-          India Learns Driving.{" "}
+          We raised <span className="font-bold">8.5 Cr</span> to fix how India
+          learns driving.{" "}
           <a
             href="https://entrepreneur.economictimes.indiatimes.com/news/funding/lane-raises-8-5-cr-funding-led-by-kae-capital/133170006"
             target="_blank"
@@ -198,10 +218,10 @@ const LandingPage = () => {
           data-testid="hero-trust-line"
         >
           <ShieldCheck className="h-4 w-4 shrink-0 text-[#00CE84]" aria-hidden="true" />
-          Govt. licensed driving school <span aria-hidden="true">·</span> 4.7★ on Google
+          Govt-licensed driving school <span aria-hidden="true">·</span> 4.7 on Google
         </p>
         <h1 className="font-['Bricolage_Grotesque'] font-bold text-[#3C4856] leading-tight text-[28px] sm:text-[42px] md:text-[52px] lg:text-[56px]">
-          Bengaluru, Come Learn to
+          Bengaluru, come learn to
         </h1>
         <div className="flex items-center justify-center gap-2 sm:gap-4 md:gap-5 mt-1 sm:mt-2">
           <img
@@ -210,7 +230,7 @@ const LandingPage = () => {
             className="w-8 h-8 sm:w-12 sm:h-12 md:w-16 md:h-16 shrink-0"
           />
           <h1 className="font-['Bricolage_Grotesque'] font-extrabold text-[#00CE84] leading-tight text-[32px] sm:text-[48px] md:text-[60px] lg:text-[64px] whitespace-nowrap">
-            Actually Drive !
+            actually drive
           </h1>
           <img
             src="/svg/P.svg"
@@ -220,8 +240,8 @@ const LandingPage = () => {
         </div>
 
         <p className="mt-5 sm:mt-6 font-['Bricolage_Grotesque'] text-[#3C4856] text-[14px] sm:text-[17px] md:text-[19px] max-w-xl mx-auto">
-          A structured, 10-day method from Bengaluru's most-trusted driving
-          platform.
+          A 10-lesson method, a dual-control car and an instructor who's seen
+          every kind of nervous. We pick you up from home.
         </p>
 
         {/* ---------- HERO: location input + "Check available slots" + "Talk to an expert" (one component) ---------- */}
@@ -265,6 +285,20 @@ const LandingPage = () => {
             </div>
           ))}
         </div>
+
+        {/* ---------- SEO TEXT (below the fold, under the stats) ---------- */}
+        <section className="relative z-10 mx-auto mt-14 max-w-3xl text-left sm:mt-20" data-testid="home-seo-text">
+          <h2 className="font-['Bricolage_Grotesque'] text-[22px] font-bold text-[#3C4856] sm:text-[28px]">
+            Car driving classes in Bengaluru, done properly
+          </h2>
+          <p className="mt-3 font-['Bricolage_Grotesque'] text-[15px] leading-relaxed text-[#3C4856] sm:text-[17px]">
+            Lane is a government-licensed driving school in Bengaluru. Our 10-lesson beginner course takes you from first gear to
+            confident city driving, with a dual-control car and a vetted instructor on every lesson. We pick you up from your door,
+            train you on real Bengaluru roads (flyovers, slopes and peak-hour traffic included) and help with your learner's
+            licence and driving licence. Already driving? Fix just the one thing that scares you with short modules on parking,
+            flyovers, slopes or traffic.
+          </p>
+        </section>
 
         {/* ---------- BACKED BY ---------- */}
         <div className="relative z-10 mt-14 sm:mt-20 md:mt-24 pb-14 sm:pb-20">

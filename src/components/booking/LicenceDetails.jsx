@@ -11,14 +11,14 @@ export default function LicenceDetails({ has_a_DL, onChange }) {
       <p className="text-gray-500 text-sm mb-4 min-h-[1.25rem]">
         {has_a_DL
           ? "You'll be able to pick your own lesson slots in the next step."
-          : "No problem — we'll assign your trainer and schedule your lessons after payment."}
+          : "No problem — we'll assign your instructor and schedule your lessons after payment."}
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {[true, false].map((value) => {
           const label = value ? "Yes, I have one" : "No, not yet";
           const note = value
             ? "You can pick concrete lesson slots."
-            : "We'll assign a trainer for your lessons.";
+            : "We'll assign an instructor for your lessons.";
           const active = has_a_DL === value;
           return (
             <button

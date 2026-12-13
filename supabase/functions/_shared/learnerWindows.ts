@@ -129,16 +129,13 @@ export function insideWindows(ranges: Range[] | undefined, start: number, end: n
 /** Day of week (Sunday = 0) of a day ordinal (days since 1970-01-01, a Thursday). */
 export const dowOfOrd = (ord: number): number => (((ord + 4) % 7) + 7) % 7;
 
-/** A one-line readable summary for notes and the UI ("Mon, Wed 6 AM - 9 AM; Sat all day"). */
+/** A one-line readable summary for notes and the UI ("Mon, Wed 6–9 AM; Sat all day"). */
 export function summariseLearnerPrefs(prefs: LearnerPrefs): string {
   if (prefs.flexible) return "Flexible - any day, any time";
   const byDay = new Map<number, TimeBandKey[]>();
   for (const c of prefs.cells) byDay.set(c.day, [...(byDay.get(c.day) ?? []), c.band]);
-  const label = (b: TimeBandKey) => {
-    const [s, e] = BAND_MINUTES[b];
-    const h = (m: number) => `${((Math.floor(m / 60) + 11) % 12) + 1} ${m / 60 >= 12 && m / 60 < 24 ? "PM" : "AM"}`;
-    return `${h(s)} - ${h(e)}`;
-  };
+  const NAMES: Record<string, string> = { "6-9": "6–9 AM", "9-12": "9 AM–12 PM", "12-15": "12–3 PM", "15-18": "3–6 PM", "18-21": "6–9 PM", "21-23": "9–11 PM" };
+  const label = (b: TimeBandKey) => NAMES[b] ?? String(b);
   return [...byDay.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([d, bands]) => (bands.length === TIME_BANDS.length ? `${DAY_SHORT[d]} all day` : `${DAY_SHORT[d]} ${bands.map(label).join(", ")}`))

@@ -10,25 +10,25 @@ function journey(arg) {
 
 export function bookingStep2Label(arg) {
   const j = journey(arg);
-  if (j === "RTO_ONLY") return "RTO services";
+  if (j === "RTO_ONLY") return "Licence help";
   if (j === "CLASSES_ONLY") return "Course & schedule";
   if (j === "CLASSES_AND_RTO") return "Course, schedule & RTO";
-  return arg === true ? "Add-ons & Schedule" : "Add-ons";
+  return arg === true ? "Licence help & schedule" : "Licence help";
 }
 
 export function bookingStep2Headline(arg) {
   const j = journey(arg);
   if (j === "RTO_ONLY") {
-    return { title: "Choose your RTO services", subtitle: "We show only the services you are eligible for, with the price of each." };
+    return { title: "Choose your licence help", subtitle: "We show only the services you are eligible for, with the price of each." };
   }
   if (j === "CLASSES_ONLY") {
-    return { title: "Pick your course and schedule", subtitle: "Choose a course, then when your lessons should start." };
+    return { title: "Pick your course", subtitle: "Then tell us when you're free. We'll build your schedule." };
   }
   if (j === "CLASSES_AND_RTO") {
-    return { title: "Pick your course, schedule and RTO services", subtitle: "Choose a course and your lesson times, then add the RTO services you need." };
+    return { title: "Pick your course and times", subtitle: "Choose a course and your lesson times, then add the licence help you need." };
   }
   if (arg === true) {
-    return { title: "Add RTO services & pick your schedule", subtitle: "Add any RTO paperwork you need, then choose when your first lesson starts." };
+    return { title: "Add licence help and pick your times", subtitle: "Add any licence help you need, then choose when your first lesson starts." };
   }
-  return { title: "Add any RTO services you need", subtitle: "We'll assign your trainer and schedule your driving lessons after payment." };
+  return { title: "Add any licence help you need", subtitle: "We'll assign your instructor and schedule your driving lessons after payment." };
 }

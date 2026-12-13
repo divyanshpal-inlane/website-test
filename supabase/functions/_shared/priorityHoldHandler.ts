@@ -19,10 +19,16 @@
 //     payment table or enrollments, and it does not use the hosted payment functions.
 //   * Confirm is idempotent: a second confirm returns "already paid" and never creates a second CRM lead.
 
+import { draftOwnsLeadFor } from "./leadOwnership.ts";
+import { cratioHeaders } from "./cratioWebhook.ts";
 import { BookingError } from "./errors.ts";
 import { readBookingFlowConfig } from "./config.ts";
+import { checkoutPrefill } from "./checkoutPrefill.ts";
 import { deriveHashedClientEventId, emitServerEvent } from "./funnelEvents.ts";
 import { buildCratioPayload } from "./leadAttribution.ts";
+import { syncDraftForPhone } from "./leadDraftStore.ts";
+import { hasFunnelRestCredentials } from "./cratioFunnelRest.ts";
+import { assertNoFunnelPurchase, findFunnelPurchase } from "./funnelPurchase.ts";
 import { isUuid, resolveSessionLead } from "./slotHolds.ts";
 import { isValidDateISO } from "./validation.ts";
 import {
@@ -146,7 +152,7 @@ async function postJson(deps: PriorityHoldDeps, url: string, payload: unknown): 
     const timer = setTimeout(() => controller.abort(), 8000);
     const response = await deps.fetchFn(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: cratioHeaders(url, deps.env),
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -161,6 +167,11 @@ async function postJson(deps: PriorityHoldDeps, url: string, payload: unknown): 
 /** Creates the CRM lead once. Returns the status written to the row. */
 async function sendCratioLead(deps: PriorityHoldDeps, hold: HoldRow, settings: { cratioEnabled: boolean }): Promise<string> {
   if (!settings.cratioEnabled) return "disabled";
+  if (hasFunnelRestCredentials(deps.env)) return "draft_owned";
+  const purchase = await findFunnelPurchase(deps.client, hold.phone_normalized);
+  if (purchase && (purchase.stage !== "dp_paid" || purchase.id !== hold.id)) return "purchase_locked";
+  // ONE lead system: a 4W DL holder in the draft sender's scope gets the draft's lead, not this one.
+  if (hold.has_four_wheeler_dl === true && (await draftOwnsLeadFor(deps.client, "dl", hold.phone_normalized))) return "draft_owned";
   const url = deps.env("CRATIO_WEBHOOK_URL") || deps.env("VITE_CRATIO_WEBHOOK_URL");
   if (!url) return "not_configured";
   const client = deps.client;
@@ -357,6 +368,7 @@ export async function handlePriorityHold(body: PriorityHoldBody, deps: PriorityH
   // ───────────── create_order ─────────────
   if (body.action === "create_order") {
     if (hold.status === "paid") return { status: "paid", priorityHoldId: hold.id };
+    await assertNoFunnelPurchase(client, hold.phone_normalized);
     if (!OPEN.includes(hold.status)) {
       throw new BookingError(409, "not_open", "This request can't take a payment any more. Please start again.");
     }
@@ -411,7 +423,7 @@ export async function handlePriorityHold(body: PriorityHoldBody, deps: PriorityH
       currency: "INR",
       mode: flow.payment_mode,
       key: keyId,
-      prefill: { name: hold.contact_name ?? "", email: hold.contact_email ?? "", phone: hold.phone_normalized },
+      prefill: await checkoutPrefill(client, hold),
     };
   }
 
@@ -466,6 +478,7 @@ export async function handlePriorityHold(body: PriorityHoldBody, deps: PriorityH
     await emit(deps, hold, "priority_hold_paid", { course_id: hold.course_id, amount: Number(hold.amount) }, [hold.id, paymentId]);
     let cratio = "skipped";
     try {
+      await syncDraftForPhone(client, hold.phone_normalized);
       cratio = await sendCratioLead(deps, hold, settings);
     } catch (e) {
       // The payment is recorded; a CRM problem must never lose it. The team can see cratio_sync_status.
@@ -478,6 +491,7 @@ export async function handlePriorityHold(body: PriorityHoldBody, deps: PriorityH
 
   // ───────────── decline ─────────────
   if (body.action === "decline") {
+    await assertNoFunnelPurchase(client, hold.phone_normalized);
     if (!OPEN.includes(hold.status)) return { status: hold.status };
     const { data: updated, error } = await client
       .from("funnel_priority_holds")

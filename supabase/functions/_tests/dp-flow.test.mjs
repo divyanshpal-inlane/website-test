@@ -230,9 +230,17 @@ test("Cratio payload: stage 'DP Paid - Classes', contact, course, vehicle and so
   assert.equal(p.nextFollowUpNotes, "FOLLOW");
   assert.equal(p.customerLocation, "Kasavanahalli");
   assert.equal(p.serviceType, "4W learning");
-  assert.equal(p.fourWheelerDl, "Yes");
-  assert.equal(p.twoWheelerDl, "No");
+  assert.equal(p.fourWheelerDl, "yes");
+  assert.equal(p.twoWheelerDl, "no");
   assert.equal(p.courseApplicable, "Beginner course- License No");
+  for (const [name, hasDl, dl, option] of [
+    ["Mini Course - Parking", false, "no", "Mini course Parking - Yes"],
+    ["Mini Course - Flyover", true, "yes", "Mini course Flyover - No"],
+  ]) {
+    const mapped = buildCratioLead(lead({ course: { name, price: 2000, totalLessons: 2 }, fourWheelerDl: hasDl }));
+    assert.equal(mapped.fourWheelerDl, dl);
+    assert.equal(mapped.courseApplicable, option);
+  }
   assert.equal(p.courseTenure, "10 Hours");
   assert.equal(p.vehicleType, "Manual Vehicle");
   assert.equal(p.hasCar, "Yes");

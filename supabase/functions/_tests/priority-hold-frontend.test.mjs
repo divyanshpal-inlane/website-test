@@ -72,14 +72,14 @@ test("the payload is sorted, and the server accepts exactly what the browser sen
 test("the browser and the server write the same summary", () => {
   const sel = new Set([slotKey(4, "15-18"), slotKey(5, "15-18"), slotKey(5, "18-21")]);
   const payload = toPreferencesPayload(sel, false);
-  assert.equal(summarisePreferences(sel, false), "Thu 3 PM - 6 PM; Fri 3 PM - 6 PM, 6 PM - 9 PM");
+  assert.equal(summarisePreferences(sel, false), "Thu 3–6 PM; Fri 3–6 PM, 6–9 PM");
   assert.equal(summarisePreferences(sel, false), serverSummary(normalizePreferences(payload).value));
   assert.equal(summarisePreferences(new Set(), true), "Flexible - any day, any time");
 });
 
 test("a full day is summarised as 'all day' (browser and server agree)", () => {
   const sel = toggleDay(new Set([slotKey(4, "15-18")]), 6);
-  assert.equal(summarisePreferences(sel, false), "Thu 3 PM - 6 PM; Sat all day");
+  assert.equal(summarisePreferences(sel, false), "Thu 3–6 PM; Sat all day");
   assert.equal(summarisePreferences(sel, false), serverSummary(normalizePreferences(toPreferencesPayload(sel, false)).value));
 });
 

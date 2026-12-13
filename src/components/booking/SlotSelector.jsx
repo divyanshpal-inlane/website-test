@@ -55,7 +55,7 @@ export default function SlotSelector({
         <h2 className="text-lg font-semibold mb-1">Choose your own time? No problem.</h2>
         <p className="text-gray-600 text-sm">
           {result?.message ||
-            "We'll assign you a trainer based on your area and availability once your booking is confirmed — and book your first lesson for you."}
+            "We'll assign you an instructor based on your area and availability once your booking is confirmed — and book your first lesson for you."}
         </p>
       </section>
     );
@@ -72,7 +72,7 @@ export default function SlotSelector({
       <p className="text-gray-500 text-sm mb-4">
         {result?.legend?.slotDurationMinutes && `Each lesson is ${result.legend.slotDurationMinutes} minutes. `}
         Pick a start date, then choose 1, 2 or 3 preferred times (1st, 2nd, 3rd choice). We'll find
-        the trainer who can give you{totalLessons ? ` your ${totalLessons}-lesson course` : " the most lessons"} in
+        the instructor who can give you{totalLessons ? ` your ${totalLessons}-lesson course` : " the most lessons"} in
         your preferred times, with one lesson a day, and hold the whole schedule for you. Your 1st
         choice counts most.
       </p>

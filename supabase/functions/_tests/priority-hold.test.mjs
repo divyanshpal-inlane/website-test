@@ -52,7 +52,7 @@ test("preferences: an absurd number of slots is refused", () => {
 
 test("summary groups by day and names the bands; flexible says so", () => {
   const p = normalizePreferences({ slots: [THU_EVENING, { day: 5, timeSlot: "15-18" }, { day: 5, timeSlot: "18-21" }] }).value;
-  assert.equal(summarisePreferences(p), "Thu 3 PM - 6 PM; Fri 3 PM - 6 PM, 6 PM - 9 PM");
+  assert.equal(summarisePreferences(p), "Thu 3–6 PM; Fri 3–6 PM, 6–9 PM");
   assert.equal(summarisePreferences(normalizePreferences({ flexible: true }).value), "Flexible - any day, any time");
 });
 
@@ -74,7 +74,7 @@ test("the CRM note carries the amount, the preferences, what they tried and the 
   });
   assert.equal(
     note,
-    "Paid Rs 1,000 (refundable if no slot can be booked). Want classes at: Thu 3 PM - 6 PM. Tried on website: start 2026-12-05, 10:00, 11:00. Course: Beginner course.",
+    "Paid Rs 1,000 (refundable if no slot can be booked). Want classes at: Thu 3–6 PM. Tried on website: start 2026-12-05, 10:00, 11:00. Course: Beginner course.",
   );
   assert.ok(note.length <= 480);
   const huge = buildAdditionalNote({ amount: 1000, preferences: normalizePreferences({ flexible: true }).value, courseName: "x".repeat(500) });
@@ -181,7 +181,7 @@ test("saving preferences stores the request, one row per chosen slot, and logs t
   const out = await w.call(save({ amount: 1, price: 1 })); // a forged amount in the body is ignored
   assert.equal(out.status, "preferences_saved");
   assert.equal(out.amount, 1000);
-  assert.equal(out.summary, "Thu 3 PM - 6 PM");
+  assert.equal(out.summary, "Thu 3–6 PM");
   const [hold] = w.db.tables.funnel_priority_holds;
   assert.equal(hold.status, "preferences_saved");
   assert.equal(Number(hold.amount), 1000);
@@ -195,7 +195,7 @@ test("saving preferences stores the request, one row per chosen slot, and logs t
   assert.equal(gap.length, 1);
   assert.equal(gap[0].properties.cause, "customer_no_preferred_slot");
   assert.equal(gap[0].properties.supply_kind, "customer_declared");
-  assert.equal(gap[0].properties.requested_window, "Thu 3 PM - 6 PM");
+  assert.equal(gap[0].properties.requested_window, "Thu 3–6 PM");
   assert.equal(w.fetchCalls.length, 0, "saving preferences sends nothing anywhere");
 });
 
@@ -341,7 +341,7 @@ test("CRM switch ON: exactly one lead, stage 'DP Paid - Classes', preferences in
   assert.equal(posts.length, 1, "one CRM lead, however many times confirm runs");
   const payload = JSON.parse(posts[0].init.body);
   assert.equal(payload.leadStage, "DP Paid - Classes");
-  assert.match(payload.additionalNotes, /Want classes at: Thu 3 PM - 6 PM/);
+  assert.match(payload.additionalNotes, /Want classes at: Thu 3–6 PM/);
   assert.match(payload.additionalNotes, /Paid Rs 1,000/);
   assert.match(payload.additionalNotes, /Tried on website: start 2026-12-05, 10:00, 11:00/);
   assert.equal(payload.name, "Asha Testing");
@@ -386,11 +386,10 @@ test("declining records it, logs it, and a new request can be started afterwards
   assert.ok(w.db.tables.funnel_priority_hold_preferences.length >= 2);
 });
 
-test("once paid, saving again returns the paid request and creates nothing new", async () => {
+test("once paid, saving again is blocked and creates nothing new", async () => {
   const { w, priorityHoldId, order } = await paidSetup();
   await w.call({ action: "confirm", client_session_id: SESSION, priority_hold_id: priorityHoldId, razorpay_order_id: order.orderId, razorpay_payment_id: "p", razorpay_signature: "x" });
-  const again = await w.call(save());
-  assert.deepEqual(again, { status: "paid", priorityHoldId });
+  await rejects(w.call(save()), "purchase_complete");
   assert.equal(w.db.tables.funnel_priority_holds.length, 1);
 });
 

@@ -4,6 +4,10 @@
 // saying so and what they did. A visitor who pays (a booking or the down payment) is never sent from here. Leads
 // created before `funnel_abandon.enabled_from` are never touched, so switching this on does not replay old leads.
 
+import { hasFunnelRestCredentials } from "./cratioFunnelRest.ts";
+import { findFunnelPurchase } from "./funnelPurchase.ts";
+import { cratioCourseOption } from "./cratioCourseOption.ts";
+import { cratioHeaders } from "./cratioWebhook.ts";
 export interface AbandonSettings {
   enabled: boolean;
   waitMinutes: number;
@@ -126,6 +130,8 @@ export const ABANDONED_FOLLOW_UP = "FUNNEL VISITOR - NO PAYMENT - CALL TO HELP T
 /** The flat webhook payload. Empty values are omitted. No lead stage is sent: the CRM applies its own default. */
 export function buildAbandonedPayload(c: AbandonContext, keys: Record<string, string | null> = {}): Record<string, string> {
   const j = summariseJourney(c.events);
+  const lastAnswer = [...c.events].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)).findLast((event) => event.event_name === "dl_status_selected");
+  const licence = /^4W_(dl|ll|none)$/.exec(str(lastAnswer?.properties?.dl_status))?.[1];
   const values: Record<string, string> = {
     name: c.name,
     email: c.email,
@@ -140,7 +146,7 @@ export function buildAbandonedPayload(c: AbandonContext, keys: Record<string, st
     additionalNotes: buildAbandonedNote(c),
     nextFollowUpNotes: ABANDONED_FOLLOW_UP,
     customerLocation: c.locationLabel ?? "",
-    courseApplicable: c.courseName ?? "",
+    courseApplicable: cratioCourseOption(c.courseName, licence),
     courseTenure: c.courseLessons != null ? `${c.courseLessons} Hours` : "",
     courseFee: c.coursePrice != null ? String(Math.round(c.coursePrice)) : "",
     priceOffered: c.coursePrice != null ? String(Math.round(c.coursePrice)) : "",
@@ -191,6 +197,7 @@ export async function processAbandonedLeads(deps: AbandonDeps): Promise<AbandonS
   const { data: setting } = await client.from("app_settings").select("value").eq("key", "funnel_abandon").maybeSingle();
   const settings = readAbandonSettings(setting?.value);
   if (!settings.enabled) return { ...summary, disabled: "off" };
+  if (hasFunnelRestCredentials(deps.env)) return { ...summary, disabled: "rest_draft_delivery" };
   if (!settings.cratioEnabled) return { ...summary, disabled: "cratio_off" };
   const url = deps.env("CRATIO_DP_WEBHOOK_URL") || deps.env("CRATIO_WEBHOOK_URL") || deps.env("VITE_CRATIO_WEBHOOK_URL");
   if (!url) return { ...summary, disabled: "no_webhook" };
@@ -227,7 +234,8 @@ export async function processAbandonedLeads(deps: AbandonDeps): Promise<AbandonS
     const evs = (events ?? []) as EventRow[];
     const paidEvent = evs.some((e) => ["payment_success", "booking_confirmed", "priority_hold_paid"].includes(e.event_name));
     const { data: paidDp } = await client.from("funnel_instructor_shortages").select("id").eq("lead_id", id).eq("payment_status", "paid").limit(1);
-    if (paidEvent || (paidDp && paidDp.length > 0)) {
+    const lastLicence = evs.filter((e) => e.event_name === "dl_status_selected").at(-1);
+    if (lastLicence?.properties?.dl_status === "4W_none" || paidEvent || (paidDp && paidDp.length > 0) || await findFunnelPurchase(client, lead.phone_normalized)) {
       summary.skipped++;
       continue;
     }
@@ -275,7 +283,7 @@ export async function processAbandonedLeads(deps: AbandonDeps): Promise<AbandonS
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 8000);
-        const res = await deps.fetchFn(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(payload), signal: controller.signal });
+        const res = await deps.fetchFn(url, { method: "POST", headers: cratioHeaders(url, deps.env), body: JSON.stringify(payload), signal: controller.signal });
         clearTimeout(timer);
         status = res.status;
         ok = res.status >= 200 && res.status < 300;

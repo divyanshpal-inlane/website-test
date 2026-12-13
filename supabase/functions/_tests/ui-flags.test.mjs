@@ -77,12 +77,12 @@ test("the page also drops any scheduler note that talks about the next / followi
   assert.equal(customerSafeNotice(undefined), null);
 });
 
-test("home page search: a point outside the activation zone goes straight to 'not in your area'; the rest is unchanged", () => {
+test("home page hands off the location so the activation-zone check runs after signup", () => {
   const home = read("src/components/booking/HomepageLocationSearch.jsx");
-  assert.match(home, /checkLocationServiceability\(\{ latitude: point\.lat, longitude: point\.lng, input_source: "homepage"/);
-  assert.ok(/zone\.serviceable !== true && zone\.whiteZone !== true\)\s*\{[\s\S]{0,420}navigate\("\/book\/not-in-area"\)/.test(home), "neither serviceable nor in the zone");
-  assert.match(home, /catch \(_e\)[\s\S]{0,200}navigate\("\/book"\)|navigate\("\/book"\);\s*\},\s*\[navigate, setForm\]/, "a failed check never blocks the visitor");
-  assert.match(home, /await goToFunnel\(pickedRef\.current\)/, "the button waits for the check");
+  assert.doesNotMatch(home, /checkLocationServiceability|\/book\/not-in-area/);
+  assert.match(home, /latitude: point\.lat,[\s\S]*navigate\("\/book"\)/);
+  const entry = read("src/pages/booking/BookingFlowPage.jsx");
+  assert.match(entry, /!needsEntry && <BookingLocationSelector/);
 });
 
 test("'Change': one closed dropdown per date, opened independently", () => {
@@ -105,8 +105,6 @@ test("down payment preferences start 10 days out (configurable); the order summa
 });
 
 test("outside-zone bounce: no unchecked point is left behind for /book to re-check", () => {
-  const home = read("src/components/booking/HomepageLocationSearch.jsx");
-  assert.match(home, /setForm\(\{ latitude: null, longitude: null, areaId: null, areaName: null \}\);\s*navigate\("\/book\/not-in-area"\)/);
   const page = read("src/pages/booking/NotInActivationZonePage.jsx");
   assert.match(page, /setForm\(\{ latitude: null, longitude: null, areaId: null, areaName: null, serviceable: false, inActivationZone: false, dpOffer: null \}\);\s*navigate\("\/book"\)/);
 });
@@ -119,6 +117,6 @@ test("sign-up sheet: 'I agree to the Terms and Privacy Policy.' is required, unt
   assert.match(consent, /aria-invalid=\{Boolean\(error\)\}/);
   const gate = read("src/components/booking/FunnelEntryGate.jsx");
   assert.match(gate, /useState\(false\)/, "starts unticked");
-  assert.match(gate, /if \(!agreed\) found\.consent = "Please agree to the Terms and Privacy Policy to continue\."/);
+  assert.match(gate, /if \(!agreed\) found\.consent = "Please tick the box to continue"/);
   assert.match(gate, /<LegalConsent/);
 });

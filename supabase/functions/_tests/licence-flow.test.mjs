@@ -91,8 +91,8 @@ test("copy, notes and CRM values come from config, never hard-coded", () => {
 test("Cratio payload: source, stage, 'add services' marker, note, and the keys the webhook needs to create a lead", () => {
   const base = { name: "Asha", email: "a@b.co", phone10: "9000000001", licenceType: "LL", salesNote: LL_NOTE, additionalNote: "n", locationLabel: "HSR", course: { name: "Comprehensive", price: 10000, totalLessons: 10 }, amountPaid: 10000, paymentId: "pay_1", leadDateIso: "2026-12-01T00:00:00Z" };
   const won = buildFunnelLead({ ...base, stage: "CLOSED_WON" });
-  assert.equal(won.leadStage, "Closed Won");
-  assert.equal(won.leadSource, "Web Funnel");
+  assert.equal(won.leadStage, "CLOSED WON");
+  assert.equal(won.leadSource, "Website - Customer Web Funnel");
   assert.equal(won.addServices, "Yes");
   assert.equal(won.nextFollowUpNotes, LL_NOTE);
   for (const k of ["adName", "serviceInterest", "locality"]) assert.ok(won[k], k);
@@ -117,7 +117,7 @@ function world({ crm = "ok", licence = "LL", status = "confirmed" } = {}) {
     if (state.crm === "500") return new Response("boom", { status: 500 });
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   };
-  const deps = { client: db.client ?? db, env: () => "https://cratio.test/hook", fetchFn };
+  const deps = { client: db.client ?? db, env: (n) => (n === "CRATIO_WEBHOOK_URL" ? "https://cratio.test/hook" : undefined), fetchFn };
   return { db, calls, state, deps };
 }
 const rows = (db, t) => (db.tables ? db.tables[t] : db.dump?.(t));
@@ -132,6 +132,24 @@ test("duplicate payment webhook / replayed confirm: ONE lead, ONE task", async (
   assert.equal(rows(w.db, "funnel_sales_tasks")[0].note, LL_NOTE);
   assert.equal(rows(w.db, "funnel_outbox").length, 2);
   assert.ok(rows(w.db, "funnel_outbox").every((r) => r.status === "done"));
+});
+
+test("linked paid booking outside draft rollout sends the full funnel payload", async () => {
+  const w = world({ licence: "DL" });
+  Object.assign(rows(w.db, "funnel_leads")[0], { name: "Asha", lead_source: "funnel_entry", created_at: "2026-12-01T00:00:00Z" });
+  Object.assign(rows(w.db, "booking")[0], { installment_mode: "full", course_name: "Mini Course - Flyover", course_price: 2000, latitude: 12.91, longitude: 77.64 });
+  await runAfterBookingPaid(w.deps, "b1");
+  assert.equal(w.calls.length, 1);
+  const lead = w.calls[0];
+  assert.equal(lead.leadStage, "CLOSED WON");
+  assert.equal(lead.fourWheelerDl, "yes");
+  assert.equal(lead.twoWheelerDl, undefined);
+  assert.equal(lead.serviceType, "4W learning");
+  assert.equal(lead.latitude, "12.91");
+  assert.equal(lead.longitude, "77.64");
+  assert.match(lead.customerPath, /Funnel entry/);
+  assert.equal(lead.dropOffStage, "Not dropped off: CLOSED WON");
+  assert.equal(rows(w.db, "funnel_sales_tasks").length, 1);
 });
 
 test("DL booking gets the DL note on its task", async () => {
@@ -215,11 +233,11 @@ test("own LL: one Cratio lead (Closed Won, classes) and one sales-call task, onc
   await runAfterBookingPaid(w.deps, "b1");
   assert.equal(w.calls.length, 1, "Cratio hit once");
   const lead = w.calls[0];
-  assert.equal(lead.leadStage, "Closed Won");
+  assert.equal(lead.leadStage, "CLOSED WON");
   assert.equal(lead.addServices, "Yes");
   assert.match(lead.additionalNotes, /own Learner's Licence/);
   assert.match(lead.nextFollowUpNotes, /bring their own Learner's Licence/);
-  assert.ok(!lead.fourWheelerDl, "not a DL holder");
+  assert.equal(lead.fourWheelerDl, "no", "not a DL holder");
   const tasks = rows(w.db, "funnel_sales_tasks");
   assert.equal(tasks.length, 1);
   assert.equal(tasks[0].licence_type, null);

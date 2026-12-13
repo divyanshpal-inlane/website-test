@@ -1,6 +1,7 @@
 import { Clock, CreditCard, Home, Lock, ShieldCheck } from "lucide-react";
 import { formatINR } from "../../services/bookingApi";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
+import { orderModules } from "../../utils/courseDisplay";
 
 /**
  * Phase 2: when `pricingLocked` is true (gated variant, no lead captured yet)
@@ -21,9 +22,9 @@ const lessonsOf = (c) => Number(c.totalLessons || c.duration || 0);
 const PILL_TONES = ["bg-lane-cyan", "bg-lane-lavender", "bg-lane-yellow", "bg-lane-magenta"];
 
 const TRUST = [
-  { icon: ShieldCheck, text: "Dual-control car on every class" },
-  { icon: Home, text: "Pickup & drop from your door" },
-  { icon: CreditCard, text: "Govt.-licensed driving school" },
+  { icon: ShieldCheck, text: "Dual-control car, every lesson" },
+  { icon: Home, text: "Pickup from your door" },
+  { icon: CreditCard, text: "Govt-licensed driving school" },
 ];
 
 export default function CourseSelector({ courses, courseId, onChange, pricingLocked = false, onViewPrice }) {
@@ -51,7 +52,8 @@ export default function CourseSelector({ courses, courseId, onChange, pricingLoc
       ? courses.find((c) => c.isRecommended) ||
         courses.reduce((best, c) => (lessonsOf(c) > lessonsOf(best) ? c : best), courses[0])
       : courses[0] || null;
-  const modules = featured ? courses.filter((c) => c !== featured) : [];
+  // The Demo Lesson right below the featured course, then the modules from the shortest to the longest.
+  const modules = featured ? orderModules(courses.filter((c) => c !== featured)) : [];
 
   const priceBlock = (course, big) =>
     pricingLocked ? (
@@ -97,7 +99,7 @@ export default function CourseSelector({ courses, courseId, onChange, pricingLoc
       )}
 
       {courses.length === 0 ? (
-        <p className="lane-note">No plans are available right now. Please check back later.</p>
+        <p className="lane-note">No courses are available right now. Please check back later.</p>
       ) : (
         <>
           {/* Featured course */}
@@ -117,11 +119,9 @@ export default function CourseSelector({ courses, courseId, onChange, pricingLoc
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      {featured.isRecommended && (
-                        <span className="inline-flex items-center rounded-full border-[1.2px] border-lane-ink bg-lane-lime px-3 py-1 text-[12px] font-semibold">
-                          Recommended
-                        </span>
-                      )}
+                      <span className="inline-flex items-center rounded-full border-[1.2px] border-lane-ink bg-lane-lime px-3 py-1 text-[12px] font-semibold uppercase tracking-wide" data-testid="course-most-popular">
+                        Most popular
+                      </span>
                       <h3 className="mt-3 break-words text-[22px] font-extrabold leading-[1.15] tracking-[-0.33px] text-lane-ink [overflow-wrap:anywhere] sm:text-[32px]">
                         {String(featured.name).split("/").join("/​")}
                       </h3>
@@ -136,7 +136,7 @@ export default function CourseSelector({ courses, courseId, onChange, pricingLoc
                         {featured.duration} hours
                       </span>
                     ) : null}
-                    {featured.totalLessons ? <span className="lane-chip">{featured.totalLessons} classes</span> : null}
+                    {featured.totalLessons ? <span className="lane-chip">{featured.totalLessons} lessons</span> : null}
                   </div>
 
                   {featured.description ? (
@@ -155,7 +155,7 @@ export default function CourseSelector({ courses, courseId, onChange, pricingLoc
           {modules.length > 0 && (
             <div>
               <h2 className="lane-h2">Short skill modules</h2>
-              <p className="lane-body mt-1">Stuck on one thing? Fix just that.</p>
+              <p className="lane-body mt-1">Already driving? Fix just the one thing that scares you.</p>
               <div className="mt-4 grid grid-cols-2 gap-2.5 sm:gap-4">
                 {modules.map((course, i) => {
                   const active = courseId === course.id;
@@ -184,7 +184,7 @@ export default function CourseSelector({ courses, courseId, onChange, pricingLoc
                           </span>
                         ) : null}
                         {course.totalLessons ? (
-                          <span className="text-[12px] text-lane-grey">{course.totalLessons} lessons</span>
+                          <span className="text-[12px] text-lane-grey">{course.totalLessons} {Number(course.totalLessons) === 1 ? "lesson" : "lessons"}</span>
                         ) : null}
                       </div>
                       {course.description ? <p className="lane-meta mt-2 line-clamp-3 max-sm:text-[12px] max-sm:leading-[1.35]">{course.description}</p> : null}

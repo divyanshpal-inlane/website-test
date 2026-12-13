@@ -5,11 +5,22 @@
 //
 //   action = list    -> every booking with at least one tentative Schedule row,
 //                       joined with the learner + course + instructor + amounts.
-//                       Bookings whose learner has an OPEN licence-resubmission
+//       Bookings whose learner has an OPEN licence-resubmission
 //                       request (see `reject`) are hidden — the card must vanish
 //                       until the learner re-uploads, then it returns.
+//                       Down-payment (DP) customers have NO booking and no
+//                       lessons (the website takes the part payment when no
+//                       instructor can be assigned), so their enrollment is
+//                       listed here as a card with `slots: []` and
+//                       `enrollmentId` set: same document check, same Approve
+//                       step as a paid booking. approve/reject then act on the
+//                       enrollment instead of a booking.
 //   action = approve {bookingId} -> review_booking_slots('approve')   tentative->booked
 //                       Also clears any open licence-resubmission request.
+//   action = approve {enrollmentId} -> DP card: records Ops approval
+//                       (enrollment.funnel_review_approved_at). The learner's
+//                       pending 'new' scheduling request stays, so Ops then
+//                       schedules them in New Schedules.
 //   action = reject  {bookingId, reason} -> NO cancellation. The lessons stay
 //                       'tentative' (a booking-level reject cannot approve a
 //                       request, so it simply remains in the review queue) and the
@@ -77,6 +88,27 @@ const SUPPORT = {
 };
 
 // Type definitions for the list query result
+/** A down-payment customer's card: an enrollment with no booking or lessons. */
+interface DownPaymentRequest {
+  bookingId: string;
+  enrollmentId: string;
+  kind: "down_payment";
+  caseType: string;
+  totalAmount: number | null;
+  installment1Amount: number | null;
+  createdAt: string;
+  learner: {
+    id: string;
+    name: string | null;
+    phone: string | null;
+    email: string | null;
+    hasADL: boolean | null;
+    licenceType: string | null;
+  } | null;
+  course: { id: string; name: string | null } | null;
+  slots: never[];
+}
+
 interface ListBookingRow {
   id: string;
   case_type: string;
@@ -407,6 +439,7 @@ serve(async (req) => {
     let body: {
       action?: string;
       bookingId?: string;
+      enrollmentId?: string;
       learnerId?: string;
       reason?: string;
     };
@@ -505,7 +538,7 @@ serve(async (req) => {
         }
       }
 
-      const requests = allRows
+      const bookingRequests = allRows
         .filter((b) => !awaitingResubmission.has(requestKey(b.learner_id, b.course_id)))
         .map((b) => {
         // `Learner` is embedded as a to-one object (PostgREST many-to-one);
@@ -552,7 +585,129 @@ serve(async (req) => {
         };
       });
 
-      console.log("review-booking: list", { count: requests.length });
+      // Down-payment customers: no booking, no tentative lesson, so nothing in
+      // the list above can ever show them and their documents went unchecked.
+      // List their enrollment instead (payment_plan='staged' = the part-payment
+      // plan), with `slots: []`. Hidden once Ops approved, or while the learner
+      // owes a resubmission.
+      let dpRequests: DownPaymentRequest[] = [];
+      try {
+        // The part-payment receipts are the source of truth: they cover both a
+        // new learner and one adopted onto an existing unpaid enrollment.
+        const { data: receipts, error: receiptError } = await client
+          .from("funnel_dp_payments")
+          .select("enrollment_id")
+          .eq("status", "captured")
+          .not("enrollment_id", "is", null)
+          .order("created_at", { ascending: false })
+          .limit(200);
+        if (receiptError) throw receiptError;
+        const enrollmentIds = [
+          ...new Set(
+            (receipts ?? [])
+              .map((r) => (r as { enrollment_id: string | null }).enrollment_id)
+              .filter((v): v is string => typeof v === "string" && v.length > 0),
+          ),
+        ];
+        const { data: dpRows, error: dpError } = enrollmentIds.length === 0
+          ? { data: [], error: null }
+          : await client
+            .from("enrollment")
+            .select(
+              "id, learner_id, course_id, amount, amount_paid, progress, created_at, Learner!inner(id, name, phone, email, has_a_DL)",
+            )
+            .in("id", enrollmentIds)
+            .in("status", ["active", "pending"])
+            .is("funnel_review_approved_at", null)
+            .is("licence_resubmission_requested_at", null)
+            .order("created_at", { ascending: false });
+        if (dpError) throw dpError;
+
+        const rows = (dpRows ?? []) as Array<{
+          id: string;
+          learner_id: string;
+          course_id: string | null;
+          amount: number | null;
+          amount_paid: number | null;
+          progress: Record<string, unknown> | null;
+          created_at: string;
+          Learner: Parameters<typeof toOneRow>[0];
+        }>;
+        const courseIds = [
+          ...new Set(
+            rows
+              .map((r) => r.course_id)
+              .filter((v): v is string => typeof v === "string" && v.length > 0),
+          ),
+        ];
+        const courses = new Map<string, { id: string; name: string | null }>();
+        if (courseIds.length > 0) {
+          const { data: courseRows, error: courseError } = await client
+            .from("Courses")
+            .select("id, name")
+            .in("id", courseIds);
+          if (courseError) throw courseError;
+          for (const c of courseRows ?? []) courses.set(c.id, c);
+        }
+
+        dpRequests = rows
+          .map((r) => {
+            const learner = toOneRow(r.Learner) as
+              | {
+                id: string;
+                name: string | null;
+                phone: string | null;
+                email: string | null;
+                has_a_DL: boolean | null;
+              }
+              | null;
+            const licenceType =
+              typeof r.progress?.licence_type === "string"
+                ? (r.progress.licence_type as string)
+                : null;
+            return {
+              bookingId: "",
+              enrollmentId: r.id,
+              kind: "down_payment" as const,
+              caseType: "down_payment",
+              totalAmount: r.amount,
+              installment1Amount: r.amount_paid,
+              createdAt: r.created_at,
+              learner: learner
+                ? {
+                  id: learner.id,
+                  name: learner.name ?? null,
+                  phone: learner.phone ?? null,
+                  email: learner.email ?? null,
+                  hasADL: learner.has_a_DL ?? null,
+                  licenceType,
+                }
+                : null,
+              course: r.course_id && courses.has(r.course_id)
+                ? courses.get(r.course_id) ?? null
+                : null,
+              slots: [],
+            };
+          })
+          .filter((r) => r.learner !== null);
+      } catch (dpError) {
+        // `funnel_review_approved_at` is additive DDL that may not be applied
+        // yet. Degrade to the old behaviour (bookings only) instead of failing
+        // the whole review queue.
+        console.error(
+          "review-booking: down-payment cards unavailable (list of bookings only)",
+          { error: dpError instanceof Error ? dpError.message : dpError },
+        );
+      }
+
+      const requests = [...dpRequests, ...bookingRequests].sort((x, y) =>
+        String(y.createdAt).localeCompare(String(x.createdAt))
+      );
+
+      console.log("review-booking: list", {
+        count: requests.length,
+        downPayment: dpRequests.length,
+      });
       return jsonResponse({ ok: true, requests });
     }
 
@@ -694,11 +849,6 @@ serve(async (req) => {
       return jsonResponse({ ok: true, action: "release", released: cancelled });
     }
 
-    // approve / reject — a valid booking id is required.
-    if (!body.bookingId || !UUID_RE.test(body.bookingId)) {
-      throw new BookingError(422, "validation_error", "A valid booking id is required.");
-    }
-
     // Reject requires an ops reason — it is emailed to the learner so they know
     // what to resubmit. Validate it before touching any state.
     const rejectReason =
@@ -709,6 +859,96 @@ serve(async (req) => {
         "validation_error",
         "A rejection reason is required.",
       );
+    }
+
+    // Down-payment card: no booking and no lessons exist, so the decision is
+    // recorded on the enrollment. Approve = documents verified (the learner's
+    // pending 'new' request stays for Ops to schedule); reject = ask for a
+    // resubmission, which hides the card and opens the learner's upload window.
+    if (body.enrollmentId) {
+      if (!UUID_RE.test(body.enrollmentId)) {
+        throw new BookingError(422, "validation_error", "Invalid enrollment id.");
+      }
+      if (action !== "approve" && action !== "reject") {
+        throw new BookingError(
+          422,
+          "validation_error",
+          "Only approve or reject act on an enrollment.",
+        );
+      }
+      const { data: enrollmentRow, error: enrollmentError } = await client
+        .from("enrollment")
+        .select("id, learner_id, Learner!inner(id, name, email)")
+        .eq("id", body.enrollmentId)
+        .maybeSingle();
+      if (enrollmentError) throw enrollmentError;
+      if (!enrollmentRow) {
+        throw new BookingError(404, "enrollment_not_found", "Enrollment not found.");
+      }
+      const dpLearner = toOneRow(
+        (enrollmentRow as { Learner?: Parameters<typeof toOneRow>[0] }).Learner,
+      ) as { id?: string; name?: string | null; email?: string | null } | null;
+
+      if (action === "approve") {
+        const { error: approveError } = await client
+          .from("enrollment")
+          .update({ funnel_review_approved_at: new Date().toISOString() })
+          .eq("id", body.enrollmentId);
+        if (approveError) throw approveError;
+        console.log("review-booking: down-payment approved", {
+          enrollmentId: body.enrollmentId,
+        });
+        return jsonResponse({
+          ok: true,
+          action: "approve",
+          flipped: 0,
+          enrollment: { id: body.enrollmentId },
+        });
+      }
+
+      const now = new Date().toISOString();
+      const { error: resubmitError } = await client
+        .from("enrollment")
+        .update({
+          licence_resubmission_requested_at: now,
+          licence_resubmission_reason: rejectReason,
+        })
+        .eq("id", body.enrollmentId);
+      if (resubmitError) throw resubmitError;
+
+      let sent = false;
+      const dpEmail = dpLearner?.email;
+      if (typeof dpEmail === "string" && dpEmail.trim()) {
+        try {
+          sent = await sendRejectEmail(
+            dpEmail.trim(),
+            typeof dpLearner?.name === "string" ? dpLearner.name : "",
+            rejectReason,
+          );
+        } catch (emailError) {
+          console.error("review-booking: down-payment reject email failed", {
+            enrollmentId: body.enrollmentId,
+            error: emailError instanceof Error ? emailError.message : emailError,
+          });
+        }
+      }
+      console.log("review-booking: down-payment resubmission requested", {
+        enrollmentId: body.enrollmentId,
+        sent,
+      });
+      return jsonResponse({
+        ok: true,
+        action: "reject",
+        flipped: 0,
+        emailSent: sent,
+        resubmissionRequested: true,
+        enrollment: { id: body.enrollmentId },
+      });
+    }
+
+    // approve / reject — a valid booking id is required.
+    if (!body.bookingId || !UUID_RE.test(body.bookingId)) {
+      throw new BookingError(422, "validation_error", "A valid booking id is required.");
     }
 
     // Both actions need the booking + learner (reject for the email; approve to

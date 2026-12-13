@@ -90,6 +90,8 @@ export const LIFECYCLE_EVENTS = [
   // Service selection (Classes only / Classes + RTO / RTO only) and the RTO ticks on page 2.
   "service_selected",
   "rto_services_changed",
+  "licence_answers_selected",
+  "callback_preference_saved",
   // Journey analytics: a class start date picked, the time preference changed, a step back, and leaving the journey.
   "start_date_selected",
   "time_preference_changed",
@@ -97,6 +99,8 @@ export const LIFECYCLE_EVENTS = [
   "journey_exited",
   // The schedule step could not offer a schedule (scenario: none = no slot at all, slots_no_date = none from the chosen start date).
   "availability_problem",
+  // A visitor outside our area asked to be told when we start there (property: city).
+  "waitlist_joined",
 ] as const;
 
 export type LifecycleEventName = (typeof LIFECYCLE_EVENTS)[number];
@@ -215,7 +219,7 @@ export const COMMON_PROPERTY_KEYS: readonly string[] = [
 export const EVENT_PROPERTY_KEYS: Record<FunnelEventName, readonly string[]> = {
   home_viewed: ["page_type"],
   // Area id / name / locality only — NEVER the raw input string, NEVER lat/lng.
-  location_entered: ["area_id", "area_name", "locality", "serviceable", "input_source"],
+  location_entered: ["area_id", "area_name", "locality", "serviceable", "activation_zone", "input_source"],
   dl_status_selected: ["dl_status"],
   course_list_viewed: ["course_count", "course_ids", "dl_status"],
   price_unlock_attempted: ["course_id", "course_code"],
@@ -258,7 +262,7 @@ export const EVENT_PROPERTY_KEYS: Record<FunnelEventName, readonly string[]> = {
   // log and the booking row can be joined without a translation table.
   payment_option_selected: ["installment_mode", "amount"],
   payment_initiated: ["installment_mode", "amount", "gateway"],
-  payment_success: ["installment_mode", "amount", "gateway", "payment_id"],
+  payment_success: ["installment_mode", "amount", "gateway", "payment_id", "booking_id"],
   payment_failed: ["installment_mode", "amount", "gateway", "error_code", "reason"],
   booking_confirmed: ["course_id", "course_code", "amount", "scheduled_count", "booking_id"],
   // F6 — exactly the payload `supplyGapEventProperties()` emits (12 keys, which
@@ -295,12 +299,15 @@ export const EVENT_PROPERTY_KEYS: Record<FunnelEventName, readonly string[]> = {
   priority_hold_offer_viewed: ["course_id", "amount"],
   service_selected: ["service"],
   rto_services_changed: ["service", "rto_count", "mandatory_count", "total"],
+  licence_answers_selected: ["has_2w_licence", "same_state"],
+  callback_preference_saved: ["reason", "preferred_time"],
   // `page_key` is the journey step the customer was on (a stable name, never the raw path).
   start_date_selected: ["page_key", "days_from_today"],
   time_preference_changed: ["page_key", "slot_count", "flexible"],
   journey_back_clicked: ["page_key", "target_page_key"],
   journey_exited: ["page_key"],
   availability_problem: ["page_key", "scenario"],
+  waitlist_joined: ["city", "area"],
 };
 
 /**

@@ -38,7 +38,13 @@ async function parseError(error) {
 
 async function invoke(name, body) {
   const { data, error } = await supabase.functions.invoke(name, { body });
-  if (error) throw await parseError(error);
+  if (error) {
+    const issue = await parseError(error);
+    if (issue.code === "purchase_complete" && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("funnel-purchase-complete", { detail: issue.message }));
+    }
+    throw issue;
+  }
   if (data && data.success === false) {
     throw new BookingApiError(data.error || "Request failed", {
       code: "request_failed",
@@ -53,6 +59,10 @@ async function invoke(name, body) {
  * shown. The browser only states which session it is and presents any unlock
  * proof it holds. It never sends a variant or an "unlocked" flag.
  */
+export function checkFunnelPurchase() {
+  return invoke("funnel-entry-capture", withSession({ action: "purchase_status" }));
+}
+
 export function getBookingConfig() {
   const sessionId = getFunnelSessionId();
   return invoke("get-booking-config", {
@@ -289,11 +299,25 @@ export function changeBookingSlot(params) {
 }
 
 export function createRazorpayOrder(params) {
-  return invoke("create-razorpay-order", params);
+  return invoke("booking-razorpay-order", withSession(params));
 }
 
 export function verifyRazorpayPayment(params) {
-  return invoke("verify-razorpay-payment", params);
+  return invoke("booking-razorpay-verify", withSession(params));
+}
+
+/**
+ * Keep the lesson times of a customer who is paying (call it when payment starts, then every minute while the payment window is
+ * open). Resolves { held, expiresAt }. Rejects with code "hold_expired" when the reservation window already ended: nothing
+ * was taken, the customer must pick times again.
+ */
+export function extendBookingHold(bookingId) {
+  return invoke("booking-hold", withSession({ bookingId, action: "extend" }));
+}
+
+/** Read-only: is the hold of this booking still alive, and until when? */
+export function getBookingHoldStatus(bookingId) {
+  return invoke("booking-hold", withSession({ bookingId, action: "status" }));
 }
 
 export function approveBookingPayment(bookingId) {

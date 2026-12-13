@@ -1,0 +1,106 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildDraft, decide } from "../_shared/leadDraft.ts";
+import { createFunnelRestClient, funnelRestRecord, CUSTOMER_FUNNEL_SOURCE } from "../_shared/cratioFunnelRest.ts";
+import { sendReadyDrafts } from "../_shared/cratioSender.ts";
+import { syncLead } from "../_shared/leadDraftStore.ts";
+import { readSyncSettings } from "../_shared/leadDraft.ts";
+import { createFakeFunnelDb } from "./support/fakeFunnelDb.mjs";
+
+const at = (minute) => new Date(Date.UTC(2026, 11, 11, 0, minute));
+const iso = (minute) => at(minute).toISOString();
+const entry = { id: "lead1", name: "Test customer", phone10: "9000099001", lead_source: "funnel_entry", created_at: iso(0), last_activity_at: iso(12) };
+const callback = [{ reason: "2w_other_state", preferred_time: "evening", created_at: iso(2), updated_at: iso(3) }];
+const booking = (licence) => [{ id: "b1", status: "confirmed", qualification: { licences: { "4W": { status: licence } } }, course_name: "Beginner", total_amount: 10000, paid_at: iso(10) }];
+const deposit = (licence) => [{ id: "d1", payment_status: "paid", licence_type: licence === "none" ? null : licence.toUpperCase(), service: licence === "none" ? "CLASSES_AND_RTO" : "CLASSES_ONLY", dp_amount: 1000, course_name: "Beginner", course_price: 10000, paid_at: iso(10) }];
+const evt = (name, minute, properties) => ({ event_name: name, occurred_at: iso(minute), properties });
+const make = (overrides = {}) => ({ lead: entry, events: [evt("page_viewed", 1, { page_key: "booking_schedule" })], bookings: [], shortages: [], callbacks: [], ...overrides });
+
+for (const [label, overrides, expected] of [
+  ["callback and exit", { callbacks: callback }, "CALL BACK"],
+  ["callback followed by full payment", { callbacks: callback, bookings: booking("dl") }, "CLOSED WON"],
+  ["callback followed by classes deposit", { callbacks: callback, shortages: deposit("dl") }, "DP Paid - Classes"],
+  ["4W DL schedule and course payment", { bookings: booking("dl") }, "CLOSED WON"],
+  ["4W LL schedule and course payment", { bookings: booking("ll") }, "CLOSED WON"],
+  ["unavailable schedule and deposit", { shortages: deposit("ll") }, "DP Paid - Classes"],
+  ["No Licence callback", { callbacks: callback, events: [evt("dl_status_selected", 1, { dl_status: "4W_none" })] }, "CALL BACK"],
+  ["No Licence full payment", { bookings: booking("none") }, "CLOSED WON"],
+  ["No Licence LL/DL deposit", { shortages: deposit("none") }, "DP Paid - LL/DL"],
+  ["first installment with no configured stage", { bookings: [{ ...booking("dl")[0], installment_mode: "first_half", installment1_amount: 5000 }] }, undefined],
+  ["failed payment", { events: [evt("payment_failed", 2, {})] }, undefined],
+]) {
+  test(label, () => {
+    const source = make(overrides);
+    const draft = buildDraft(source);
+    const { endReason } = decide(source, draft, { waitMinutes: 60 }, at(13));
+    const lead = funnelRestRecord(draft, endReason);
+    assert.equal(lead["Lead Stage"], expected);
+    assert.equal(lead["Lead Source"], CUSTOMER_FUNNEL_SOURCE);
+    if (overrides.callbacks) assert.match(lead["Customer Path"], /Callback requested[\s\S]+Callback time selected/);
+  });
+}
+
+test("drop-off waits for inactivity, clears on payment, and retains the earlier steps", async () => {
+  const lead = { ...entry, phone_normalized: entry.phone10 };
+  const db = createFakeFunnelDb({ funnel_leads: [lead], Learner: [{ id: "l1", phone: entry.phone10 }],
+    lead_events: [{ ...evt("page_viewed", 12, { page_key: "booking_review" }), lead_id: lead.id }] });
+  const settings = readSyncSettings({ mode: "shadow", enabled_from: iso(0), wait_minutes: 60 });
+  await syncLead(db.client, lead, settings, at(25));
+  assert.equal(db.tables.funnel_lead_drafts[0].draft.tracking.dropOff, null);
+  await syncLead(db.client, lead, settings, at(75));
+  assert.match(db.tables.funnel_lead_drafts[0].draft.tracking.dropOff, /booking_review/);
+  db.tables.booking.push({ ...booking("ll")[0], learner_id: "l1", created_at: iso(80), updated_at: iso(90), paid_at: iso(90) });
+  await syncLead(db.client, lead, settings, at(91));
+  const row = db.tables.funnel_lead_drafts[0];
+  const record = funnelRestRecord(row.draft, row.end_reason);
+  assert.equal(record["Drop Off Stage"], null);
+  assert.equal(record["Lead Stage"], "CLOSED WON");
+  assert.match(record["Customer Path"], /booking_review[\s\S]+Booking payment completed/);
+});
+
+test("cron delivers a scoped No Licence draft by REST once and never falls back to a webhook", async () => {
+  const source = make({ shortages: deposit("none") });
+  const draft = buildDraft(source);
+  const db = createFakeFunnelDb({
+    app_settings: [{ key: "cratio_lead_sync", value: { send: { enabled: true, cases: ["none"], phone_prefixes: ["9000099"] } } }],
+    funnel_lead_drafts: [{ phone10: draft.phone10, state: "ready", end_reason: "dp_paid", draft }],
+  });
+  const fields = [];
+  const deps = { client: db.client, restOnly: true, now: () => at(20), env: () => undefined, fetchFn: async () => assert.fail("missing credentials must not make an API request") };
+  assert.equal((await sendReadyDrafts(deps)).sent, 0);
+  deps.env = (name) => ({ CRATIO_REST_BASE_URL: "https://crm.example", CRATIO_REST_API_KEY: "test-key" })[name];
+  deps.fetchFn = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (body.displayfields) return Response.json({ data: [] });
+    fields.push(body);
+    return Response.json({ "Form ID": "form-2", action: "created" }, { status: 201 });
+  };
+  assert.equal((await sendReadyDrafts(deps)).sent, 1);
+  assert.equal((await sendReadyDrafts(deps)).sent, 0);
+  assert.equal(fields.length, 1);
+  assert.equal(fields[0]["Lead Stage"], "DP Paid - LL/DL");
+});
+
+test("REST creates once, updates the same ID, and preserves the paid stage on retry", async () => {
+  let existing;
+  const writes = [];
+  const send = createFunnelRestClient("https://crm.example", "test-key", async (_url, request) => {
+    const body = JSON.parse(request.body);
+    if (body.displayfields) {
+      const matches = existing && body.filters.every(({ field, value }) => existing[field] === value);
+      return Response.json({ data: matches ? [existing] : [] });
+    }
+    writes.push(body);
+    existing = { ...existing, ...body, "Form ID": "form-1" };
+    return Response.json({ "Form ID": "form-1", action: body["Form ID"] ? "updated" : "created" }, { status: body["Form ID"] ? 200 : 201 });
+  });
+  const enquiry = funnelRestRecord(buildDraft(make({ callbacks: callback })), "callback_requested");
+  const paid = funnelRestRecord(buildDraft(make({ callbacks: callback, bookings: booking("dl") })), "booking_paid");
+  assert.equal((await send(enquiry)).kind, "ok");
+  assert.equal((await send(paid, "form-1")).kind, "ok");
+  assert.equal((await send(enquiry, "form-1")).kind, "ok");
+  assert.equal(writes.filter((body) => !body["Form ID"]).length, 1);
+  assert.equal(writes[1]["Lead Stage"], "CLOSED WON");
+  assert.equal(writes[2]["Lead Stage"], undefined);
+  assert.match(existing["Customer Path"], /Callback requested[\s\S]+Booking payment completed/);
+});

@@ -405,6 +405,8 @@ export interface CratioLeadInput {
   leadDateIso: string;
 }
 
+import { cratioCourseOption } from "./cratioCourseOption.ts";
+
 const yesNo = (v: boolean | null): string => (v === null ? "" : v ? "Yes" : "No");
 
 /**
@@ -433,9 +435,9 @@ export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, st
     adName: "Website Funnel - DP Paid",
     serviceInterest: i.course?.name ?? "Driving course",
     serviceType: "4W learning",
-    fourWheelerDl: yesNo(i.fourWheelerDl),
-    twoWheelerDl: yesNo(i.twoWheelerDl),
-    courseApplicable: i.course?.name ?? "",
+    fourWheelerDl: yesNo(i.fourWheelerDl).toLowerCase(),
+    twoWheelerDl: yesNo(i.twoWheelerDl).toLowerCase(),
+    courseApplicable: cratioCourseOption(i.course?.name, i.fourWheelerDl == null ? null : i.fourWheelerDl ? "dl" : "none"),
     courseTenure: i.course?.totalLessons != null ? `${i.course.totalLessons} Hours` : "",
     courseFee: price,
     priceOffered: price,

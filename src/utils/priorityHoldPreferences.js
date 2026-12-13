@@ -14,22 +14,22 @@
 export const TIME_SLOTS = ["6-9", "9-12", "12-15", "15-18", "18-21", "21-23"];
 
 export const TIME_SLOT_LABELS = {
-  "6-9": "6 AM - 9 AM",
-  "9-12": "9 AM - 12 PM",
-  "12-15": "12 PM - 3 PM",
-  "15-18": "3 PM - 6 PM",
-  "18-21": "6 PM - 9 PM",
-  "21-23": "9 PM - 11 PM",
+  "6-9": "6–9 AM",
+  "9-12": "9 AM–12 PM",
+  "12-15": "12–3 PM",
+  "15-18": "3–6 PM",
+  "18-21": "6–9 PM",
+  "21-23": "9–11 PM",
 };
 
 /** Compact labels for narrow screens (the full label is still used for accessibility and summaries). */
 export const TIME_SLOT_SHORT_LABELS = {
-  "6-9": "6-9 AM",
-  "9-12": "9 AM-12",
-  "12-15": "12-3 PM",
-  "15-18": "3-6 PM",
-  "18-21": "6-9 PM",
-  "21-23": "9-11 PM",
+  "6-9": "6–9 AM",
+  "9-12": "9 AM–12 PM",
+  "12-15": "12–3 PM",
+  "15-18": "3–6 PM",
+  "18-21": "6–9 PM",
+  "21-23": "9–11 PM",
 };
 
 /** Sunday = 0 (the learner app's convention). */

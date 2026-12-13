@@ -30,9 +30,17 @@ import CloseIcon from "@mui/icons-material/Close";
 import { ExpandLess, ExpandMore } from "@mui/icons-material";
 import { locations } from "../data/locations";
 
+// The "Learn to drive" submenu. Beginner course, Skill modules and Demo lesson are all on the courses page.
+const LEARN_ITEMS = [
+  { label: "Beginner course", to: "/courses" },
+  { label: "Skill modules", to: "/courses" },
+  { label: "Licence help", to: "/rto-services" },
+  { label: "Demo lesson", to: "/courses" },
+];
+
 const navItems = [
-  { label: "Learn To Drive", icon: "/nav/drive.svg" },
-  { label: "Buy & Sell Car", icon: "/nav/car.svg" },
+  { label: "Learn to drive", icon: "/nav/drive.svg" },
+  { label: "Buy & sell car", icon: "/nav/car.svg" },
 ];
 
 const Navbar2 = ({
@@ -227,7 +235,7 @@ const Navbar2 = ({
                     gap: 0.5,
                   }}
                 >
-                  Learn To Drive{" "}
+                  Learn to drive{" "}
                   {drivingDrawerOpen ? <ExpandLess /> : <ExpandMore />}
                 </Typography>
               }
@@ -235,48 +243,24 @@ const Navbar2 = ({
           </ListItem>
           <Collapse in={drivingDrawerOpen} timeout="auto" unmountOnExit>
             <List component="div" disablePadding>
-              <ListItem
-                button
-                component={Link}
-                to="/courses"
-                onClick={handleClose}
-              >
-                <ListItemText
-                  primary={
-                    <Typography
-                      variant="h6"
-                      sx={{
-                        fontFamily: "Bricolage Grotesque",
-                        textAlign: "center",
-                        color: "text.secondary",
-                      }}
-                    >
-                      Courses
-                    </Typography>
-                  }
-                />
-              </ListItem>
-              <ListItem
-                button
-                component={Link}
-                to="/rto-services"
-                onClick={handleClose}
-              >
-                <ListItemText
-                  primary={
-                    <Typography
-                      variant="h6"
-                      sx={{
-                        fontFamily: "Bricolage Grotesque",
-                        textAlign: "center",
-                        color: "text.secondary",
-                      }}
-                    >
-                      RTO Services
-                    </Typography>
-                  }
-                />
-              </ListItem>
+              {LEARN_ITEMS.map((item) => (
+                <ListItem key={item.label} button component={Link} to={item.to} onClick={handleClose}>
+                  <ListItemText
+                    primary={
+                      <Typography
+                        variant="h6"
+                        sx={{
+                          fontFamily: "Bricolage Grotesque",
+                          textAlign: "center",
+                          color: "text.secondary",
+                        }}
+                      >
+                        {item.label}
+                      </Typography>
+                    }
+                  />
+                </ListItem>
+              ))}
             </List>
           </Collapse>
 
@@ -301,7 +285,7 @@ const Navbar2 = ({
                     gap: 0.5,
                   }}
                 >
-                  Buy & Sell Car{" "}
+                  Buy & sell car{" "}
                   {buySellDrawerOpen ? <ExpandLess /> : <ExpandMore />}
                 </Typography>
               }
@@ -526,7 +510,7 @@ const Navbar2 = ({
               }}
             >
               {navItems.map((item) => {
-                const isBuySell = item.label === "Buy & Sell Car";
+                const isBuySell = item.label === "Buy & sell car";
                 return (
                   <Box
                     key={item.label}
@@ -621,25 +605,21 @@ const Navbar2 = ({
               PaperProps={buySellMenuProps}
               MenuListProps={{ sx: { py: 0 } }}
             >
-              <MenuItem
-                component={Link}
-                to="/courses"
-                onClick={closeLearnDrive}
-                sx={{
-                  ...buySellMenuItemSx,
-                  borderBottom: "1px solid rgba(0,0,0,0.35)",
-                }}
-              >
-                Courses
-              </MenuItem>
-              <MenuItem
-                component={Link}
-                to="/rto-services"
-                onClick={closeLearnDrive}
-                sx={buySellMenuItemSx}
-              >
-                RTO Services
-              </MenuItem>
+              {LEARN_ITEMS.map((item, i) => (
+                <MenuItem
+                  key={item.label}
+                  component={Link}
+                  to={item.to}
+                  onClick={closeLearnDrive}
+                  sx={
+                    i < LEARN_ITEMS.length - 1
+                      ? { ...buySellMenuItemSx, borderBottom: "1px solid rgba(0,0,0,0.35)" }
+                      : buySellMenuItemSx
+                  }
+                >
+                  {item.label}
+                </MenuItem>
+              ))}
             </Menu>
 
             {showRefer ? (
@@ -813,7 +793,7 @@ const Navbar2 = ({
           </Box> */}
 
           {navItems.map((item) => {
-            const isBuySell = item.label === "Buy & Sell Car";
+            const isBuySell = item.label === "Buy & sell car";
             return (
               <Box
                 key={item.label}

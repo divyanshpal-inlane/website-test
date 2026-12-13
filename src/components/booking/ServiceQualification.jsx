@@ -9,23 +9,22 @@ import SalesCallbackCard from "./SalesCallbackCard";
 const OPTIONS = [
   {
     value: "dl",
-    label: "Yes, I have DL for 4W",
-    description: "I have a four-wheeler driving licence.",
+    label: "Yes, a driving licence",
+    description: "My car DL is ready. I just need lessons.",
     Icon: IdCard,
     tone: "lane-roundel-yellow",
   },
   {
     value: "ll",
-    label: "LL for 4W",
-    description: "I have a four-wheeler learner's licence.",
+    label: "Yes, a learner's licence",
+    description: "My car LL is ready. I'm still learning.",
     Icon: FileText,
     tone: "lane-roundel-cyan",
   },
   {
     value: "none",
-    label: "No licence",
-    description:
-      "Not yet. We'll help you get one.",
+    label: "Not yet",
+    description: "No worries, we'll help you get one.",
     Icon: CarFront,
     tone: "lane-roundel-lavender",
   },
@@ -36,9 +35,9 @@ const OPTIONS = [
  * services, the Sales callback) is decided by the tree in utils/licenceJourney.js, and every price comes from the server.
  *
  *   4W licence?  DL -> classes            LL -> classes   (neither is asked about a 2W licence)
- *                No -> "Do you have a 2W LL/DL?" -> No: on to page 2 (courses + the 4W LL+DL service)
+ *                No -> "Do you have a 2W LL/DL?" -> No: Sales callback
  *                                                -> Yes -> "same state?" -> Yes: on to page 2
- *                                                                        -> No: Sales callback (the only callback)
+ *                                                                        -> No: Sales callback
  *
  * UI only: the cards follow the same pattern as the first question.
  */
@@ -82,26 +81,28 @@ export default function ServiceQualification({ form, onChange }) {
   // "Do you have a 2W LL/DL?": a 2W fact, kept apart from the 4W answer. Changing it restarts what follows it.
   const chooseTwoWheeler = (has) => {
     if (has === two.has) return;
+    void trackFunnelEvent("licence_answers_selected", { has_2w_licence: has }, { target: String(Date.now()) });
     apply({ twoWheeler: { has, sameState: null }, ...(status === "none" ? { service: null } : {}) });
   };
 
   const chooseSameState = (sameState) => {
     if (sameState === two.sameState) return;
+    void trackFunnelEvent("licence_answers_selected", { has_2w_licence: true, same_state: sameState }, { target: String(Date.now()) });
     apply({ twoWheeler: { has: true, sameState }, service: null });
   };
 
   return (
     <div className="space-y-8">
       <section data-testid="licence-4W" className="space-y-4">
-        <Header Icon={CarFront} eyebrow="Step 01 · About you" title="Do you already have a 4-wheeler licence?" />
-        <p className="lane-body max-w-2xl">Your answer helps us set up the best path for you.</p>
+        <Header Icon={CarFront} eyebrow="Question 1" title="Do you have a car licence?" />
+        <p className="lane-body max-w-2xl">Pick the one that fits. We'll only show the courses and licence help that apply to you.</p>
         <Cards label="4W licence" cols="sm:grid-cols-3" options={OPTIONS} value={status} onPick={chooseLicence} testId={(v) => `licence-4W-${v}`} />
       </section>
 
       {status === "none" && (
         <section data-testid="two-wheeler-question" className="space-y-4">
-          <Header Icon={Bike} eyebrow="Step 02 · About you" title="Do you have a 2-wheeler learner's or driving licence (2W LL/DL)?" />
-          <p className="lane-body max-w-2xl">This helps us pick the right licence services for you.</p>
+          <Header Icon={Bike} eyebrow="Question 2" title="Do you have a two-wheeler licence?" />
+          <p className="lane-body max-w-2xl">A learner's or driving licence for a bike or scooter both count.</p>
           <Cards
             label="2W licence"
             cols="sm:grid-cols-2"
@@ -109,7 +110,7 @@ export default function ServiceQualification({ form, onChange }) {
             onPick={chooseTwoWheeler}
             testId={(v) => `two-wheeler-${v ? "yes" : "no"}`}
             options={[
-              { value: true, label: "Yes", description: "I have a two-wheeler learner's or driving licence.", Icon: BadgeCheck, tone: "lane-roundel-green" },
+              { value: true, label: "Yes", description: "I have a two-wheeler LL or DL.", Icon: BadgeCheck, tone: "lane-roundel-green" },
               { value: false, label: "No", description: "I don't have either yet.", Icon: FileText, tone: "lane-roundel-lavender" },
             ]}
           />
@@ -118,7 +119,7 @@ export default function ServiceQualification({ form, onChange }) {
 
       {status === "none" && two.has === true && (
         <section data-testid="same-state-question" className="space-y-4">
-          <Header Icon={MapPin} eyebrow="Step 03 · About you" title={`Was your 2-wheeler licence issued in ${HOME_STATE_NAME}?`} />
+          <Header Icon={MapPin} eyebrow="Question 3" title="Where was your two-wheeler licence issued?" />
           <Cards
             label="Same state"
             cols="sm:grid-cols-2"
@@ -126,21 +127,24 @@ export default function ServiceQualification({ form, onChange }) {
             onPick={chooseSameState}
             testId={(v) => `same-state-${v ? "yes" : "no"}`}
             options={[
-              { value: true, label: `Yes, ${HOME_STATE_NAME}`, description: "It was issued in the same state.", Icon: BadgeCheck, tone: "lane-roundel-green" },
-              { value: false, label: "No, another state", description: "It was issued somewhere else.", Icon: MapPin, tone: "lane-roundel-yellow" },
+              { value: true, label: HOME_STATE_NAME, description: `Issued by a ${HOME_STATE_NAME} RTO.`, Icon: BadgeCheck, tone: "lane-roundel-green" },
+              { value: false, label: "Another state", description: `Issued outside ${HOME_STATE_NAME}.`, Icon: MapPin, tone: "lane-roundel-yellow" },
             ]}
           />
         </section>
       )}
 
       {status === "none" && form.service === SERVICES.CLASSES_AND_RTO && step === "ready" && (
-        <p className="lane-note" data-testid="no-licence-note">
-          The RTO needs a learner's licence before anyone can learn to drive. So we'll get your learner's licence first, and then our team will schedule your classes. Our licence team takes care of it all.
-        </p>
+        <div className="lane-note" data-testid="no-licence-note">
+          <p className="font-extrabold text-lane-ink">Your learner's licence comes first</p>
+          <p className="mt-1">
+            The RTO needs a learner's licence before you can drive on the road. We'll get yours made, then schedule your lessons. Paperwork is on us.
+          </p>
+        </div>
       )}
 
       {step === "callback" && (
-        <SalesCallbackCard key={callbackReason} reason={callbackReason} answers={callbackAnswersFor()} phone={form.customer?.phone} />
+        <SalesCallbackCard key={callbackReason} reason={callbackReason} answers={callbackAnswersFor(form)} phone={form.customer?.phone} />
       )}
     </div>
   );

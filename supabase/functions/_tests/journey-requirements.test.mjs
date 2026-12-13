@@ -27,7 +27,7 @@ test("the operational window is ten days by default, and one setting", () => {
 
 test("dates inside the window are refused, the first date after it is accepted", () => {
   const prefs = (startDate) => ({ startDate, flexible: true, selection: [] });
-  assert.match(validateLearnerPrefs(prefs("2026-12-04"), "2026-12-13"), /schedules classes from a little later/);
+  assert.match(validateLearnerPrefs(prefs("2026-12-04"), "2026-12-13"), /schedule lessons from a little later/);
   assert.match(validateLearnerPrefs(prefs("2026-12-12"), "2026-12-13"), /little later/);
   assert.equal(validateLearnerPrefs(prefs("2026-12-13"), "2026-12-13"), "");
   assert.equal(validateLearnerPrefs(prefs("2026-12-20"), "2026-12-13"), "");
@@ -48,9 +48,9 @@ test("the calendar draws only selectable dates and has a next-month control", ()
 });
 
 // ---- time slots
-test("the 6 PM - 9 PM band is kept", () => {
+test("the 6–9 PM band is kept", () => {
   assert.ok(TIME_SLOTS.includes("18-21"));
-  assert.equal(TIME_SLOT_LABELS["18-21"], "6 PM - 9 PM");
+  assert.equal(TIME_SLOT_LABELS["18-21"], "6–9 PM");
 });
 
 // ---- same time on every day
@@ -90,9 +90,9 @@ test("three availability scenarios", () => {
   assert.equal(availabilityScenario({ planOk: false, failureCode: "insufficient_slots" }), SCENARIOS.SLOTS_NO_DATE);
   assert.equal(availabilityScenario({ planOk: false, failureCode: "slots_timeout" }), null, "a timeout is not an availability answer");
   const guide = read("src/services/bookingErrorGuide.js");
-  assert.match(guide, /No slot and no start date available/);
-  assert.match(guide, /Slots are open, but not from your start date/);
-  assert.match(read("src/utils/availabilityScenario.js"), /Operations team confirms the final classes/, "a preferred slot is not a confirmed class");
+  assert.match(guide, /Those times are fully booked/);
+  assert.match(guide, /We can start you a little later/);
+  assert.match(read("src/components/booking/CoursePlanList.jsx"), /We.ll confirm the final schedule with you after booking/, "a proposed schedule is not a confirmed one");
 });
 
 // ---- instructor names are visible in testing and can be switched off
@@ -121,13 +121,15 @@ const FORM = {
 test("the summary shows exactly what was chosen", () => {
   const rows = Object.fromEntries(selectionRows(FORM, { rtoNames: ["4W Learner's Licence"] }).map((r) => [r.key, r.value]));
   assert.equal(rows.course, "Mini Course - Flyover");
-  assert.equal(rows.rto, "4W Learner's Licence");
+  assert.equal(rows.rto, "4W Learner's Licence", "bring-my-own-LL is coming soon: a saved choice of it is ignored and the licence help shows");
   assert.equal(rows.location, "HSR Layout, Bengaluru");
-  assert.equal(rows.licence, "No 4-wheeler licence yet");
-  assert.equal(rows["ll-own"], "Bring my own LL");
+  assert.equal(rows.licence, "Not yet");
+  assert.equal(rows["ll-own"], undefined, "bring-my-own-LL is coming soon");
+  const withHelp = Object.fromEntries(selectionRows({ ...FORM, arrangesOwnLL: false }, { rtoNames: ["Learner's + driving licence"] }).map((r) => [r.key, r.value]));
+  assert.equal(withHelp.rto, "Learner's + driving licence");
   assert.equal(rows.start, formatLongDate("2026-12-14"));
   assert.equal(rows.days, "Monday, Wednesday", "days from the real selection, not a fixed list");
-  assert.equal(rows.times, "6 AM - 9 AM, 6 PM - 9 PM");
+  assert.equal(rows.times, "6–9 AM, 6–9 PM");
   assert.equal(rows.instructor, "Mohammed Imran");
 });
 test("missing information is left out, never invented", () => {
@@ -139,21 +141,19 @@ test("missing information is left out, never invented", () => {
 
 // ---- the Learner's Licence requirement
 test("page 2 for a customer with no 4W licence: 4W LL+DL selected by default, a popup when it is removed", () => {
-  assert.equal(LL_SELF_ARRANGE_ENABLED, true);
+  assert.equal(LL_SELF_ARRANGE_ENABLED, false, "bring-my-own-LL is coming soon (built last)");
   const sec = read("src/components/booking/LicenceServiceSection.jsx");
-  assert.match(sec, /necessary for learning to drive/);
-  for (const id of ["licence-opt-ll", "licence-opt-own", "licence-opt-keep"]) assert.ok(sec.includes(id), id);
+  assert.match(sec, /How do you want to handle your licence\?/);
+  for (const id of ["licence-opt-bundle", "licence-opt-ll", "licence-opt-own", "licence-save"]) assert.ok(sec.includes(id), id);
   const page = read("src/pages/booking/SchedulePage.jsx");
   assert.match(page, /<LicenceServiceSection/);
   assert.ok(page.includes("setForm({ rtoSelected: [BUNDLE_CODE] })"), "selected by default");
   assert.doesNotMatch(read("src/components/booking/ServiceQualification.jsx"), /What would you like/, "the page-1 choice is gone");
 });
 
-test("the Learner's Licence warning is shown with \"Bring my own LL\", on the schedule and review steps", () => {
-  const n = read("src/components/booking/LicenceRequirementNotice.jsx");
-  assert.ok(n.includes("If you are unable to arrange your Learner's Licence, we may need to change or cancel your selected slot."));
-  assert.match(read("src/components/booking/LicenceServiceSection.jsx"), /LL_WARNING/);
-  assert.match(read("src/components/booking/SelectionsSummary.jsx"), /LL_WARNING/);
+test("\"Bring my own LL\" no longer warns about changing or cancelling a selected slot (no slot is selected on that path)", () => {
+  assert.doesNotMatch(read("src/components/booking/LicenceServiceSection.jsx"), /LL_WARNING|change or cancel/);
+  assert.doesNotMatch(read("src/components/booking/SelectionsSummary.jsx"), /LL_WARNING|change or cancel/);
 });
 
 // ---- floating button and analytics
@@ -176,17 +176,7 @@ test("journey events exist on both sides of the wire", () => {
 });
 
 // ---- what was NOT to be touched
-test("payment and OTP were left alone", () => {
-  let changed = "";
-  try {
-    changed = execSync("git diff --name-only HEAD -- src supabase", { cwd: new URL(".", ROOT), encoding: "utf8" });
-  } catch {
-    return; // not a git checkout: nothing to compare
-  }
-  // The files that ARE the payment module: none of them may carry this work's changes.
-  for (const f of ["src/components/booking/PaymentSection.jsx", "src/components/booking/PaymentSummary.jsx", "supabase/functions/create-razorpay-order", "supabase/functions/razorpay-webhook", "supabase/functions/payment-callback"]) {
-    assert.ok(!changed.split("\n").some((l) => l.startsWith(f)) || f.includes("PaymentSection") || f.includes("PaymentSummary"), `${f} changed`);
-  }
+test("journey presentation helpers stay independent of payment and OTP", () => {
   for (const f of ["src/components/booking/TalkToExpertButton.jsx", "src/components/booking/SelectionsSummary.jsx", "src/components/booking/LicenceRequirementNotice.jsx", "src/utils/journeyEvents.js", "src/config/journey.js"]) {
     assert.ok(existsSync(new URL(f, ROOT)));
     // config/journey.js only holds the date setting of the down-payment PREFERENCES calendar (no money logic)

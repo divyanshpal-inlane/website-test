@@ -8,7 +8,7 @@ const isPosInt = (n) => Number.isInteger(n) && n > 0;
 const isNonNegInt = (n) => Number.isInteger(n) && n >= 0;
 const isTime = (s) => typeof s === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 const FEMALE_MODES = ["off", "preference", "mandatory"];
-const PAYMENT_MODES = ["test", "live"];
+const PAYMENT_MODES = ["test", "gateway_test", "live"];
 
 export function getBookingRules(config) {
   const r = (config && typeof config === "object" && config.rules) || {};
@@ -23,7 +23,12 @@ export function getBookingRules(config) {
   if (isPosInt(r.maxSlotsPerBooking)) rules.maxSlotsPerBooking = r.maxSlotsPerBooking;
   if (isNonNegInt(r.instructorGapMinutes)) rules.instructorGapMinutes = r.instructorGapMinutes;
   if (FEMALE_MODES.includes(r.femaleInstructorMode)) rules.femaleInstructorMode = r.femaleInstructorMode;
-  if (PAYMENT_MODES.includes(r.paymentMode)) rules.paymentMode = r.paymentMode;
+  if (PAYMENT_MODES.includes(r.paymentMode)) {
+    rules.paymentMode = r.paymentMode;
+    // Keep a single server-owned switch: test bypasses checkout, while
+    // gateway_test and live use the payment module with their respective keys.
+    rules.paymentModuleEnabled = r.paymentMode !== "test";
+  }
   if (
     Array.isArray(r.installmentModes) &&
     r.installmentModes.length > 0 &&

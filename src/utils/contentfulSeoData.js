@@ -1,11 +1,11 @@
 import { createClient } from 'contentful'
 
-const contentfulClient = createClient({
-  space: "m7qe3du2pj2h",
-  accessToken: "9B9TTpmwujLpTufPBXwU7FKpPpmmt-lpMTtsGvmzkVE",
-})
+const accessToken = import.meta.env?.VITE_CONTENTFUL_ACCESS_TOKEN ||
+  (typeof process !== 'undefined' ? process.env.VITE_CONTENTFUL_ACCESS_TOKEN || process.env.CONTENTFUL_ACCESS_TOKEN : '')
+const contentfulClient = accessToken ? createClient({ space: "m7qe3du2pj2h", accessToken }) : null
 
 export const getContentfulSeoData = async () => {
+  if (!contentfulClient) return {}
   try {
     const seoJsonData = await contentfulClient.getEntries({
       content_type: 'seoTagTemplate',
@@ -38,13 +38,13 @@ export const getLocationSEO = (location, contentfulSeoData = {}) => {
   
   // Fallback to current logic
   return {
-    title: `Best Driving School in ${location} | Lane Driving Lessons`,
-    description: `Learn driving in ${location} with Lane. Professional instructors, flexible schedule, 10-hour comprehensive course. Book your driving lessons in ${location} today!`,
+    title: `Driving School in ${location} | Car Driving Classes | Lane`,
+    description: `Car driving classes in ${location} with home pickup, dual-control cars and patient instructors. 10-lesson course from 10,000. Book online with Lane.`,
     keywords: `driving school ${location}, driving lessons ${location}, learn driving ${location}, driving instructor ${location}`,
     ogImage: '/LANE_LOGO.svg',
     canonical: `https://inlane.in/driving-school-in/${location.toLowerCase().replace(/\s+/g, '-')}`,
-    ogTitle: `Best Driving School in ${location} | Lane Driving Lessons`,
-    ogDescription: `Learn driving in ${location} with Lane. Professional instructors, flexible schedule, 10-hour comprehensive course. Book your driving lessons in ${location} today!`,
+    ogTitle: `Driving School in ${location} | Car Driving Classes | Lane`,
+    ogDescription: `Car driving classes in ${location} with home pickup, dual-control cars and patient instructors. 10-lesson course from 10,000. Book online with Lane.`,
     ogURL: `https://inlane.in/driving-school-in/${location.toLowerCase().replace(/\s+/g, '-')}`,
     schema: {
       "@context": "https://schema.org",

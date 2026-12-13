@@ -22,13 +22,20 @@ const wholeNumber = (value, fallback) => {
 export const DP_EARLIEST_START_DAYS = wholeNumber(ENV.VITE_DP_EARLIEST_START_DAYS, 10);
 export const OPERATIONAL_WINDOW_DAYS = wholeNumber(ENV.VITE_OPERATIONAL_WINDOW_DAYS, 10);
 export const SHOW_INSTRUCTOR_NAMES = String(ENV.VITE_SHOW_INSTRUCTOR_NAMES ?? "true").toLowerCase() !== "false";
-export const LL_SELF_ARRANGE_ENABLED = String(ENV.VITE_LL_SELF_ARRANGE ?? "on").toLowerCase() !== "off";
+// "Bring my own LL": COMING SOON. It is built last, so for now the option is shown in the licence popup as "Coming soon" and cannot be
+// chosen (Ops handle it comes later). Set VITE_LL_SELF_ARRANGE=on to switch the whole path on (it is already built and tested).
+export const LL_SELF_ARRANGE_ENABLED = String(ENV.VITE_LL_SELF_ARRANGE ?? "off").toLowerCase() === "on";
 // Where "Refer & Earn" (navbar, confirmation page) goes. No referral page exists on the website yet, so by default it opens the Lane
 // app sign-in (where learners have their referral code). Override with VITE_REFER_URL once a real page exists.
 export const REFER_AND_EARN_URL = ENV.VITE_REFER_URL || "https://inlane.in/signup";
 // The Lane app, where a customer fills the onboarding form after booking (opened from the checkout page).
 export const LANE_APP_URL = ENV.VITE_LANE_APP_URL || "https://inlane.in/signup";
 export const TALK_TO_EXPERT_ENABLED = String(ENV.VITE_TALK_TO_EXPERT ?? "on").toLowerCase() !== "off";
+// The WhatsApp chat the funnel offers (confirmation pages, thank-you pages, the expert window). ONE number, here.
+export const WHATSAPP_URL = ENV.VITE_WHATSAPP_URL || "https://wa.me/916366212914";
+// The hours the expert line is staffed, said in the "Talk to an expert" window. PLACEHOLDER from the content document: confirm before
+// launch (set VITE_EXPERT_HOURS, or "" to hide the sentence).
+export const EXPERT_HOURS = ENV.VITE_EXPERT_HOURS ?? "9 AM–9 PM";
 export const EXPERT_PHONE = ENV.VITE_EXPERT_PHONE || "+916366212914";
 export const EXPERT_PHONE_LABEL = ENV.VITE_EXPERT_PHONE ? ENV.VITE_EXPERT_PHONE : "+91 63662 12914";
 

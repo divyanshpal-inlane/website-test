@@ -1,5 +1,6 @@
 import { CalendarDays, CheckCircle2 } from "lucide-react";
 import { formatINR } from "../../services/bookingApi";
+import { paymentAmounts } from "../../utils/reviewPricing";
 
 const fmtSlot = (s) =>
   `${new Date(`${s.date}T00:00:00`).toLocaleDateString("en-IN", {
@@ -20,7 +21,7 @@ export default function BookingSummary({ config, form, heldSlots }) {
   const base = course?.price || 0;
   const addonsTotal = addons.reduce((sum, a) => sum + Number(a.price || 0), 0);
   const total = base + addonsTotal;
-  const half = total / 2;
+  const split = paymentAmounts(total, "first_half");
 
   // Schedule source of truth: held (reserved) lessons first, then the plan
   // preview from the schedule step, then the legacy client-side selection.
@@ -99,13 +100,13 @@ export default function BookingSummary({ config, form, heldSlots }) {
           </div>
         ) : (
           <p className="rounded-[14px] bg-lane-inset p-3 text-lane-slate">
-            Scheduling: our team will assign your trainer and book your lessons after payment.
+            Scheduling: we'll assign your instructor and book your lessons after payment.
           </p>
         )}
 
         {form.femalePreference && (
           <p className="text-lane-slate">
-            Preferred trainer: <span className="font-semibold text-lane-ink">female instructor</span>
+            Preferred instructor: <span className="font-semibold text-lane-ink">female instructor</span>
           </p>
         )}
 
@@ -115,11 +116,11 @@ export default function BookingSummary({ config, form, heldSlots }) {
           <div className="space-y-1">
             <div className="flex justify-between">
               <span className="text-lane-slate">First installment (today)</span>
-              <span className="font-semibold tabular-nums text-lane-ink">{formatINR(Math.round(half))}</span>
+              <span className="font-semibold tabular-nums text-lane-ink">{formatINR(split?.payNow)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-lane-slate">Second installment (later)</span>
-              <span className="font-semibold tabular-nums text-lane-ink">{formatINR(total - Math.round(half))}</span>
+              <span className="font-semibold tabular-nums text-lane-ink">{formatINR(split?.dueLater)}</span>
             </div>
             <div className="flex justify-between border-t-[1.5px] border-lane-ink pt-2">
               <span className="font-bold text-lane-ink">Plan total</span>

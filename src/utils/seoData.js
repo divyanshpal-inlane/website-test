@@ -1,11 +1,11 @@
 export const seoData = {
   '/': {
-    title: 'Learn Driving in Just 10 Days | Lane Driving School',    
-    description: "Drive confidently with Lane's proven curriculum and expert instructors. Flexible schedules, personalized attention, and excellent results await",
+    title: 'Car Driving School in Bangalore | Lessons from 399 | Lane',
+    description: "Learn to drive in Bengaluru with Lane, a govt-licensed driving school. 10-lesson course, dual-control cars, home pickup and licence help. Book online.",
     keywords: 'driving school, learn driving, driving lessons, driving instructor, get license, driving course',
     ogImage: '/LANE_LOGO.svg',
     canonical: 'https://inlane.in/',
-    ogTitle: 'Learn Driving in Just 10 Days | Lane Driving School'
+    ogTitle: 'Car Driving School in Bangalore | Lessons from 399 | Lane'
   },
   '/about-us': {
     title: 'About Lane - Empowering Next Generation Drivers | Our Story',
@@ -50,12 +50,12 @@ export const seoData = {
 }
 
 export const getLocationSEO = (location) => ({
-  title: `Best Driving School in ${location} | Lane Driving Lessons`,
-  description: `Learn driving in ${location} with Lane. Professional instructors, flexible schedule, 10-hour comprehensive course. Book your driving lessons in ${location} today!`,
+  title: `Driving School in ${location} | Car Driving Classes | Lane`,
+  description: `Car driving classes in ${location} with home pickup, dual-control cars and patient instructors. 10-lesson course from 10,000. Book online with Lane.`,
   keywords: `driving school ${location}, driving lessons ${location}, learn driving ${location}, driving instructor ${location}`,
   ogImage: '/LANE_LOGO.svg',
   canonical: `https://inlane.in/driving-school-in/${location.toLowerCase().replace(/\s+/g, '-')}`,
-  ogTitle: `Best Driving School in ${location} | Lane Driving Lessons`
+  ogTitle: `Driving School in ${location} | Car Driving Classes | Lane`
 })
 
 export const getBlogSEO = (slug, title, description) => ({

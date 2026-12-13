@@ -3,6 +3,7 @@ import { Check, Loader2, Lock } from "lucide-react";
 import { formatINR } from "../../services/bookingApi";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
 import BookingErrorNotice from "./BookingErrorNotice";
+import { paymentAmounts } from "../../utils/reviewPricing";
 
 /**
  * UI-only (Figma "How would you like to pay?"): the payment options sit on the left; on the right a sticky rail holds
@@ -14,7 +15,10 @@ import BookingErrorNotice from "./BookingErrorNotice";
  */
 export default function PaymentSection({
   totalAmount,
+  amounts = null,
+  disabled = false,
   installmentMode,
+  installmentLocked = false,
   modes,
   onInstallmentChange,
   onPay,
@@ -26,16 +30,20 @@ export default function PaymentSection({
 }) {
   const [agreed, setAgreed] = useState(false);
 
-  const payNow = installmentMode === "first_half" ? Math.round(totalAmount / 2) : totalAmount;
-  const rest = totalAmount - Math.round(totalAmount / 2);
+  const selected = amounts || paymentAmounts(totalAmount, installmentMode);
+  const half = installmentMode === "first_half" && amounts ? amounts : paymentAmounts(totalAmount, "first_half");
+  const payNow = selected?.payNow ?? 0;
+  const rest = half?.dueLater ?? 0;
   const isHalfSelected = installmentMode === "first_half";
 
   const options = (
     <section className="lane-card">
       <p className="lane-eyebrow">Payment</p>
-      <h2 className="lane-h2 mt-1">How would you like to pay?</h2>
+      <h2 className="lane-h2 mt-1">How do you want to pay?</h2>
       <p className="lane-body mt-1">
-        {modes.includes("first_half") ? "You can pay the full amount now, or 50% today and the rest later." : "Pay the full amount now to confirm your classes."}
+        {installmentLocked
+          ? "Your payment plan is saved for this booking. You can retry payment with this plan. Contact our team if you need to change it."
+          : "Choose an available payment option before confirming your booking."}
       </p>
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -46,7 +54,7 @@ export default function PaymentSection({
             <button
               key={mode}
               type="button"
-              disabled={paying}
+              disabled={paying || installmentLocked}
               aria-pressed={active}
               onClick={() => {
                 onInstallmentChange(mode);
@@ -58,7 +66,7 @@ export default function PaymentSection({
                   "payment_option_selected",
                   {
                     installment_mode: mode,
-                    amount: isHalf ? Math.round(totalAmount / 2) : totalAmount,
+                    amount: isHalf ? half?.payNow : totalAmount,
                   },
                   { target: mode },
                 );
@@ -67,7 +75,7 @@ export default function PaymentSection({
                 active
                   ? "border-lane-green bg-lane-palelime shadow-sticker"
                   : "border-lane-ink bg-white shadow-sticker-sm hover:-translate-y-0.5 hover:shadow-sticker"
-              } ${paying ? "cursor-not-allowed opacity-70" : ""}`}
+              } ${paying || installmentLocked ? "cursor-not-allowed opacity-70" : ""}`}
             >
               <div className="flex items-center gap-2.5">
                 <span
@@ -78,28 +86,21 @@ export default function PaymentSection({
                 >
                   {active ? <Check className="h-3 w-3 text-lane-ink" strokeWidth={3} /> : null}
                 </span>
-                <p className="text-[16px] font-extrabold text-lane-ink">{isHalf ? "50 / 50" : "Pay in full"}</p>
+                <p className="text-[16px] font-extrabold text-lane-ink">{isHalf ? "Pay half now" : "Pay in full"}</p>
               </div>
               <p className="mt-3 text-[26px] font-extrabold leading-none tabular-nums text-lane-ink">
-                {formatINR(isHalf ? Math.round(totalAmount / 2) : totalAmount)}
+                {formatINR(isHalf ? half?.payNow : totalAmount)}
                 <span className="ml-1.5 text-[13px] font-normal text-lane-grey">today</span>
               </p>
               <p className="lane-meta mt-2">
-                {isHalf ? `The other ${formatINR(rest)} after your first class.` : "Nothing more to pay later."}
+                {isHalf ? `${formatINR(rest)} after your first lesson.` : "Nothing more to pay later."}
               </p>
             </button>
           );
         })}
       </div>
 
-      <p className="mt-4 flex flex-wrap items-center gap-2 text-[12px] text-lane-grey">
-        Secure payment with
-        {["UPI", "Cards", "Netbanking"].map((m) => (
-          <span key={m} className="rounded-full border-[1.2px] border-lane-ink bg-white px-2.5 py-0.5 text-[12px] font-semibold text-lane-ink">
-            {m}
-          </span>
-        ))}
-      </p>
+      <p className="mt-4 text-[12px] text-lane-grey">Secure payment with UPI, cards or netbanking</p>
     </section>
   );
 
@@ -114,7 +115,7 @@ export default function PaymentSection({
         </div>
         {isHalfSelected ? (
           <div className="mt-2 flex items-center justify-between text-[13px] text-lane-grey">
-            <span>After your first class</span>
+            <span>After your first lesson</span>
             <span className="font-semibold tabular-nums text-lane-ink">{formatINR(rest)}</span>
           </div>
         ) : null}
@@ -149,7 +150,7 @@ export default function PaymentSection({
 
       <button
         type="button"
-        disabled={!agreed || paying}
+        disabled={!agreed || paying || disabled || !selected}
         onClick={onPay}
         className="lane-btn-primary lane-btn-lg lane-btn-block"
       >
@@ -160,10 +161,11 @@ export default function PaymentSection({
         ) : (
           <>
             <Lock className="h-4 w-4" aria-hidden="true" />
-            {payLabel || <>Pay securely</>}
+            {payLabel || <>Pay {formatINR(payNow)} securely</>}
           </>
         )}
       </button>
+      {!payLabel ? <p className="lane-meta text-center text-[12px]" data-testid="pay-note">We confirm your lessons as soon as your payment goes through.</p> : null}
 
     </>
   );

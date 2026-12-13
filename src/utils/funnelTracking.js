@@ -58,11 +58,14 @@ const CLIENT_EVENT_NAMES = new Set([
   "priority_hold_offer_viewed",
   "service_selected",
   "rto_services_changed",
+  "licence_answers_selected",
+  "callback_preference_saved",
   "start_date_selected",
   "time_preference_changed",
   "journey_back_clicked",
   "journey_exited",
   "availability_problem",
+  "waitlist_joined",
 ]);
 
 // `import.meta.env` is replaced statically by Vite. The `?? {}` keeps the

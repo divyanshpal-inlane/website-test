@@ -66,7 +66,7 @@ test("the Cratio lead draft carries the preferred time into the note for Sales",
   };
   const d = buildDraft(src);
   assert.equal(d.callback.preferredTime, "afternoon");
-  assert.match(buildNote(d, "callback_requested"), /Preferred time to call: Afternoon \(12 PM - 4 PM\)\./);
+  assert.match(buildNote(d, "callback_requested"), /Preferred time to call: Afternoon \(12–4 PM\)\./);
   assert.doesNotMatch(buildNote(buildDraft({ ...src, callbacks: [{ reason: "2w_other_state" }] }), "callback_requested"), /Preferred time/);
 });
 
@@ -76,7 +76,7 @@ test("the website: Continue stays available once the request is noted, asks for 
   assert.match(flow, /setForm\(\{ callbackNeedsTime: true \}\)/, "no time chosen: it asks instead of failing silently");
   assert.match(flow, /navigate\("\/book\/callback-thanks"/);
   const card = read("src/components/booking/SalesCallbackCard.jsx");
-  assert.match(card, /When should we call you\?/);
+  assert.match(card, /When's a good time to call\?/);
   assert.match(card, /role="radiogroup"/);
   assert.match(card, /setForm\(\{ callbackNoted: true \}\)/);
   assert.match(read("src/App.jsx"), /path: "\/book\/callback-thanks"/);

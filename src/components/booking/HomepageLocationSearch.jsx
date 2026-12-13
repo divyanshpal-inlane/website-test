@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Headset, Loader2, MapPin, Rocket } from "lucide-react";
 import { loadMapsApi, geocodeText } from "../../lib/googleMapsLoader";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
 import { useBooking } from "../../context/BookingContext";
-import { checkLocationServiceability } from "../../services/bookingApi";
 
 // Roughly the Bengaluru urban area. It only BIASES the suggestions (Bengaluru places first); it must not restrict them,
 // or outskirts such as Hoskote, Harohalli or Dobbaspet disappear, which page 1's search (no bounds) still offers.
@@ -26,7 +25,8 @@ const BENGALURU_BOUNDS = { south: 12.72, west: 77.38, north: 13.25, east: 77.85 
  */
 export default function HomepageLocationSearch() {
   const navigate = useNavigate();
-  const { setForm } = useBooking();
+  const { form, setForm } = useBooking();
+  const routeLocation = useLocation();
   const inputRef = useRef(null);
   const autoRef = useRef(null);
   const pickedRef = useRef(null); // { lat, lng, label, text } from a suggestion or the GPS button
@@ -55,10 +55,21 @@ export default function HomepageLocationSearch() {
     };
   }, []);
 
+  // Back from the sign-up window (its close button): the place they typed is still in the box, and "Start learning" opens the window again.
+  useEffect(() => {
+    if (!routeLocation.state?.keepLocation || !inputRef.current || inputRef.current.value) return;
+    const text = form.placeName || form.locationName || "";
+    if (!text) return;
+    inputRef.current.value = text;
+    if (typeof form.latitude === "number" && typeof form.longitude === "number") {
+      pickedRef.current = { lat: form.latitude, lng: form.longitude, label: form.locationName || text, text };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Hand the point to the funnel. Everything about the zone check is cleared so /book runs it fresh after sign-up.
-  // A point OUTSIDE our activation zone goes straight to the "not in your area" page: there is nothing to sign up for.
   const goToFunnel = useCallback(
-    async (point) => {
+    (point) => {
       if (point) {
         setForm({
           areaId: null,
@@ -74,18 +85,6 @@ export default function HomepageLocationSearch() {
           preferredSlots: [],
           planPreview: null,
         });
-        try {
-          const zone = await checkLocationServiceability({ latitude: point.lat, longitude: point.lng, input_source: "homepage", location_label: point.label });
-          if (zone && zone.serviceable !== true && zone.whiteZone !== true) {
-            // The point has now been checked and is outside: forget the coordinates (keep the typed place for the page). Left in the
-            // form they look like an UNCHECKED point to /book, which would check it again and bounce straight back here.
-            setForm({ latitude: null, longitude: null, areaId: null, areaName: null });
-            navigate("/book/not-in-area");
-            return;
-          }
-        } catch (_e) {
-          // The check could not be made (network): do not block the visitor, /book runs it again after sign-up.
-        }
       }
       navigate("/book");
     },
@@ -127,19 +126,14 @@ export default function HomepageLocationSearch() {
       if (busy) return;
       const text = inputRef.current?.value?.trim() || "";
       if (!text) {
-        setError("Type your area or apartment to check available slots.");
+        setError("Type your area or apartment to start.");
         return;
       }
       setError(null);
 
       // A suggestion that is still what's in the box.
       if (pickedRef.current && pickedRef.current.text === text) {
-        setBusy(true);
-        try {
-          await goToFunnel(pickedRef.current);
-        } finally {
-          setBusy(false);
-        }
+        goToFunnel(pickedRef.current);
         return;
       }
       // Maps is not available: don't block the visitor, the booking page has the map and its own search.
@@ -152,7 +146,7 @@ export default function HomepageLocationSearch() {
       try {
         const pt = await geocodeText(maps, text);
         if (pt) {
-          await goToFunnel({ lat: pt.lat, lng: pt.lng, label: text });
+          goToFunnel({ lat: pt.lat, lng: pt.lng, label: text });
         } else {
           setError(`We couldn't find "${text}". Try the area name, or pick a suggestion.`);
         }
@@ -189,7 +183,7 @@ export default function HomepageLocationSearch() {
     );
   }, []);
 
-  const placeholder = compact ? "Apartment or nearest landmark" : "Your apartment or nearest landmark";
+  const placeholder = "Your apartment or nearest landmark";
 
   return (
     <form onSubmit={submit} className="w-full" data-testid="hero-location-form" noValidate>
@@ -209,8 +203,8 @@ export default function HomepageLocationSearch() {
                 onClick={useCurrentLocation}
                 disabled={busy}
                 className="absolute left-[11px] top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full text-[#00CE84] transition hover:bg-[#00CE84]/10 disabled:opacity-50 lg:-left-[9px]"
-                aria-label="Use my current location"
-                title="Use my current location"
+                aria-label="Use my location"
+                title="Use my location"
               >
                 <MapPin className="h-5 w-5 lg:h-[18px] lg:w-[18px]" aria-hidden="true" />
               </button>
@@ -246,7 +240,7 @@ export default function HomepageLocationSearch() {
                 ) : (
                   <Rocket className="h-[18px] w-[18px] text-white" strokeWidth={2.4} aria-hidden="true" />
                 )}
-                <span className="font-['Bricolage_Grotesque'] text-[17px] font-bold text-white">Check available slots</span>
+                <span className="font-['Bricolage_Grotesque'] text-[17px] font-bold text-white">Start learning</span>
               </button>
             </div>
           </div>

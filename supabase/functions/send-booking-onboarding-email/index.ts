@@ -198,7 +198,7 @@ serve(async (req) => {
 
     const { data: booking } = await client
       .from("booking")
-      .select("id, learner_id, case_type, total_amount, installment1_amount")
+      .select("id, learner_id, case_type, total_amount, installment1_amount, onboarding_email_sent_at")
       .eq("id", body.bookingId)
       .maybeSingle();
     if (!booking) {
@@ -225,15 +225,6 @@ serve(async (req) => {
       );
     }
 
-    // Amount the learner was actually charged (first-half advance when they
-    // chose it, otherwise the full course total).
-    const amount =
-      Number(booking.installment1_amount) > 0
-        ? Number(booking.installment1_amount)
-        : Number(booking.total_amount) > 0
-          ? Number(booking.total_amount)
-          : 1000;
-
     const username = Deno.env.get("SMTP_USERNAME");
     const password = Deno.env.get("SMTP_PASSWORD");
     const from = Deno.env.get("SMTP_FROM") ?? username;
@@ -244,6 +235,30 @@ serve(async (req) => {
         "SMTP credentials are not configured.",
       );
     }
+
+    if (booking.onboarding_email_sent_at) {
+      return jsonResponse({ ok: true, sent: false, alreadySent: true, to: email });
+    }
+
+    const { data: claimedEmail } = await client
+      .from("booking")
+      .update({ onboarding_email_sent_at: new Date().toISOString() })
+      .eq("id", body.bookingId)
+      .is("onboarding_email_sent_at", null)
+      .select("id")
+      .maybeSingle();
+    if (!claimedEmail) {
+      return jsonResponse({ ok: true, sent: false, alreadySent: true, to: email });
+    }
+
+    // Amount the learner was actually charged (first-half advance when they
+    // chose it, otherwise the full course total).
+    const amount =
+      Number(booking.installment1_amount) > 0
+        ? Number(booking.installment1_amount)
+        : Number(booking.total_amount) > 0
+          ? Number(booking.total_amount)
+          : 1000;
 
     const { html, text } = buildEmailContent(
       String(learner.name ?? ""),
@@ -270,6 +285,9 @@ serve(async (req) => {
         html,
       });
       sent = true;
+    } catch (smtpError) {
+      await client.from("booking").update({ onboarding_email_sent_at: null }).eq("id", body.bookingId);
+      throw smtpError;
     } finally {
       if (smtpClient) {
         try {
@@ -281,6 +299,7 @@ serve(async (req) => {
     }
 
     if (!sent) {
+      await client.from("booking").update({ onboarding_email_sent_at: null }).eq("id", body.bookingId);
       throw new BookingError(500, "email_failed", "Failed to send the onboarding email.");
     }
 

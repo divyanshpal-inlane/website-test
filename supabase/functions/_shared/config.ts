@@ -9,7 +9,7 @@
 export interface BookingFlowConfig {
   enabled: boolean;
   gateway: string;
-  payment_mode: "test" | "live";
+  payment_mode: "test" | "gateway_test" | "live";
   hold_minutes: number;
   max_slots_per_booking: number;
   booking_days_ahead: number;
@@ -22,8 +22,14 @@ export interface BookingFlowConfig {
   installment_modes: string[];
 }
 
+/** Scheduled/course checkout can test Razorpay independently of the deposit flow. */
+export function bookingCheckoutMode(config: BookingFlowConfig, raw: unknown): BookingFlowConfig["payment_mode"] {
+  const value = raw as { booking_gateway_test?: unknown } | null | undefined;
+  return config.payment_mode === "test" && value?.booking_gateway_test === true ? "gateway_test" : config.payment_mode;
+}
+
 export const FEMALE_MODES = ["off", "preference", "mandatory"] as const;
-export const PAYMENT_MODES = ["test", "live"] as const;
+export const PAYMENT_MODES = ["test", "gateway_test", "live"] as const;
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 

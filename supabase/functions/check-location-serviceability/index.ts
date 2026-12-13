@@ -139,6 +139,19 @@ serve(async (req) => {
     const result = resolveServiceability(input);
 
     // --- funnel instrumentation (never fatal) ------------------------------
+    // Phase 4, Case A (additive; never changes `serviceable`): a point INSIDE the white zone that no active
+    // instructor covers is a genuine shortage. It is recorded, and the DP offer is returned when the flow is on.
+    // Outside the white zone, or a zone that could not be read, adds nothing: the answer stays "not serviceable".
+    const shortage = await detectLocationShortage({
+      client,
+      lat,
+      lng,
+      result,
+      sessionId: body.client_session_id,
+      locationLabel: cleanText(body.location_label, 160) || null,
+      userAgent: req.headers.get("user-agent"),
+    });
+
     // `location_entered` fires for EVERY completed check (serviceable or not)
     // because a non-serviceable point is still a location the customer
     // entered. The raw coordinates are NEVER persisted: the idempotency key
@@ -153,6 +166,7 @@ serve(async (req) => {
           area_id: result.areaId ?? null,
           area_name: result.areaName ?? result.areaLabel ?? null,
           serviceable: result.serviceable,
+          activation_zone: result.serviceable ? true : shortage.whiteZone,
           input_source: inputSource,
         },
         clientEventId: await deriveCoordinateClientEventId("loc", lat, lng),
@@ -164,19 +178,6 @@ serve(async (req) => {
         error instanceof Error ? error.message : String(error),
       );
     }
-
-    // Phase 4, Case A (additive; never changes `serviceable`): a point INSIDE the white zone that no active
-    // instructor covers is a genuine shortage. It is recorded, and the DP offer is returned when the flow is on.
-    // Outside the white zone, or a zone that could not be read, adds nothing: the answer stays "not serviceable".
-    const shortage = await detectLocationShortage({
-      client,
-      lat,
-      lng,
-      result,
-      sessionId: body.client_session_id,
-      locationLabel: cleanText(body.location_label, 160) || null,
-      userAgent: req.headers.get("user-agent"),
-    });
 
     return jsonResponse({
       serviceable: result.serviceable,

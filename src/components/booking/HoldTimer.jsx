@@ -32,7 +32,7 @@ export default function HoldTimer({ expiresAt, onExpired }) {
   if (expired) {
     return (
       <p role="alert" className="lane-note-warn">
-        Your hold on these lesson times has expired. Please pick your times again.
+        Your hold on these lessons has expired. Please pick your times again.
       </p>
     );
   }
@@ -48,7 +48,7 @@ export default function HoldTimer({ expiresAt, onExpired }) {
       >
         <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>
-          Your slots are held for{" "}
+          Your lessons are held for{" "}
           <span className="font-extrabold tabular-nums">{mm}:{ss}</span>
         </span>
       </p>

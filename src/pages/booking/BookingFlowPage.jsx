@@ -12,24 +12,7 @@ import { setCallbackTime } from "../../services/bookingApi";
 import FunnelEntryGate from "../../components/booking/FunnelEntryGate";
 import { getFunnelSessionId, trackFunnelEvent } from "../../utils/funnelTracking";
 
-// ---------------------------------------------------------------------------
-// Step 1 follows this exact decision tree — nothing outside it is offered:
-//
-//   4W Licence?
-//   |- Yes -> Select Plan -> (step 2) Add-on -> Slot -> Payment
-//   `- No  -> Ask 2W Licence?
-//             |- Yes -> Ask K/A Licence?
-//             |        |- Yes -> Select Plan -> (step 2) Add-on -> Payment
-//             |        `- No  -> Educate (address change + migration) ->
-//             |                  Select Plan -> (step 2) Add-on -> Payment
-//             `- No  -> Select Plan -> (step 2) Add-on -> Payment
-//
-// "Select Plan" (the course) always happens here, on step 1. "Select
-// Add-on" always happens on step 2 (SchedulePage); "Select Slot" only
-// happens there too, and only for 4W-licence holders.
-//
-// UI-only restyle: markup and classes changed, all state/handlers untouched.
-// ---------------------------------------------------------------------------
+// Step 1 collects the pickup location and follows the qualification tree in licenceJourney.js.
 export default function BookingFlowPage() {
   const { config, loading: configLoading, error: configError, refetch } = useBookingConfig();
   const { form, setForm, setCustomer } = useBooking();
@@ -87,10 +70,10 @@ export default function BookingFlowPage() {
   const locationOk = form.serviceable === true || form.inActivationZone === true;
   const journey = journeyStep(form);
   // Ready only on a finished path: a Sales-callback ending, or a question still open, is not ready.
-  const ready = locationOk && journey.step === "ready" && qualificationComplete(form);
+  const ready = !needsEntry && locationOk && journey.step === "ready" && qualificationComplete(form);
 
   // The Sales-callback ending: once the request is noted, Continue asks for the preferred time and leads to the thank-you page.
-  const onCallback = locationOk && journey.step === "callback";
+  const onCallback = !needsEntry && locationOk && journey.step === "callback";
   const [savingCallback, setSavingCallback] = useState(false);
   const [callbackError, setCallbackError] = useState("");
   const continueFromCallback = async () => {
@@ -104,7 +87,8 @@ export default function BookingFlowPage() {
     setCallbackError("");
     try {
       await setCallbackTime({ reason: journey.callbackReason, preferredTime: form.callbackTime });
-      navigate("/book/callback-thanks", { state: { time: form.callbackTime, phone: form.customer?.phone || "", name: form.customer?.name || "" } });
+      void trackFunnelEvent("callback_preference_saved", { reason: journey.callbackReason, preferred_time: form.callbackTime }, { target: String(Date.now()) });
+      navigate("/book/callback-thanks", { state: { reason: journey.callbackReason, time: form.callbackTime, phone: form.customer?.phone || "", name: form.customer?.name || "" } });
     } catch (e) {
       setCallbackError(e?.message || "We couldn't save your preferred time. Please try again.");
     } finally {
@@ -125,10 +109,10 @@ export default function BookingFlowPage() {
         <BookingStepper step={1} step2Label={bookingStep2Label(form)} />
         
         <header className="mb-6 sm:mb-8">
-          <p className="lane-eyebrow">Book driving lessons</p>
-          <h1 className="lane-h1 mt-2">Tell us what you need</h1>
+          <p className="lane-eyebrow">Step 1 of 3</p>
+          <h1 className="lane-h1 mt-2">Tell us about you</h1>
           <p className="lane-body mt-2 max-w-2xl">
-            A few quick questions, then we show you only what applies to you.
+            Three quick questions. Then we only show what fits you.
           </p>
         </header>
 
@@ -155,7 +139,7 @@ export default function BookingFlowPage() {
         ) : empty ? (
           <StateCard
             title="Bookings open soon"
-            message="Check back shortly, or talk to our team to get started today."
+            message="Check back shortly, or talk to us to get started today."
           />
         ) : (
           <>
@@ -181,7 +165,7 @@ export default function BookingFlowPage() {
                   {!locationOk
                     ? "Pick your location to continue."
                     : journey.step === "callback"
-                      ? "Noting your request…"
+                      ? "Confirm that you'd like a callback to continue."
                       : "Answer the questions above to continue."}
                 </p>
               )}
@@ -191,6 +175,7 @@ export default function BookingFlowPage() {
 
         <FunnelEntryGate
           open={needsEntry}
+          onClose={() => navigate("/", { state: { keepLocation: true } })}
           onCaptured={(customer) => {
             setCustomer(customer);
             setForm({ entrySession: getFunnelSessionId() });

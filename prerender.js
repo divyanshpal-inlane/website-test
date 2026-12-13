@@ -5,10 +5,8 @@ import { locations } from './src/data/locations.js'
 import { rtoServices } from './src/data/rtoServicesData.js'
 import { createClient } from 'contentful'
 
-const contentfulClient = createClient({
-  space: "m7qe3du2pj2h",
-  accessToken: "9B9TTpmwujLpTufPBXwU7FKpPpmmt-lpMTtsGvmzkVE",
-})
+const accessToken = process.env.VITE_CONTENTFUL_ACCESS_TOKEN || process.env.CONTENTFUL_ACCESS_TOKEN
+const contentfulClient = accessToken ? createClient({ space: "m7qe3du2pj2h", accessToken }) : null
 
 function generateSitemap(routes) {
   const baseUrl = 'https://inlane.in'
@@ -62,10 +60,10 @@ async function generatePages() {
 
   // Fetch blog posts from Contentful
   try {
-    const blogResponse = await contentfulClient.getEntries({
+    const blogResponse = contentfulClient ? await contentfulClient.getEntries({
       content_type: 'blog',
       limit: 100
-    })
+    }) : { items: [] }
 
     console.log(`Found ${blogResponse.items.length} blog posts`)
     blogResponse.items.forEach((post, index) => {

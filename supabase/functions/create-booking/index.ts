@@ -64,6 +64,7 @@ import {
 } from "../_shared/webRecords.ts";
 import { captureLead } from "../_shared/funnelEvents.ts";
 import { licenceTypeFromQualification } from "../_shared/licenceFlow.ts";
+import { assertLeadHasNoFunnelPurchase, assertNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
 import { normalizeTwoWheelerAnswer } from "../_shared/twoWheelerAnswer.ts";
 import { readClassSchedulerSettings, windowDaysForHeldPlan } from "../_shared/classSchedulerFunnel.ts";
 import {
@@ -263,6 +264,10 @@ serve(async (req) => {
     if (body.qualification !== undefined && body.qualification !== null) {
       const q = normalizeQualification(body.qualification);
       if (!q.ok) throw new BookingError(422, q.code, q.message);
+      if (q.value.licences["4W"]?.status === "none" && twoWheelerAnswer.value &&
+          (twoWheelerAnswer.value.has !== true || twoWheelerAnswer.value.sameState !== true)) {
+        throw new BookingError(422, "callback_required", "Please request a Sales callback to continue.");
+      }
       const { rows, rules } = await loadRtoCatalogue(client);
       const picks = Array.isArray(body.rtoSelected) ? body.rtoSelected.filter((x): x is string => typeof x === "string").slice(0, 20) : [];
       const resolved = resolveRto(q.value, picks, rows, rules);
@@ -506,6 +511,12 @@ serve(async (req) => {
     }
 
     const phone = normalizePhone(customer.phone);
+    await assertNoFunnelPurchase(client, phone);
+    if (isUuid(body.client_session_id) && !wantsSlots) {
+      const session = await client.from("lead_sessions").select("lead_id").eq("client_session_id", body.client_session_id).maybeSingle();
+      if (session.error) throw session.error;
+      if (session.data?.lead_id) await assertLeadHasNoFunnelPurchase(client, session.data.lead_id);
+    }
     if (!phone) {
       throw new BookingError(422, "validation_error", "Please enter a valid 10-digit phone number.");
     }
@@ -583,12 +594,14 @@ serve(async (req) => {
         areas: activeAreas,
         fallbackLabel: locationName,
       });
-      // "No, not yet" learners go to the LL/DL pipeline and do not need an instructor to be booked now, so a point
-      // inside the white (activation) zone is enough for them even when no instructor covers it yet.
+      // In the no-licence funnel, LL-only goes to full payment even when instructor coverage is pending.
+      // Older callers that do not send the two-wheeler answer retain their existing serviceability behavior.
       const whiteZoneOnly =
         (!result.serviceable || !result.areaLabel) &&
         body.has_a_DL === false &&
-        !wantsSlots && // a journey with classes needs a real instructor: the activation zone alone is not enough
+        !wantsSlots &&
+        (!twoWheelerAnswer.value || rtoPlan?.q.licences["4W"]?.status !== "none" ||
+          rtoPlan.lines.some((line) => line.code === "rto_4w_ll" && !line.includedIn)) &&
         (await whiteZoneVerdict(client, locLat, locLng)) === true;
       if (whiteZoneOnly) {
         area = { id: null, name: (locationName && String(locationName).trim()) || "Activation zone" };
@@ -754,7 +767,7 @@ serve(async (req) => {
       0,
     );
 
-    const allowedInstallments = config.installment_modes;
+    const allowedInstallments = rtoPlan?.q.licences["4W"]?.status === "none" ? ["full"] : config.installment_modes;
     const requestedInstallment =
       typeof body.installmentMode === "string" && allowedInstallments.includes(body.installmentMode)
         ? body.installmentMode
@@ -1131,6 +1144,11 @@ serve(async (req) => {
     // ---------------------------------------------------------------------------
     // 11. Purchased add-on snapshots
     // ---------------------------------------------------------------------------
+    if (writtenEnrollmentId) {
+      const { error: linkError } = await client.from("booking")
+        .update({ payment_enrollment_id: writtenEnrollmentId }).eq("id", bookingId);
+      if (linkError) throw linkError;
+    }
     if (enrollmentId && purchasedAddons.length > 0) {
       const { error: addonError } = await client.from("enrollment_addons").insert(
         purchasedAddons.map((a) => ({
@@ -1189,19 +1207,6 @@ serve(async (req) => {
       const firstDate = firstSlotRaw ? String(firstSlotRaw.date) : "";
       const firstStart = firstSlotRaw ? String(firstSlotRaw.start) : "";
       const gridStarts = new Set(candidateStartMinutes(config).map((m) => m));
-      // Range check applies to a picked first lesson only; the preferred-times
-      // branch validates its own start date inside the bookable window.
-      if (!usingPreferredTimes) {
-        const startMinutes = timeToMinutes(firstStart);
-        if (firstDate < tomorrowIso || firstDate > dateTo || !gridStarts.has(startMinutes)) {
-          throw new BookingError(
-            422,
-            "validation_error",
-            "The picked first lesson is outside the bookable range.",
-          );
-        }
-      }
-
       // Class scheduler (v2): the held plan may run past the customer's date picker (the scheduler reads up to
       // class_scheduler.horizon_days). The booking window stretches to cover exactly the held lessons, never
       // beyond that horizon. Every other request keeps the picker window.
@@ -1222,6 +1227,21 @@ serve(async (req) => {
           );
         }
         windowDays = held.days;
+      }
+      // Resolve the held window BEFORE checking the first lesson: the scheduler
+      // can hold its first available lesson beyond the ordinary picker window.
+      // Requests without a validated scheduler hold retain the normal limit.
+      // The preferred-times branch validates its own start date below.
+      if (!usingPreferredTimes) {
+        const startMinutes = timeToMinutes(firstStart);
+        const firstLessonDateTo = addDaysISO(dateFrom, windowDays - 1);
+        if (firstDate < tomorrowIso || firstDate > firstLessonDateTo || !gridStarts.has(startMinutes)) {
+          throw new BookingError(
+            422,
+            "validation_error",
+            "The picked first lesson is outside the bookable range.",
+          );
+        }
       }
       const dateStarts: string[] = [];
       for (let i = 0; i < windowDays; i++) dateStarts.push(addDaysISO(dateFrom, i));
@@ -1477,7 +1497,7 @@ serve(async (req) => {
       {
         const { data: otherRows, error: otherError } = await client
           .from("Schedule")
-          .select("date, start_time, end_time, status, booking:booking_id(created_at)")
+          .select("date, start_time, end_time, status, booking:booking_id(created_at, hold_started_at)")
           .eq("learner_id", learnerId)
           .in("status", ["pending_payment", "booked", "tentative"]);
         if (otherError) throw otherError;
@@ -1485,8 +1505,9 @@ serve(async (req) => {
         const liveExisting = (otherRows ?? [])
           .filter((r) => {
             if (r.status !== "pending_payment") return true;
-            const parent = toOneRow(r.booking as { created_at?: string } | { created_at?: string }[] | null);
-            const createdAt = parent?.created_at ? Date.parse(parent.created_at) : NaN;
+            const parent = toOneRow(r.booking as { created_at?: string; hold_started_at?: string | null } | { created_at?: string; hold_started_at?: string | null }[] | null);
+            const startedAt = parent?.hold_started_at || parent?.created_at;
+            const createdAt = startedAt ? Date.parse(startedAt) : NaN;
             return Number.isFinite(createdAt) && createdAt + holdMs > Date.now();
           })
           .map((r) => ({

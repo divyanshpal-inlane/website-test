@@ -405,6 +405,9 @@ verify_jwt = false
 [functions.confirm-booking]
 verify_jwt = false
 
+[functions.booking-hold]
+verify_jwt = false
+
 [functions.change-booking-slot]
 verify_jwt = false
 
@@ -487,4 +490,17 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.request-callback]
+verify_jwt = false
+
+# Authenticated using the Razorpay HMAC of the raw request body.
+[functions.booking-razorpay-webhook]
+verify_jwt = false
+
+[functions.booking-razorpay-order]
+verify_jwt = false
+
+[functions.booking-razorpay-verify]
+verify_jwt = false
+
+[functions.cratio-lead-send]
 verify_jwt = false

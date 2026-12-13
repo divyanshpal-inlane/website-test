@@ -28,5 +28,4 @@ export function customerSafeNotice(message) {
   return /\b(next|following|second)\s+month\b/i.test(message) ? null : message;
 }
 
-export const AVAILABLE_NOTE =
-  "Slots are available for your preferences. This is your preferred schedule: our Operations team confirms the final classes with you.";
+export const AVAILABLE_NOTE = "Good news: your times work.";

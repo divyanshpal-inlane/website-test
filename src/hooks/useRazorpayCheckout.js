@@ -2,6 +2,17 @@ const SCRIPT_URL = "https://checkout.razorpay.com/v1/checkout.js";
 
 let scriptPromise = null;
 
+/**
+ * Razorpay silently drops a contact it cannot parse and then shows an empty
+ * mobile field. Send a clean +91 number whenever one is available; keep any
+ * other value as typed so the customer can still correct it in the modal.
+ */
+function razorpayContact(phone) {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (digits.length < 10) return String(phone || "").trim();
+  return `+91${digits.slice(-10)}`;
+}
+
 function loadScript() {
   if (scriptPromise) return scriptPromise;
   scriptPromise = new Promise((resolve, reject) => {
@@ -68,7 +79,7 @@ export function useRazorpayCheckout() {
           prefill: {
             name: prefill?.name || "",
             email: prefill?.email || "",
-            contact: prefill?.phone || "",
+            contact: razorpayContact(prefill?.phone),
           },
           modal: {
             ondismiss: () =>

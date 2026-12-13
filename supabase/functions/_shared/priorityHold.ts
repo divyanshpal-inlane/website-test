@@ -6,6 +6,8 @@
 //
 // Pure: no Deno or database imports. The edge function `priority-hold` does the I/O.
 
+import { cratioCourseOption } from "./cratioCourseOption.ts";
+
 // ───────────────────────── the preference grid (same as the learner app) ─────────────────────────
 
 /** Same values as the learner app's `TIME_SLOTS` (`inlane-web-app/src/types/schedule.ts`). */
@@ -14,12 +16,12 @@ export const TIME_SLOTS = ["6-9", "9-12", "12-15", "15-18", "18-21", "21-23"] as
 export type TimeSlotKey = (typeof TIME_SLOTS)[number];
 
 export const TIME_SLOT_LABELS: Record<TimeSlotKey, string> = {
-  "6-9": "6 AM - 9 AM",
-  "9-12": "9 AM - 12 PM",
-  "12-15": "12 PM - 3 PM",
-  "15-18": "3 PM - 6 PM",
-  "18-21": "6 PM - 9 PM",
-  "21-23": "9 PM - 11 PM",
+  "6-9": "6–9 AM",
+  "9-12": "9 AM–12 PM",
+  "12-15": "12–3 PM",
+  "15-18": "3–6 PM",
+  "18-21": "6–9 PM",
+  "21-23": "9–11 PM",
 };
 
 /** Sunday = 0, as in the learner app. */
@@ -201,7 +203,7 @@ export function buildPriorityHoldCratioBase(i: CratioLeadInput): Record<string, 
     customerLocation: i.locality,
     serviceType: "4W learning",
     fourWheelerDl: i.hasFourWheelerDl === null ? "" : i.hasFourWheelerDl ? "yes" : "no",
-    courseApplicable: i.course.name,
+    courseApplicable: cratioCourseOption(i.course.name, i.hasFourWheelerDl == null ? null : i.hasFourWheelerDl ? "dl" : "none"),
     courseTenure: i.course.totalLessons != null ? `${i.course.totalLessons} Hours` : "",
     courseFee: price,
     priceOffered: price,

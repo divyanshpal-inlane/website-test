@@ -36,17 +36,20 @@ test("the schedule lists show 12-hour times", () => {
 });
 
 test("screen 41 states the real hold length, never a typed-in number", () => {
-  assert.equal(holdSentence(15), "they're held for only 15 minutes");
-  assert.equal(holdSentence(undefined), "they're held for only a short time");
-  assert.equal(holdSentence(0), "they're held for only a short time");
+  assert.equal(holdSentence(15), "Lessons are held for 15 minutes");
+  assert.equal(holdSentence(undefined), "Lessons are held for a short time");
+  assert.equal(holdSentence(0), "Lessons are held for a short time");
   const page = read("src/pages/booking/BookingErrorPage.jsx");
   assert.doesNotMatch(page, /\b30\b/, "the old \"30 minutes\" is gone");
   assert.match(page, /holdSentence\(holdMinutes\)/);
 });
 
 test("the 50/50 sentence appears only when 50/50 is on", () => {
+  // The words "50/50" / "or 50% today" are not typed anywhere: "Pay half now" is an option only when the mode is offered.
   const src = read("src/components/booking/PaymentSection.jsx");
-  assert.match(src, /modes\.includes\("first_half"\)\s*\?\s*"You can pay the full amount now, or 50% today and the rest later\."/);
+  assert.match(src, /\{modes\.map\(\(mode\) => \{/);
+  assert.match(src, /isHalf \? "Pay half now" : "Pay in full"/);
+  assert.doesNotMatch(src, /50% today/);
 });
 
 test("\"Your selections\" lists only what is charged (not a service that is included in another)", () => {
@@ -68,17 +71,15 @@ test("a message we have a guide for is not repeated under it", () => {
   assert.match(read("src/components/booking/BookingErrorNotice.jsx"), /showRaw = Boolean\(!guide &&/);
 });
 
-test("the booking pages are kept out of search results; the home pop-up photo is a light file", () => {
-  assert.match(read("src/components/booking/BookingChrome.jsx"), /<meta name="robots" content="noindex, nofollow" \/>/);
-  const popup = read("src/components/SignupPopup.jsx");
-  assert.match(popup, /src="\/popup_image\.webp"/);
-  const bytes = readFileSync(new URL("../../../public/popup_image.webp", import.meta.url)).length;
-  assert.ok(bytes < 150 * 1024, `popup photo is ${Math.round(bytes / 1024)} KB`);
+test("the booking pages are kept out of the index (links still followed) and carry the booking title; the home pop-up is gone", () => {
+  assert.match(read("src/components/booking/BookingChrome.jsx"), /<meta name="robots" content="noindex, follow" \/>/);
+  assert.match(read("src/components/booking/BookingChrome.jsx"), /Book Driving Lessons Online in Bangalore | Lane/);
+  assert.doesNotMatch(read("src/App.jsx"), /SignupPopup/);
 });
 
-test("the menu names match the header (\"Learn To Drive\", \"Buy & Sell Car\")", () => {
+test("the menu names match the header (\"Learn to drive\", \"Buy & sell car\")", () => {
   const nav = read("src/components/Navbar.jsx");
-  assert.match(nav, /Learn To Drive\{" "\}/);
-  assert.match(nav, /Buy & Sell Car\{" "\}/);
+  assert.match(nav, /Learn to drive\{" "\}/);
+  assert.match(nav, /Buy & sell car\{" "\}/);
   assert.doesNotMatch(nav, /Buy and Sell\{" "\}/);
 });

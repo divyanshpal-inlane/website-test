@@ -16,9 +16,9 @@ export default function RtoServicesSection({ quote, loading, selected, onToggle,
     if (service !== "RTO_ONLY") return null;
     return (
       <section className="lane-card">
-        <h2 className="lane-h3">RTO services</h2>
+        <h2 className="lane-h3">Licence help</h2>
         <p className="lane-meta mt-2">
-          Based on your licence details there is no RTO service you need to buy right now. If you think this is wrong, go back and check your answers or contact us.
+          Based on your licence details there is no licence help you need to buy right now. If you think this is wrong, go back and check your answers or contact us.
         </p>
       </section>
     );
@@ -31,15 +31,15 @@ export default function RtoServicesSection({ quote, loading, selected, onToggle,
           <BadgeCheck className="h-5 w-5" aria-hidden="true" />
         </span>
         <div className="min-w-0">
-          <p className="lane-eyebrow">Add-ons</p>
-          <h2 className="lane-h2 mt-1">{service === "RTO_ONLY" ? "Choose your RTO services" : "RTO services"}</h2>
+          <p className="lane-eyebrow">Licence help</p>
+          <h2 className="lane-h2 mt-1">{service === "RTO_ONLY" ? "Choose your licence help" : "Licence help"}</h2>
           <p className="lane-body mt-1">
-            {singleChoice ? "Pick one. " : mandatoryCount > 0 ? "Services marked Required are needed for your plan and are added for you. " : ""}
-            Our team handles the application, documents and RTO support.
+            {singleChoice ? "Pick one. " : mandatoryCount > 0 ? "Options marked Required are needed for your plan and are added for you. " : ""}
+            We handle the forms, documents and RTO visits.
           </p>
           {licenceFirst ? (
             <p className="lane-note-warn mt-3" data-testid="ll-first-note">
-              The RTO does not allow anyone to learn driving without a learner's licence. So we will first get you a learner's licence, and then our team will schedule your classes.
+              Your learner's licence comes first. We handle it, then plan your lessons with you.
             </p>
           ) : null}
         </div>
