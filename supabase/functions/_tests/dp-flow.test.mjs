@@ -244,7 +244,7 @@ test("Cratio payload: stage 'DP Paid - Classes', contact, course, vehicle and so
   assert.equal(p.courseTenure, "10 Hours");
   assert.equal(p.vehicleType, "Manual Vehicle");
   assert.equal(p.hasCar, "Yes");
-  assert.equal(p.source, "Website");
+  assert.equal(p.source, "Website - Customer Web Funnel");
   assert.equal(p.campaignName, "Manual Targeted");
   assert.equal(p.campaignContent, "c1");
   assert.equal(p.medium, "paid_social");
@@ -285,7 +285,10 @@ test("Cratio payload: fields the customer cannot know are never sent", () => {
 
 test("Cratio payload: empty values are omitted; unknown licence answers are not guessed", () => {
   const p = buildCratioLead(lead({ fourWheelerDl: null, twoWheelerDl: null, preferences: prefs({ transmission: "either", hasCar: null }), attribution: {} }));
-  for (const k of ["fourWheelerDl", "twoWheelerDl", "vehicleType", "hasCar", "campaignName", "medium", "gclid", "utm_source"]) assert.ok(!(k in p), k);
+  for (const k of ["fourWheelerDl", "twoWheelerDl", "vehicleType", "hasCar", "medium", "gclid"]) assert.ok(!(k in p), k);
+  assert.equal(p.utm_source, "Website - Customer Web Funnel");
+  assert.equal(p.utm_campaign, "Customer Web Funnel");
+  assert.equal(p.campaignName, p.utm_campaign);
   assert.equal(p.leadStage, "DP Paid - Classes");
 });
 

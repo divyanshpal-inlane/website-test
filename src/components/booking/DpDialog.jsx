@@ -4,11 +4,12 @@ import { CalendarClock, Loader2, X } from "lucide-react";
 import MiniCalendar from "./MiniCalendar";
 import { DP_EARLIEST_START_DAYS, earliestStartISO } from "../../config/journey";
 import { DAYS_SHORT, TIME_SLOTS, TIME_SLOT_SHORT_LABELS, slotKey } from "../../utils/priorityHoldPreferences";
-import { formatINR, isLeadRequired, saveDpPreferences } from "../../services/bookingApi";
+import { checkLocationServiceability, formatINR, isLeadRequired, saveDpPreferences } from "../../services/bookingApi";
 import { useBooking } from "../../context/BookingContext";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
 import {
   emptyDpPreferences,
+  savePreferencesForOffer,
   todayISO,
   toDpPayload,
   validateDpPreferences,
@@ -28,7 +29,7 @@ export default function DpDialog({ offer, courseId, courseName, locality, hasDl,
   const titleId = useId();
   const descId = useId();
   const busyRef = useRef(false);
-  const { setForm } = useBooking();
+  const { form, setForm } = useBooking();
   const navigate = useNavigate();
 
   const [step, setStep] = useState("intro");
@@ -115,18 +116,20 @@ const toggleCell = (day, band) => {
     setError("");
     setBusyBoth(true);
     try {
-      await saveDpPreferences({
-        shortageId,
+      const savedOffer = await savePreferencesForOffer(offer, form, {
         courseId,
         preferences: toDpPayload(toSave),
         locality,
         licenceType,
         service,
         licence: { hasFourWheelerDl: typeof hasDl === "boolean" ? hasDl : null, twoWheelerLicenseState: twoWheelerLicenseState ?? null },
-      });
-      void trackFunnelEvent("slot_preferences_form_viewed", { saved: true }, { target: `${shortageId}|saved` });
+      }, { save: saveDpPreferences, checkLocation: checkLocationServiceability });
+      void trackFunnelEvent("slot_preferences_form_viewed", { saved: true }, { target: `${savedOffer.shortageId}|saved` });
       // On to the final page: the payment is taken there, with the full breakdown.
-      setForm({ dpShortageId: shortageId });
+      setForm({
+        dpShortageId: savedOffer.shortageId,
+        ...(savedOffer !== offer ? { dpOffer: savedOffer } : {}),
+      });
       onClose();
       navigate("/book/down-payment");
     } catch (e) {

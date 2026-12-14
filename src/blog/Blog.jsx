@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { SearchIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { createClient } from "contentful";
+import { BlogUnavailable, contentfulClient } from "./contentful";
 import { useNavigate } from "react-router-dom";
 import { Helmet } from 'react-helmet-async';
 import { Link } from "react-router-dom";
@@ -15,12 +15,6 @@ const generateSlug = (title) => {
     .replace(/-+/g, '-')      // Replace multiple hyphens with single hyphen
     .trim();                  // Trim leading/trailing hyphens
 };
-
-// Create client instance outside component to prevent re-creation
-const contentfulClient = createClient({
-  space: "m7qe3du2pj2h",
-  accessToken: import.meta.env.VITE_CONTENTFUL_ACCESS_TOKEN,
-});
 
 const Blog = () => {
   const navigate = useNavigate();
@@ -449,7 +443,7 @@ const Blog = () => {
   );
 };
 
-export default Blog;
+export default contentfulClient ? Blog : BlogUnavailable;
 
 
 

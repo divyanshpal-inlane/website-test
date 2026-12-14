@@ -1,11 +1,57 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DP_TIME_OPTIONS, MAX_WINDOWS, emptyDpPreferences, selectionToWindows, toDpPayload, validateDpPreferences } from "../../../src/utils/dpPreferences.js";
+import { DP_TIME_OPTIONS, MAX_WINDOWS, emptyDpPreferences, savePreferencesForOffer, selectionToWindows, toDpPayload, validateDpPreferences } from "../../../src/utils/dpPreferences.js";
 import { TIME_SLOTS } from "../../../src/utils/priorityHoldPreferences.js";
 import { normalizeDpPreferences } from "../_shared/dpFlow.ts";
 
 const T = "2026-11-29";
 const ok = (over = {}) => ({ ...emptyDpPreferences(), startDate: "2026-12-24", selection: ["1-9-12"], ...over });
+
+const offer = { shortageId: "old", reason: "NO_ACTIVE_INSTRUCTOR", amount: 1000 };
+const location = { latitude: 12.9, longitude: 77.6, locationName: "Pickup", inActivationZone: true, serviceable: false };
+const refreshed = { serviceable: false, whiteZone: true, dp: { ...offer, shortageId: "new" } };
+const missing = Object.assign(new Error("Missing request"), { status: 404, code: "not_found" });
+
+test("stale offer: recheck the same location and save the selected times once against the new request", async () => {
+  const payload = { courseId: "course", preferences: toDpPayload(ok()) };
+  const calls = [];
+  const result = await savePreferencesForOffer(offer, location, payload, {
+    save: async (data) => { calls.push(data); if (calls.length === 1) throw missing; },
+    checkLocation: async (pin) => {
+      assert.equal(pin.latitude, location.latitude);
+      assert.equal(pin.longitude, location.longitude);
+      return refreshed;
+    },
+  });
+  assert.deepEqual(calls, [{ ...payload, shortageId: "old" }, { ...payload, shortageId: "new" }]);
+  assert.deepEqual(result, refreshed.dp);
+});
+
+test("valid offers, scheduling failures and unrelated errors never trigger a location retry", async () => {
+  const checkLocation = () => assert.fail("unexpected location check");
+  assert.equal(await savePreferencesForOffer(offer, location, {}, { save: async () => {}, checkLocation }), offer);
+  for (const [request, error] of [
+    [{ ...offer, reason: "COURSE_ASSIGNMENT_FAILED" }, missing],
+    [offer, { status: 422, code: "lead_required" }],
+    [offer, { status: 409, code: "not_open" }],
+    [offer, { status: 404, code: "NOT_FOUND" }],
+  ]) {
+    await assert.rejects(savePreferencesForOffer(request, location, {}, {
+      save: async () => { throw error; }, checkLocation,
+    }), (e) => e === error);
+  }
+});
+
+test("do not silently accept changed coverage or price, or repeatedly retry a 404", async () => {
+  for (const response of [{ serviceable: true }, { whiteZone: false }, { ...refreshed, dp: offer },
+    { ...refreshed, dp: { ...refreshed.dp, amount: 1500 } }, refreshed]) {
+    let attempts = 0;
+    await assert.rejects(savePreferencesForOffer(offer, location, {}, {
+      save: async () => { attempts++; throw missing; }, checkLocation: async () => response,
+    }), response === refreshed ? /Missing request/ : /Availability or pricing/);
+    assert.equal(attempts, response === refreshed ? 2 : 1);
+  }
+});
 
 test("client validation: the same rules the server enforces", () => {
   assert.match(validateDpPreferences(emptyDpPreferences(), T), /start/i);

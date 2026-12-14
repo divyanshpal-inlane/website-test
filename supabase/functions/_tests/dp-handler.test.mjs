@@ -473,6 +473,20 @@ test("a test-mode order can never be paid with a test signature once the site is
 
 const crm = { dp: { enabled: true, amount: 1000, cratio_enabled: true }, cratioUrl: "https://crm.example/hook" };
 
+test("direct DP payment sends funnel labels to Cratio without changing the tracked visit", async () => {
+  const { w, confirm } = await readyToPay(crm);
+  const lead = w.db.tables.funnel_leads[0];
+  Object.assign(lead, { utm_source: "direct", utm_campaign: "direct", utm_medium: "none", utm_content: null, gclid: null });
+  await confirm();
+  const p = JSON.parse(w.cratioPosts()[0].init.body);
+  assert.equal(p.source, "Website - Customer Web Funnel");
+  assert.equal(p.utm_source, p.source);
+  assert.equal(p.campaignName, "Customer Web Funnel");
+  assert.equal(p.utm_campaign, p.campaignName);
+  assert.equal(p.leadSource, "Website");
+  assert.deepEqual([lead.utm_source, lead.utm_campaign], ["direct", "direct"]);
+});
+
 test("CRM lead: created only after the verified payment, once, with stage 'DP Paid - Classes' and the structured notes", async () => {
   const { w, id, confirm } = await readyToPay(crm);
   assert.equal(w.cratioPosts().length, 0, "nothing is sent before payment");
@@ -493,7 +507,7 @@ test("CRM lead: created only after the verified payment, once, with stage 'DP Pa
   assert.equal(p.hasCar, "Yes");
   assert.equal(p.fourWheelerDl, "yes");
   assert.equal(p.twoWheelerDl, "no");
-  assert.equal(p.source, "Website");
+  assert.equal(p.source, "Website - Customer Web Funnel");
   assert.deepEqual([p.campaignName, p.medium, p.utm_source, p.gclid], ["Manual Targeted", "paid_social", "facebook", "g1"]);
   assert.deepEqual([p.paymentId, p.paymentOrderId, p.amountPaid, p.paymentStatus, p.paymentGateway], ["pay_test_1", shortages(w)[0].payment_order_id, "1000", "captured", "razorpay"]);
   assert.match(p.nextFollowUpNotes, new RegExp(`^DP PAID 1000 \\| WANTS CLASSES FROM \\d+ [A-Z]{3} \\d{4} \\| PREFERS: Any day 8-9 AM or 9-10 AM; Mon 4-5 PM \\| MANUAL CAR \\| HAS A CAR \\| COMPLETE COURSE COULD NOT BE ASSIGNED$`));

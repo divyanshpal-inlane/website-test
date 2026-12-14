@@ -8,7 +8,7 @@ import { checkFunnelPurchase } from "../../services/bookingApi";
 import { getFunnelSessionId } from "../../utils/funnelTracking";
 
 export function BookingPurchaseGate({ children }) {
-  const { form } = useBooking();
+  const { form, setForm } = useBooking();
   const { key, pathname } = useLocation();
   const session = getFunnelSessionId();
   const signedUp = form.entrySession === session;
@@ -41,8 +41,13 @@ export function BookingPurchaseGate({ children }) {
         } else if (current) setChecked(key);
       } catch (issue) {
         if (!current) return;
-        if (issue.code === "lead_required") setChecked(key);
-        else if (issue.code !== "purchase_complete") setError(issue.message);
+        if (issue.code === "lead_required") {
+          // A tab can still have a signup cached after switching Supabase projects.
+          if (signedUp && (pathname === "/book" || pathname === "/book/schedule")) {
+            setForm({ entrySession: null });
+          }
+          setChecked(key);
+        } else if (issue.code !== "purchase_complete") setError(issue.message);
       }
     };
     void verify();

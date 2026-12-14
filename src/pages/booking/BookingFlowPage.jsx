@@ -178,7 +178,12 @@ export default function BookingFlowPage() {
           onClose={() => navigate("/", { state: { keepLocation: true } })}
           onCaptured={(customer) => {
             setCustomer(customer);
-            setForm({ entrySession: getFunnelSessionId() });
+            // A previous session's offer cannot be used by this signup. Keep the
+            // pin and let BookingLocationSelector check it for the new session.
+            setForm({
+              entrySession: getFunnelSessionId(),
+              ...(form.dpOffer ? { dpOffer: null, dpShortageId: null, inActivationZone: false } : {}),
+            });
           }}
         />
       </div>

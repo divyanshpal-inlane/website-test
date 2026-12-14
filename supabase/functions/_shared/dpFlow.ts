@@ -406,6 +406,7 @@ export interface CratioLeadInput {
 }
 
 import { cratioCourseOption } from "./cratioCourseOption.ts";
+import { CUSTOMER_FUNNEL_SOURCE, dpCratioAttribution } from "./cratioFunnelRest.ts";
 
 const yesNo = (v: boolean | null): string => (v === null ? "" : v ? "Yes" : "No");
 
@@ -416,6 +417,7 @@ const yesNo = (v: boolean | null): string => (v === null ? "" : v ? "Yes" : "No"
  * Prices come from the courses table, never from a constant.
  */
 export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, string | null> = {}): Record<string, string> {
+  const { source, campaign } = dpCratioAttribution(i.attribution.utmSource, i.attribution.utmCampaign);
   const price = i.course?.price != null && Number.isFinite(i.course.price) ? String(Math.round(i.course.price)) : "";
   const vehicle = i.preferences.transmission === "manual" ? "Manual Vehicle" : i.preferences.transmission === "automatic" ? "Automatic Vehicle" : "";
   const values: Record<CratioField, string> = {
@@ -444,8 +446,8 @@ export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, st
     expectedRevenue: price,
     vehicleType: vehicle,
     hasCar: yesNo(i.preferences.hasCar),
-    source: "Website",
-    campaignName: i.attribution.utmCampaign ?? "",
+    source: CUSTOMER_FUNNEL_SOURCE,
+    campaignName: campaign,
     campaignContent: i.attribution.utmContent ?? "",
     medium: i.attribution.utmMedium ?? "",
     clickId: i.attribution.gclid ?? "",
@@ -465,9 +467,9 @@ export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, st
     if (value === "" || value == null) continue;
     out[key] = value;
   }
-  if (i.attribution.utmSource) out["utm_source"] = i.attribution.utmSource;
+  out["utm_source"] = source;
   if (i.attribution.utmMedium) out["utm_medium"] = i.attribution.utmMedium;
-  if (i.attribution.utmCampaign) out["utm_campaign"] = i.attribution.utmCampaign;
+  out["utm_campaign"] = campaign;
   return out;
 }
 

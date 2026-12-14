@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { buildDraft, decide } from "../_shared/leadDraft.ts";
 import { createFunnelRestClient, funnelRestRecord, CUSTOMER_FUNNEL_SOURCE } from "../_shared/cratioFunnelRest.ts";
 import { sendReadyDrafts } from "../_shared/cratioSender.ts";
+import { buildLeadFromRules } from "../_shared/leadMapping.ts";
 import { syncLead } from "../_shared/leadDraftStore.ts";
 import { readSyncSettings } from "../_shared/leadDraft.ts";
 import { createFakeFunnelDb } from "./support/fakeFunnelDb.mjs";
@@ -39,6 +40,32 @@ for (const [label, overrides, expected] of [
     if (overrides.callbacks) assert.match(lead["Customer Path"], /Callback requested[\s\S]+Callback time selected/);
   });
 }
+
+test("DP draft webhooks and REST use the same source and campaign without rewriting attribution", () => {
+  for (const [source, campaign, expectedSource, expectedCampaign] of [
+    ["direct", "direct", "Website - Customer Web Funnel", "Customer Web Funnel"],
+    [null, "", "Website - Customer Web Funnel", "Customer Web Funnel"],
+    ["google", "winter", "google", "winter"],
+    ["facebook", " Direct ", "facebook", "Customer Web Funnel"],
+  ]) {
+    const lead = { ...entry, utm_source: source, utm_campaign: campaign };
+    const draft = buildDraft(make({ lead, shortages: deposit("ll") }));
+    const webhook = buildLeadFromRules(draft, "dp_paid", { stage: "DP Paid - Classes", nowIso: iso(12) });
+    const rest = funnelRestRecord(draft, "dp_paid");
+    assert.deepEqual([webhook.utm_source, rest.Source], [expectedSource, expectedSource]);
+    assert.deepEqual([webhook.utm_campaign, webhook.campaignName, rest["Campaign Name"]], [expectedCampaign, expectedCampaign, expectedCampaign]);
+    assert.deepEqual([draft.attribution.source, draft.attribution.campaign], [source, campaign]);
+  }
+});
+
+test("a direct full payment keeps its existing Cratio mapping", () => {
+  const lead = { ...entry, utm_source: "direct", utm_campaign: "direct" };
+  const draft = buildDraft(make({ lead, bookings: booking("dl") }));
+  const payload = buildLeadFromRules(draft, "booking_paid", { stage: "CLOSED WON", nowIso: iso(12) });
+  const rest = funnelRestRecord(draft, "booking_paid");
+  assert.deepEqual([payload.utm_source, payload.utm_campaign, rest["Campaign Name"]], ["direct", "direct", "direct"]);
+  assert.ok(!("Source" in rest));
+});
 
 test("drop-off waits for inactivity, clears on payment, and retains the earlier steps", async () => {
   const lead = { ...entry, phone_normalized: entry.phone10 };

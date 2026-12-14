@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useLocation } from "react-router-dom";
-import { createClient } from "contentful";
+import { BlogUnavailable, contentfulClient } from "./contentful";
 import { documentToReactComponents } from "@contentful/rich-text-react-renderer";
 import { BLOCKS, INLINES, MARKS } from "@contentful/rich-text-types";
 import MyButton from "../ui/button/MyButton";
@@ -16,11 +16,6 @@ const generateSlug = (title) => {
     .replace(/-+/g, '-')      // Replace multiple hyphens with single hyphen
     .trim();                  // Trim leading/trailing hyphens
 };
-
-const contentfulClient = createClient({
-  space: "m7qe3du2pj2h",
-  accessToken: import.meta.env.VITE_CONTENTFUL_ACCESS_TOKEN,
-});
 
 const RichTextContent = ({ node, isActive, links }) => {
   if (!node) return null;
@@ -279,7 +274,9 @@ const RichTextContent = ({ node, isActive, links }) => {
   return documentToReactComponents(node, renderOptions);
 };
 
-export default function BlogPost() {
+export default contentfulClient ? BlogPost : BlogUnavailable;
+
+function BlogPost() {
   const { slug } = useParams();
   const location = useLocation();
   const [post, setPost] = useState(null);

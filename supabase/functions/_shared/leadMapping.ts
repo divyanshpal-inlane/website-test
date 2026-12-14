@@ -18,7 +18,7 @@
 
 import { DEFAULT_CRATIO_KEYS } from "./dpFlow.ts";
 import { DEFAULT_CRATIO_MAPPING } from "./cratioMapping.ts";
-import { funnelDropOff, funnelPath, funnelStage } from "./cratioFunnelRest.ts";
+import { CUSTOMER_FUNNEL_CAMPAIGN, CUSTOMER_FUNNEL_SOURCE, dpCratioAttribution, funnelDropOff, funnelPath, funnelStage } from "./cratioFunnelRest.ts";
 import { cratioCourseOption } from "./cratioCourseOption.ts";
 import { buildNote, niceDate, niceTime, REASON_RANK, type Draft, type EndReason, type Segment } from "./leadDraft.ts";
 
@@ -72,12 +72,12 @@ export const DEFAULT_RULES: Rule[] = [
   { key: K.nextFollowUpNotes, value: "{ctx.followUp}" },
   // where they came from
   // Campaign Name is a REQUIRED Cratio field: the real campaign, else the funnel
-  { key: K.campaignName, value: "{attribution.campaign|or:Customer Web Funnel}" },
+  { key: K.campaignName, value: `{attribution.campaign|or:${CUSTOMER_FUNNEL_CAMPAIGN}}` },
   { key: K.campaignContent, value: "{attribution.content}" },
   { key: K.medium, value: "{attribution.medium}" },
   { key: K.clickId, value: "{attribution.gclid}" },
   // Source: the real campaign source when there is one, else the funnel itself
-  { key: "utm_source", value: "{attribution.source|or:Website - Customer Web Funnel}" },
+  { key: "utm_source", value: `{attribution.source|or:${CUSTOMER_FUNNEL_SOURCE}}` },
   // the shared webhook already maps 4 Wheeler DL to the key "license" (used by the website pop-up): send it too, so that mapping works unchanged
   { key: "license", value: "{ctx.fourWheelerDl}" },
   // Instructor Name: the instructor of the first proposed / approved class (empty until a schedule exists)
@@ -87,7 +87,7 @@ export const DEFAULT_RULES: Rule[] = [
   { key: "latitude", value: "{ctx.latitude}" },
   { key: "longitude", value: "{ctx.longitude}" },
   { key: "utm_medium", value: "{attribution.medium}" },
-  { key: "utm_campaign", value: "{attribution.campaign|or:Customer Web Funnel}" },
+  { key: "utm_campaign", value: `{attribution.campaign|or:${CUSTOMER_FUNNEL_CAMPAIGN}}` },
 ];
 
 /** Every place in the draft JSON and where it goes. "internal" = never sent, and why. */
@@ -358,6 +358,9 @@ export function effectiveRules(overrides: Record<string, string | null> | undefi
 /** The flat webhook payload from the draft. A field whose value comes out empty is left out. */
 export function buildLeadFromRules(draft: Draft, reason: EndReason, opts: { stage: string; nowIso: string; overrides?: Record<string, string | null> | null; previousReason?: string | null }): Record<string, string> {
   const root = { ...draft, ctx: leadContext(draft, reason, opts.stage, opts.nowIso, opts.previousReason) };
+  if (reason === "dp_paid") {
+    root.attribution = { ...draft.attribution, ...dpCratioAttribution(draft.attribution.source, draft.attribution.campaign) };
+  }
   const out: Record<string, string> = {};
   for (const rule of effectiveRules(opts.overrides)) {
     const value = renderTemplate(rule.value, root).trim();

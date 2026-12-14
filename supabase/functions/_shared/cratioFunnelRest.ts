@@ -3,6 +3,18 @@ import type { Draft, EndReason } from "./leadDraft.ts";
 export const hasFunnelRestCredentials = (env: (name: string) => string | undefined) => Boolean(env("CRATIO_REST_BASE_URL") && env("CRATIO_REST_API_KEY"));
 
 export const CUSTOMER_FUNNEL_SOURCE = "Website - Customer Web Funnel";
+export const CUSTOMER_FUNNEL_CAMPAIGN = "Customer Web Funnel";
+
+// The website records "direct" for visits without a referrer. Replace that
+// placeholder only on the way to Cratio, keeping real campaign data intact.
+export function dpCratioAttribution(source?: string | null, campaign?: string | null) {
+  const value = (raw: string | null | undefined, fallback: string) => {
+    const text = raw?.trim();
+    return !text || text.toLowerCase() === "direct" ? fallback : text;
+  };
+  return { source: value(source, CUSTOMER_FUNNEL_SOURCE), campaign: value(campaign, CUSTOMER_FUNNEL_CAMPAIGN) };
+}
+
 // The stage names are Cratio's own options, spelled exactly as they are configured there (including "servisable").
 export const STAGE = {
   CLOSED_WON: "CLOSED WON",
@@ -67,6 +79,7 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
   };
   const stage = funnelStage(draft, reason);
   if (stage) lead["Lead Stage"] = stage;
+  const dp = reason === "dp_paid" ? dpCratioAttribution(draft.attribution.source, draft.attribution.campaign) : null;
   const values: Record<string, string | number | null | undefined> = {
     email: draft.email, location: draft.journey.location, course: draft.selections.course?.name,
     courseFee: draft.selections.course?.price, expectedRevenue: draft.payment.total ?? draft.selections.course?.price,
@@ -77,10 +90,10 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
     paymentStatus: draft.payment.status, bookingId: draft.payment.bookingId, callbackTime: draft.callback.preferredTime,
     paymentId: String(paymentEvent?.details.paymentId ?? paymentEvent?.details.payment_id ?? ""),
     schedule: draft.selections.schedule ? JSON.stringify(draft.selections.schedule) : null,
-    campaign: draft.attribution.campaign, campaignContent: draft.attribution.content, medium: draft.attribution.medium,
+    source: dp?.source, campaign: dp?.campaign ?? draft.attribution.campaign, campaignContent: draft.attribution.content, medium: draft.attribution.medium,
   };
   const labels = { email: "Email Address", location: "Customer Location", course: "Course Applicable", courseFee: "Course Fee",
-    expectedRevenue: "Expected Revenue", licence4W: "4 Wheeler DL", campaign: "Campaign Name", campaignContent: "Campaign Content", medium: "Medium", ...fields };
+    expectedRevenue: "Expected Revenue", licence4W: "4 Wheeler DL", source: "Source", campaign: "Campaign Name", campaignContent: "Campaign Content", medium: "Medium", ...fields };
   for (const [key, label] of Object.entries(labels)) {
     const value = values[key];
     if (label && value != null && value !== "" && !Object.hasOwn(lead, label)) lead[label] = value;

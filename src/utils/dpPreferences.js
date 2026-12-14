@@ -5,6 +5,34 @@
 
 import { TIME_SLOTS, slotKey } from "./priorityHoldPreferences.js";
 
+// Only a location-based offer can be renewed by checking the same pin. A
+// scheduling shortfall needs a fresh schedule search. Never retry a payment.
+export async function savePreferencesForOffer(offer, form, payload, { save, checkLocation }) {
+  try {
+    await save({ ...payload, shortageId: offer.shortageId });
+    return offer;
+  } catch (error) {
+    if (error.status !== 404 || error.code !== "not_found" || offer.reason !== "NO_ACTIVE_INSTRUCTOR" ||
+        !form.inActivationZone || form.serviceable || !Number.isFinite(form.latitude) || !Number.isFinite(form.longitude)) {
+      throw error;
+    }
+  }
+
+  const result = await checkLocation({
+    latitude: form.latitude,
+    longitude: form.longitude,
+    location_label: form.locationName,
+    input_source: "search",
+  });
+  const next = result.dp;
+  if (result.serviceable !== false || !result.whiteZone || !next?.shortageId ||
+      next.shortageId === offer.shortageId || next.reason !== offer.reason || next.amount !== offer.amount) {
+    throw new Error("Availability or pricing has changed. Go back and select your pickup location again.");
+  }
+  await save({ ...payload, shortageId: next.shortageId });
+  return next;
+}
+
 export const DP_DAYS = [
   { key: "mon", label: "Mon" },
   { key: "tue", label: "Tue" },
