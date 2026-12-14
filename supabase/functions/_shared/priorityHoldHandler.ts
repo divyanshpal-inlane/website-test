@@ -20,6 +20,7 @@
 //   * Confirm is idempotent: a second confirm returns "already paid" and never creates a second CRM lead.
 
 import { draftOwnsLeadFor } from "./leadOwnership.ts";
+import { loadPickup, pinFields } from "./cratioPickup.ts";
 import { cratioHeaders } from "./cratioWebhook.ts";
 import { BookingError } from "./errors.ts";
 import { readBookingFlowConfig } from "./config.ts";
@@ -74,6 +75,8 @@ interface HoldRow {
   contact_name: string | null;
   contact_email: string | null;
   locality: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   status: string;
   flexible: boolean;
   has_four_wheeler_dl: boolean | null;
@@ -230,6 +233,7 @@ async function sendCratioLead(deps: PriorityHoldDeps, hold: HoldRow, settings: {
     base,
     new Date().toISOString(),
   );
+  Object.assign(payload, pinFields(hold));
   const ok = await postJson(deps, url, payload);
   const status = ok ? "sent" : "failed";
   await client
@@ -299,12 +303,15 @@ export async function handlePriorityHold(body: PriorityHoldBody, deps: PriorityH
       typeof body.attempted?.start_date === "string" && isValidDateISO(body.attempted.start_date)
         ? body.attempted.start_date
         : null;
+    const pickup = await loadPickup(client, leadId);
     const fields = {
       lead_id: leadId,
       phone_normalized: lead.phone_normalized,
       contact_name: lead.name ?? null,
       contact_email: lead.email ?? null,
-      locality: cleanText(body.locality, 120) || lead.locality || null,
+      locality: pickup?.label || cleanText(body.locality, 500) || lead.locality || null,
+      latitude: pickup?.latitude ?? null,
+      longitude: pickup?.longitude ?? null,
       flexible: prefs.value.flexible,
       has_four_wheeler_dl: typeof body.has_a_DL === "boolean" ? body.has_a_DL : null,
       attempted_start_date: attemptedStart,

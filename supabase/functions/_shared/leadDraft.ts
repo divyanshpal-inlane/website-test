@@ -5,9 +5,10 @@
 // Pure: no Deno, network or database imports. Nothing in this file talks to Cratio. (SHADOW mode: the sender that will use
 // buildCratioRecord() does not exist yet.)
 
+import { depositPoint, pin, pickupLabel, type Pickup } from "./cratioPickup.ts";
 import { callbackTimeLabel } from "./callbackTimes.ts";
 
-export const DRAFT_VERSION = 5;
+export const DRAFT_VERSION = 6;
 
 export type DraftState = "draft" | "ready" | "excluded" | "sending" | "sent" | "failed" | "unclear";
 /**
@@ -186,6 +187,8 @@ export interface LeadRow {
   gclid?: string | null;
 }
 export interface BookingRow {
+  hold_started_at?: string | null;
+  holdActive?: boolean;
   id: string;
   learner_id?: string;
   status: string;
@@ -197,7 +200,7 @@ export interface BookingRow {
   paid_at?: string | null;
   payment_id?: string | null;
   gateway_reference?: string | null;
-  updated_at?: string | null;
+  updated_at?: string;
   installment_mode?: string | null;
   installment1_amount?: number | string | null;
   latitude?: number | string | null;
@@ -212,6 +215,9 @@ export interface BookingRow {
   created_at?: string;
 }
 export interface ShortageRow {
+  location_label?: string | null;
+  /** The enrollment Ops schedules this deposit customer on (from funnel_dp_payments). */
+  enrollment_id?: string | null;
   id: string;
   payment_status?: string | null;
   paid_at?: string | null;
@@ -233,6 +239,7 @@ export interface CallbackRow {
 }
 
 export interface DraftSources {
+  pickup?: Pickup | null;
   lead: LeadRow;
   events: EventRow[];
   /** Newest first. */
@@ -245,6 +252,8 @@ export interface DraftSources {
   otherNumbers?: string[];
   /** The lessons of the visitor's bookings (Schedule rows): 'tentative' while Ops has not approved, 'booked' after. */
   lessons?: Array<{ booking_id?: string | null; date: string; start_time: string; status: string; instructor_name?: string | null }>;
+  /** The lessons of a deposit customer's enrollment (Schedule rows by enrollment_id). Empty until Ops assigns an instructor. */
+  dpLessons?: Array<{ enrollment_id?: string | null; booking_id?: string | null; date: string; start_time: string; status: string; instructor_name?: string | null }>;
   /** Ops decisions on the visitor's bookings (funnel_review_decisions), newest first. */
   decisions?: Array<{ booking_id?: string | null; decision: string; reason?: string | null; decided_at?: string | null }>;
   /** The course named by the latest course_selected event, looked up by the store (when no booking exists yet). */
@@ -296,6 +305,7 @@ export interface Draft {
   payment: {
     status: "none" | "dp_paid" | "paid";
     bookingId: string | null;
+    shortageId?: string;
     /** What was paid now. */
     amount: number | null;
     mode: "full" | "first_half" | null;
@@ -325,14 +335,22 @@ function waitlistCity(events: EventRow[]): string | null {
   return str(e.properties?.city) || "your area";
 }
 
-/** The first usable pick-up coordinates among the customer's records. */
-function pickCoords(rows: Array<{ latitude?: number | string | null; longitude?: number | string | null } | null | undefined>): { lat: number | null; lng: number | null } {
-  for (const r of rows) {
-    const lat = r ? Number(r.latitude) : NaN;
-    const lng = r ? Number(r.longitude) : NaN;
-    if (r && r.latitude != null && r.longitude != null && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng };
-  }
-  return { lat: null, lng: null };
+/** The proposed schedule of one purchase's lessons, or null when it has none yet. */
+function scheduleOf(rows: Array<{ date: string; start_time: string; status: string; instructor_name?: string | null }>): Draft["selections"]["schedule"] {
+  if (!rows.length) return null;
+  const sorted = [...rows].sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
+  return {
+    lessonCount: rows.length,
+    first: { date: sorted[0].date, startTime: sorted[0].start_time },
+    state: rows.some((l) => str(l.status).toLowerCase() !== "booked") ? "held" : "booked",
+    instructor: sorted.find((l) => l.instructor_name?.trim())?.instructor_name?.trim() || null,
+  };
+}
+
+export function depositSchedule(enrollmentId: string | null | undefined, lessons: DraftSources["dpLessons"]) {
+  if (!enrollmentId) return null;
+  return scheduleOf((lessons ?? []).filter((lesson) => lesson.enrollment_id === enrollmentId &&
+    ["booked", "tentative", "pending_payment"].includes(str(lesson.status).toLowerCase())));
 }
 
 /** The last of the given pages the visitor viewed. */
@@ -390,6 +408,19 @@ export function buildDraft(src: DraftSources): Draft {
   const paidDp = winner?.dp ?? null;
   const booking = paidBooking ?? (paidDp ? null : src.bookings[0] ?? null);
 
+  // Paid records own their pickup. A service-area name is not the address.
+  // Before payment the visitor can still move the pin after a failed checkout.
+  const current = !winner ? src.pickup : null;
+  const latestShortage = !winner && !booking && !current
+    ? [...src.shortages].sort((a, b) => str(b.created_at).localeCompare(str(a.created_at)))[0] : null;
+  const point = current ?? (paidDp ? depositPoint(paidDp, src.pickup) : booking ?? latestShortage);
+  const selectedLabel = pickupLabel(current?.label) || pickupLabel(paidDp?.location_label) ||
+    pickupLabel(booking?.location_name) || pickupLabel(latestShortage?.location_label);
+  // Legacy rows with only a pin must not take a label from a later unrelated search.
+  const coords = pin(point);
+  const location = selectedLabel || (coords.lat == null
+    ? str(loc?.properties?.locality) || str(lead.locality) || str(loc?.properties?.area_name) || null : null);
+
   const qualStatus = booking?.qualification?.licences?.["4W"]?.status;
   const dlFromEvent = /^4W_(dl|ll|none)$/.exec(str(dlEvent?.properties?.dl_status));
   const dpLicence = paidDp?.licence_type?.toLowerCase() ?? (paidDp?.service === "CLASSES_AND_RTO" ? "none" : null);
@@ -437,14 +468,20 @@ export function buildDraft(src: DraftSources): Draft {
         }
       : null;
 
-  const own = (r: { booking_id?: string | null }) => !r.booking_id || !booking || r.booking_id === (paidBooking ?? booking).id;
-  const lessons = (src.lessons ?? []).filter(own).filter((l) => ["tentative", "booked"].includes(str(l.status).toLowerCase()));
-  const sortedLessons = [...lessons].sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
-  const schedule: Draft["selections"]["schedule"] = lessons.length
-    ? { lessonCount: lessons.length, first: { date: sortedLessons[0].date, startTime: sortedLessons[0].start_time }, state: lessons.some((l) => str(l.status).toLowerCase() === "tentative") ? "held" : "booked", instructor: sortedLessons.find((l) => l.instructor_name)?.instructor_name ?? null }
-    : null;
+  const bookingPin = pin(booking);
+  const samePickup = !current || (bookingPin.lat != null && bookingPin.lng != null &&
+    Math.abs(bookingPin.lat - current.latitude) <= 0.000001 && Math.abs(bookingPin.lng - current.longitude) <= 0.000001);
+  const own = (r: { booking_id?: string | null }) => samePickup && !!booking && r.booking_id === booking.id;
+  const lessons = (src.lessons ?? []).filter(own).filter((l) => {
+    const status = str(l.status).toLowerCase();
+    return status === "booked" || status === "tentative" ||
+      (status === "pending_payment" && (!!paidBooking || booking?.holdActive === true));
+  });
+  // A deposit customer has no booking yet: the instructor comes from the lessons of
+  // their own enrollment (funnel_dp_payments.enrollment_id -> Schedule.enrollment_id).
+  const schedule = scheduleOf(lessons) ?? depositSchedule(paidDp?.enrollment_id, src.dpLessons);
 
-  const decisionRow = (src.decisions ?? []).find((d) => !d.booking_id || !paidBooking || d.booking_id === paidBooking.id);
+  const decisionRow = (src.decisions ?? []).find((d) => !d.booking_id || d.booking_id === booking?.id);
   const ops: Draft["ops"] = decisionRow && ["approved", "rejected"].includes(str(decisionRow.decision)) ? { decision: str(decisionRow.decision) as "approved" | "rejected", reason: decisionRow.reason ? str(decisionRow.reason) : null, decidedAt: decisionRow.decided_at ?? null } : null;
 
   const timeline = [
@@ -482,10 +519,10 @@ export function buildDraft(src: DraftSources): Draft {
     journey: {
       lastStep: steps[steps.length - 1] ?? null,
       steps: steps.slice(-12),
-      location: str(loc?.properties?.locality) || str(loc?.properties?.area_name) || booking?.location_name || str(lead.locality) || null,
+      location,
       serviceable: typeof loc?.properties?.serviceable === "boolean" ? (loc.properties.serviceable as boolean) : null,
       outOfZone: wentOutOfZone(events),
-      coords: pickCoords([paidBooking, booking, paidDp, ...src.shortages]),
+      coords,
       licence4W,
       twoWheeler: { has: typeof twoWheeler?.has === "boolean" ? twoWheeler.has : null, sameState: typeof twoWheeler?.sameState === "boolean" ? twoWheeler.sameState : null },
       path,
@@ -493,7 +530,7 @@ export function buildDraft(src: DraftSources): Draft {
     },
     customer: { existing: src.existingCustomer === true, otherNumbers: [...new Set(src.otherNumbers ?? [])].slice(0, 5) },
     selections: { course, licenceService, startDate: booking?.learner_preferences?.startDate ?? null, preferences, schedule },
-    payment: { status: paidBooking ? "paid" : paidDp ? "dp_paid" : "none", bookingId: paidBooking?.id ?? null, amount, mode, total, dueLater: total != null && amount != null && mode === "first_half" ? Math.max(0, total - amount) : mode === "full" ? 0 : null },
+    payment: { status: paidBooking ? "paid" : paidDp ? "dp_paid" : "none", bookingId: paidBooking?.id ?? null, ...(paidDp ? { shortageId: paidDp.id } : {}), amount, mode, total, dueLater: total != null && amount != null && mode === "first_half" ? Math.max(0, total - amount) : mode === "full" ? 0 : null },
     ops,
     signals: {
       availabilityProblem: availabilitySignal(events),
@@ -675,6 +712,12 @@ export function buildCratioRecord(draft: Draft, reason: EndReason, settings: Pic
   set(L.email, draft.email);
   set(L.leadDate, istDate(draft.lead.firstSeenAt));
   set(L.notes, buildNote(draft, reason));
+  set("Customer Location", draft.journey.location);
+  set("Instructor Name", draft.selections.schedule?.instructor);
+  if (draft.journey.coords?.lat != null && draft.journey.coords.lng != null) {
+    set("Latitude", String(draft.journey.coords.lat));
+    set("Longitude", String(draft.journey.coords.lng));
+  }
   const missing: string[] = [];
   const stage = settings.stages[reason];
   if (stage) set(L.stage, stage);

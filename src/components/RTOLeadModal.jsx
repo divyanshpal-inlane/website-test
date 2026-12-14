@@ -5,6 +5,7 @@ import {
   resolveUTMsForSubmission,
   buildLeadSource,
 } from "../utils/utmTracking";
+import { selectedPickup, crmPickupFields } from "../utils/locationLabel";
 import { captureFunnelLead, trackFunnelEvent } from "../utils/funnelTracking";
 /**
  * RTOLeadModal
@@ -67,28 +68,15 @@ function LocationAutocompleteInput({
 
     autocompleteRef.current = new places.Autocomplete(inputRef.current, {
       componentRestrictions: { country: "IN" },
-      fields: ["address_components", "formatted_address"],
+      fields: ["name", "formatted_address", "geometry"],
     });
 
     autocompleteRef.current.addListener("place_changed", () => {
       const place = autocompleteRef.current?.getPlace();
-      if (!place?.address_components) return;
-
-      // Same city (locality) + area (sublocality_level_1) extraction as
-      // components/locationSelector.jsx.
-      let city = "";
-      let area = "";
-      place.address_components.forEach((component) => {
-        if (component.types.includes("locality")) city = component.long_name;
-        if (component.types.includes("sublocality_level_1"))
-          area = component.long_name;
-      });
-
-      onChangeRef.current(
-        [area, city].filter(Boolean).join(", ") ||
-          place.formatted_address ||
-          "",
-      );
+      const pickup = selectedPickup(place, inputRef.current);
+      if (!pickup) return;
+      inputRef.current.value = pickup.locationName;
+      onChangeRef.current(pickup.locationName, pickup);
     });
 
     return () => {
@@ -117,6 +105,7 @@ export default function RTOLeadModal({ open, onClose, service, onSubmit }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [pickup, setPickup] = useState(null);
   const [location, setLocation] = useState("");
   const [serviceInterest, setServiceInterest] = useState("");
   const [loading, setLoading] = useState(false);
@@ -202,6 +191,8 @@ export default function RTOLeadModal({ open, onClose, service, onSubmit }) {
         email,
         phone: `+91${phone}`,
         locality: location,
+        customerLocation: location,
+        ...crmPickupFields(pickup),
         service: service || "",
         serviceInterest: serviceInterest.trim() || "",
         adName: "RTO Lead Form",
@@ -225,6 +216,8 @@ export default function RTOLeadModal({ open, onClose, service, onSubmit }) {
         name,
         email,
         locality: location,
+        customerLocation: location,
+        ...crmPickupFields(pickup),
         service: service || "",
         service_interest: serviceInterest.trim() || "",
         source: "rto_modal",
@@ -258,6 +251,7 @@ export default function RTOLeadModal({ open, onClose, service, onSubmit }) {
       setEmail("");
       setPhone("");
       setLocation("");
+      setPickup(null);
       setServiceInterest("");
     } catch (err) {
       console.error("Submission Error:", err);
@@ -452,7 +446,8 @@ export default function RTOLeadModal({ open, onClose, service, onSubmit }) {
                   id="rto-location"
                   placeholder="City / RTO area"
                   defaultValue={location}
-                  onChange={(value) => {
+                  onChange={(value, selection) => {
+                    setPickup(selection ?? null);
                     setLocation(value);
                     setErrors((prev) => ({ ...prev, location: "" }));
                   }}

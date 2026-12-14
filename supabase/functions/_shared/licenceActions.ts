@@ -51,7 +51,8 @@ import { findFunnelPurchase } from "./funnelPurchase.ts";
 import { draftOwnsLeadFor } from "./leadOwnership.ts";
 import { cratioHeaders } from "./cratioWebhook.ts";
 import { buildDraft } from "./leadDraft.ts";
-import { loadSources } from "./leadDraftStore.ts";
+import { pinFields } from "./cratioPickup.ts";
+import { loadSources, loadSchedule } from "./leadDraftStore.ts";
 import { buildLeadFromRules, stageFor } from "./leadMapping.ts";
 
 export const bookingKey = (bookingId: string, kind: string) => `booking:${bookingId}:${kind}`;
@@ -176,6 +177,12 @@ export function buildHandlers(deps: ActionDeps): OutboxHandlers {
       },
       mapping,
     );
+    const lessons = await loadSchedule(client, [String(row.booking_id)]);
+    const assigned = lessons.filter((l) => l.booking_id === row.booking_id && l.instructor_name &&
+      ["pending_payment", "tentative", "booked"].includes(String(l.status).toLowerCase()))
+      .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time))[0];
+    Object.assign(payload, pinFields(b));
+    if (assigned?.instructor_name) payload.instructorName = assigned.instructor_name.trim();
     const r = await postToCratio(deps, payload);
     return r.ok ? { ok: true, result: { status: r.status, body: r.body } } : { ok: false, error: r.error };
   };

@@ -74,6 +74,9 @@ interface SlotsRequest {
   from?: string;
   days?: number;
   femaleInstructorPreference?: boolean;
+  locationName?: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
   learnerLat?: number | null;
   learnerLng?: number | null;
   firstSlot?: { date?: string; start?: string };
@@ -768,7 +771,7 @@ serve(async (req) => {
             sessionId,
             userAgent: req.headers.get("user-agent"),
             location: {
-              label: area?.name ?? null,
+              label: (typeof body.locationName === "string" && body.locationName.trim().slice(0, 500)) || area?.name || null,
               areaId: area?.id ?? null,
               areaName: area?.name ?? null,
               latitude: location?.lat ?? null,

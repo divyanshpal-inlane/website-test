@@ -338,7 +338,7 @@ const LESSONS = [
 
 test("v2 draft for a paid DL holder: preferences, proposed schedule, payment mode, and Ops' decision", () => {
   const d = buildDraft(src({ bookings: [PAID_DL], lessons: LESSONS }));
-  assert.equal(d.v, 5);
+  assert.equal(d.v, 6);
   assert.deepEqual(d.selections.preferences, { startDate: "2026-12-15", flexible: false, days: ["Monday", "Wednesday"], times: ["9 AM–12 PM", "6–9 PM"] });
   assert.deepEqual(d.selections.schedule, { lessonCount: 2, first: { date: "2026-12-15", startTime: "09:00:00" }, state: "held", instructor: null });
   assert.deepEqual([d.payment.status, d.payment.mode, d.payment.amount, d.payment.total, d.payment.dueLater], ["paid", "first_half", 2000, 4000, 2000]);

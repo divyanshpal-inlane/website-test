@@ -7,6 +7,7 @@
 import { hasFunnelRestCredentials } from "./cratioFunnelRest.ts";
 import { findFunnelPurchase } from "./funnelPurchase.ts";
 import { cratioCourseOption } from "./cratioCourseOption.ts";
+import { loadPickup, pinFields } from "./cratioPickup.ts";
 import { cratioHeaders } from "./cratioWebhook.ts";
 export interface AbandonSettings {
   enabled: boolean;
@@ -261,7 +262,8 @@ export async function processAbandonedLeads(deps: AbandonDeps): Promise<AbandonS
         if (c) course = { name: c.name ?? null, lessons: c.total_lessons ?? null, price: c.price == null ? null : Number(c.price) };
       }
       const locEvent = [...evs].reverse().find((e) => e.event_name === "location_entered");
-      const location = str(locEvent?.properties?.locality) || str(locEvent?.properties?.area_name) || str(lead.locality) || null;
+      const pickup = await loadPickup(client, id);
+      const location = pickup?.label || str(locEvent?.properties?.locality) || str(locEvent?.properties?.area_name) || str(lead.locality) || null;
       const ctx: AbandonContext = {
         name: str(lead.name),
         email: str(lead.email),
@@ -275,7 +277,7 @@ export async function processAbandonedLeads(deps: AbandonDeps): Promise<AbandonS
         locationLabel: location,
         utm: { source: str(lead.utm_source) || null, medium: str(lead.utm_medium) || null, campaign: str(lead.utm_campaign) || null, content: str(lead.utm_content) || null, term: str(lead.utm_term) || null, gclid: str(lead.gclid) || null },
       };
-      const payload = buildAbandonedPayload(ctx);
+      const payload = { ...buildAbandonedPayload(ctx), ...pinFields(pickup) };
 
       let ok = false;
       let status = 0;

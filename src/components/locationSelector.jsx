@@ -3,6 +3,8 @@ import { Map, useMapsLibrary } from "@vis.gl/react-google-maps";
 import { MapPin } from "lucide-react";
 import { TextField, FormControl } from "@mui/material";
 
+import { selectedPickup } from "../utils/locationLabel";
+
 const LocationSelector = ({ formData, setFormData }) => {
   const [addressLat, setAddressLat] = useState();
   const [addressLng, setAddressLng] = useState();
@@ -16,12 +18,14 @@ const LocationSelector = ({ formData, setFormData }) => {
     
     autocompleteRef.current = new places.Autocomplete(inputRef.current, {
       componentRestrictions: { country: "IN" },
-      fields: ["address_components", "formatted_address", "geometry"],
+      fields: ["name", "address_components", "formatted_address", "geometry"],
     });
 
     autocompleteRef.current.addListener("place_changed", () => {
       const place = autocompleteRef.current?.getPlace();
-      if (!place?.geometry?.location) return;
+      const pickup = selectedPickup(place, inputRef.current);
+      if (!pickup) return;
+      inputRef.current.value = pickup.locationName;
 
       const lat = place.geometry.location.lat();
       const lng = place.geometry.location.lng();
@@ -44,6 +48,7 @@ const LocationSelector = ({ formData, setFormData }) => {
 
       setFormData(prev => ({
         ...prev,
+        pickup,
         city,
         area
       }));
@@ -117,6 +122,7 @@ const LocationSelector = ({ formData, setFormData }) => {
       <FormControl fullWidth>
         <TextField
           inputRef={inputRef}
+          onChange={() => setFormData(prev => ({ ...prev, pickup: null, city: "", area: "" }))}
           placeholder="Search for your location"
           fullWidth
           variant="outlined"

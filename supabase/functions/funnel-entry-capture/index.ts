@@ -12,6 +12,7 @@ import { errorResponse } from "../_shared/errors.ts";
 // Response (200): { ok, matchedExistingLead, duplicateCapture }
 // Errors: 422 validation_error (with `fields`) / invalid_session · 409 session_identity_conflict · 429 rate_limited · 500
 
+import { savePickup } from "../_shared/cratioPickup.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { serviceClient } from "../_shared/client.ts";
@@ -123,6 +124,10 @@ serve(async (req: Request) => {
     occurredAt: body.occurred_at,
   });
 
+  if (outcome.ok) {
+    await savePickup(client, body.client_session_id, body.location_label,
+      { latitude: body.latitude, longitude: body.longitude }, body.selected_at_ms);
+  }
   // The proof fields only matter to the price lock, which no longer exists for this flow.
   const { priceUnlockProof: _proof, pricesUnlocked: _unlocked, cratioDelivery: _cratio, ...safe } = outcome.body as Record<string, unknown>;
   return jsonResponse(outcome.ok ? safe : outcome.body, outcome.status);

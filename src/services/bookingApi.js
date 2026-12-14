@@ -77,13 +77,15 @@ export function getBookingConfig() {
  * The visitor's name and phone, given as they enter the funnel. Creates or matches the lead; sends nothing to any CRM
  * (a visitor who does not pay is sent later by the server).
  */
-export async function captureFunnelEntry({ name, phone }, { rotateOnConflict = false } = {}) {
+export async function captureFunnelEntry({ name, phone, pickup }, { rotateOnConflict = false } = {}) {
   const call = () =>
     invoke(
       "funnel-entry-capture",
       withSession({
         name,
         phone,
+        ...(pickup?.locationName && Number.isFinite(pickup.latitude) && Number.isFinite(pickup.longitude)
+          ? { location_label: pickup.locationName, latitude: pickup.latitude, longitude: pickup.longitude, selected_at_ms: Date.now() } : {}),
         page_path: typeof window !== "undefined" ? window.location.pathname : "/",
         attribution: getFunnelAttribution(),
       }),
@@ -136,7 +138,7 @@ function withSession(payload) {
 export function checkLocationServiceability({ latitude, longitude, input_source, location_label }) {
   return invoke(
     "check-location-serviceability",
-    withSession({ latitude, longitude, input_source, ...(location_label ? { location_label } : {}) }),
+    withSession({ latitude, longitude, selected_at_ms: Date.now(), input_source, ...(location_label ? { location_label } : {}) }),
   );
 }
 

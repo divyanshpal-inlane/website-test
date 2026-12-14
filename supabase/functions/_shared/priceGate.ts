@@ -47,6 +47,7 @@ import {
   type FunnelDbClient,
 } from "./funnelStore.ts";
 import { emitFunnelEvent, syncLeadProgress } from "./funnelEvents.ts";
+import { loadPickup, pinFields } from "./cratioPickup.ts";
 import { buildCratioPayload, buildFullPhone } from "./leadAttribution.ts";
 
 export const PRICING_EXPERIMENT_SETTING_KEY = "pricing_experiment";
@@ -362,11 +363,13 @@ async function deliverCratioIfAllowed(
     return status === "sent" ? "already_sent" : "in_progress";
   }
 
+  const pickup = await loadPickup(client, leadId);
   const base: Record<string, string> = {
     email: lead.email,
     name: lead.name,
     phone: buildFullPhone("91", phone10),
-    locality: "",
+    locality: pickup?.label ?? "",
+    ...(pickup ? { customerLocation: pickup.label, ...pinFields(pickup) } : {}),
     adName: "Website Price Unlock",
     leadSource: PRICE_UNLOCK_CAPTURE_SOURCE,
     serviceInterest: "Course pricing",

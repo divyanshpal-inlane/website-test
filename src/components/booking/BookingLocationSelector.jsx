@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { CheckCircle2, ChevronDown, Loader2, MapPin, XCircle, Navigation, Search } from "lucide-react";
 import { checkLocationServiceability } from "../../services/bookingApi";
-import { displayLocation, isPlaceName, readableLocation } from "../../utils/locationLabel";
+import { displayLocation, isPlaceName, readableLocation, selectedPickup } from "../../utils/locationLabel";
 
 // A name from the server counts only if it is words (never "12.96, 76.15").
 const textOnly = (v) => (isPlaceName(v) ? String(v).trim() : "");
@@ -32,7 +32,9 @@ export default function BookingLocationSelector({
   const markerRef = useRef(null);
   const clickListenerRef = useRef(null);
   const autoRef = useRef(null);
-  const selectedPlaceRef = useRef(null);
+  const selection = useRef(0);
+  const picked = useRef(null);
+  useEffect(() => () => { selection.current++; }, []);
   // The name of the place the visitor clicked in the suggestions (kept so a location is always shown as text).
   const placeNameRef = useRef("");
 
@@ -75,7 +77,10 @@ export default function BookingLocationSelector({
 
   const checkAndUpdate = useCallback(async (latitude, longitude, rawName, inputSource = "unknown") => {
     // Always text: a coordinates label becomes the clicked place's name, or nothing (the area name fills in below).
-    const locationName = readableLocation(rawName, [placeNameRef.current]);
+    const version = ++selection.current;
+    const locationName = readableLocation(rawName);
+    onChangeRef.current({ serviceable: false, inActivationZone: false, dpOffer: null, dpShortageId: null,
+      areaId: null, areaName: null, latitude, longitude, locationName, placeName: locationName, softHold: null });
     setChecking(true);
     setError(null);
     const fail = () => {
@@ -94,7 +99,8 @@ export default function BookingLocationSelector({
       });
     };
     try {
-const result = await checkLocationServiceability({ latitude, longitude, input_source: inputSource, location_label: locationName });
+      const result = await checkLocationServiceability({ latitude, longitude, input_source: inputSource, location_label: locationName });
+      if (version !== selection.current) return;
 
       const areaLabel = result.areaName || "Not serviceable";
       console.log(
@@ -141,7 +147,8 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
         fail();
         navigate("/book/not-in-area");
       }
-} catch (e) {
+    } catch (e) {
+      if (version !== selection.current) return;
       console.error("[location] serviceability check failed:", e);
       setError(
         e?.code === "validation_error" && typeof e?.message === "string"
@@ -150,7 +157,7 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
       );
       fail();
     } finally {
-      setChecking(false);
+      if (version === selection.current) setChecking(false);
     }
   }, []);
 
@@ -159,7 +166,7 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
   const labelFor = useCallback(async (lat, lng) => {
     const gm = window.google?.maps;
     const guess = gm ? await geocodeLatLng(gm, lat, lng) : null;
-    return guess || inputRef.current?.value?.trim() || placeNameRef.current || "Selected location";
+    return guess || "Selected location";
   }, []);
 
   // Single entry point for any picked location: move pin, zoom map, check serviceability
@@ -193,7 +200,11 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
           const dLat = p.lat();
           const dLng = p.lng();
           void (async () => {
+            const version = ++selection.current;
             const dLabel = await labelFor(dLat, dLng);
+            if (version !== selection.current) return;
+            placeNameRef.current = dLabel;
+            picked.current = { lat: dLat, lng: dLng, label: dLabel };
             if (inputRef.current) inputRef.current.value = dLabel;
             setSelected({ lat: dLat, lng: dLng, label: dLabel });
             checkAndUpdate(dLat, dLng, dLabel, "map_pin");
@@ -206,6 +217,9 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
         map.setZoom(PICK_ZOOM);
       }
 
+      picked.current = { lat, lng, label };
+      placeNameRef.current = label;
+      if (inputRef.current) inputRef.current.value = label;
       setSelected({ lat, lng, label });
       checkAndUpdate(lat, lng, label, inputSource);
     },
@@ -230,7 +244,9 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
       const lat = e.latLng.lat();
       const lng = e.latLng.lng();
       void (async () => {
+        const version = ++selection.current;
         const label = await labelFor(lat, lng);
+        if (version !== selection.current) return;
         applyLocation(lat, lng, label, "map_click");
       })();
     });
@@ -268,14 +284,8 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
       });
       ac.addListener("place_changed", () => {
         const place = ac.getPlace();
-        const loc = place?.geometry?.location;
-        if (!loc) return;
-        const lat = loc.lat();
-        const lng = loc.lng();
-        const label = place.formatted_address || place.name || inputRef.current?.value || "";
-        placeNameRef.current = place.name || "";
-        if (inputRef.current) inputRef.current.value = place.name || label;
-        applyLocation(lat, lng, label);
+        const pickup = selectedPickup(place, inputRef.current);
+        if (pickup) applyLocation(pickup.latitude, pickup.longitude, pickup.locationName);
       });
       autoRef.current = ac;
     } catch (err) {
@@ -301,7 +311,13 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
       );
       return;
     }
+    if (picked.current?.label === text) {
+      applyLocation(picked.current.lat, picked.current.lng, text);
+      return;
+    }
+    const version = ++selection.current;
     const pt = await geocodeText(maps, text);
+    if (version !== selection.current || text !== inputRef.current?.value?.trim()) return;
     if (pt) {
       applyLocation(pt.lat, pt.lng, text);
     } else {
@@ -316,12 +332,15 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
     }
     setChecking(true);
     setError(null);
+    const version = ++selection.current;
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (version !== selection.current) return;
         const { latitude, longitude } = position.coords;
         applyLocation(latitude, longitude, "Current location (GPS)", "gps");
       },
       (err) => {
+        if (version !== selection.current) return;
         let msg = "We couldn't get your location. ";
         switch (err.code) {
           case err.PERMISSION_DENIED:
@@ -424,6 +443,21 @@ const result = await checkLocationServiceability({ latitude, longitude, input_so
               type="text"
               autoComplete="off"
               placeholder="Search your apartment or landmark"
+              defaultValue={form.locationName || ""}
+              onChange={() => {
+                selection.current++;
+                picked.current = null;
+                setChecking(false);
+                setAutoPending(false);
+                if (form.locationName || form.latitude != null) {
+                  onChangeRef.current({
+                    areaId: null, areaName: null, latitude: null, longitude: null,
+                    locationName: "", placeName: null, serviceable: false, inActivationZone: false,
+                    dpOffer: null, dpShortageId: null, softHold: null, planPreview: null,
+                    startDate: null, preferredSlots: [],
+                  });
+                }
+              }}
               className="lane-input pl-11"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {

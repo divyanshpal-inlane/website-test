@@ -1,3 +1,4 @@
+import { depositPoint, loadPickup } from "./cratioPickup.ts";
 import { assertGatewayKey, verifyCapturedPayment } from "./razorpayValidation.ts";
 // The logic behind the `priority-hold` edge function (the DP flow). Dependencies (database client, fetch, environment,
 // user agent) are injected so the same code runs under the Node test harness.
@@ -31,6 +32,8 @@ import { BookingError } from "./errors.ts";
 import { isLicenceType, outcomeReasonFromShortage, readLicenceFlowSettings, salesNoteFor } from "./licenceFlow.ts";
 import { readCratioMapping } from "./cratioMapping.ts";
 import { runAfterTokenPaid } from "./licenceActions.ts";
+import { loadDepositSchedules } from "./leadDraftStore.ts";
+import { depositSchedule } from "./leadDraft.ts";
 import { draftOwnsLeadFor } from "./leadOwnership.ts";
 import { cratioHeaders } from "./cratioWebhook.ts";
 import { readBookingFlowConfig } from "./config.ts";
@@ -87,6 +90,7 @@ export interface DpDeps {
 }
 
 interface Shortage {
+  service?: string | null;
   licence_type?: string | null;
   id: string;
   client_session_id: string;
@@ -288,6 +292,7 @@ async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: strin
       : { data: null };
     const l = (lead ?? {}) as Record<string, string | null>;
 
+    const point = depositPoint(row, row.lead_id ? await loadPickup(client, row.lead_id) : null);
     const note = {
       amountRupees: Number(row.dp_amount),
       reason: row.shortage_reason,
@@ -295,7 +300,7 @@ async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: strin
       paymentId: pay.paymentId,
       paidAtIst: formatIst(new Date(pay.paidAtIso)),
       course: row.course_name ? { name: row.course_name, price: row.course_price == null ? null : Number(row.course_price), totalLessons: row.course_lessons } : null,
-      location: { label: row.location_label, latitude: row.latitude, longitude: row.longitude },
+      location: { label: row.location_label, latitude: point.latitude, longitude: point.longitude },
       originalRequest: row.availability_requirements,
       algorithmFlag: row.algorithm_flag,
     };
@@ -314,6 +319,8 @@ async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: strin
         followUpNote,
         additionalNote,
         locationLabel: row.location_label ?? "",
+        latitude: point.latitude,
+        longitude: point.longitude,
         course: row.course_name ? { name: row.course_name, price: row.course_price == null ? null : Number(row.course_price), totalLessons: row.course_lessons } : null,
         fourWheelerDl: four,
         twoWheelerDl: twoState === null ? null : twoState === "active_dl",
@@ -323,6 +330,16 @@ async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: strin
       },
       settings.cratioKeys,
     );
+
+    // A retry can occur after Ops has already assigned this deposit's instructor.
+    // A missing enrollment must never prevent delivery of the payment lead.
+    try {
+      const { dpEnrollment, dpLessons } = await loadDepositSchedules(client, [row.id]);
+      const teacher = depositSchedule(dpEnrollment.get(row.id), dpLessons)?.instructor;
+      if (teacher) payload.instructorName = teacher;
+    } catch {
+      console.warn("DP instructor lookup unavailable");
+    }
 
     // Spec: the token lead is also in the "add services" filter and carries the sales-call note.
     {
@@ -525,7 +542,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       outcome_reason: outcomeReasonFromShortage(String(s.shortage_reason)),
       updated_at: now.toISOString(),
     };
-    const place = cleanText(body.locality, 160);
+    const place = cleanText(body.locality, 500);
     if (place && !s.location_label) patch.location_label = place;
     else if (!s.location_label && lead.locality) patch.location_label = lead.locality;
 

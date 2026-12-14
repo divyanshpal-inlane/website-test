@@ -109,6 +109,7 @@ export default function SchedulePage() {
     has_a_DL: form.has_a_DL,
     scheduleNow: direct,
     femaleInstructorPreference: form.femalePreference,
+    locationName: displayLocation(form),
     learnerLat: form.latitude,
     learnerLng: form.longitude,
   });
@@ -186,6 +187,7 @@ export default function SchedulePage() {
     has_a_DL: form.has_a_DL,
     scheduleNow: true,
     femaleInstructorPreference: Boolean(form.femalePreference),
+    locationName: displayLocation(form),
     learnerLat: form.latitude,
     learnerLng: form.longitude,
   });

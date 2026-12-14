@@ -487,6 +487,18 @@ test("direct DP payment sends funnel labels to Cratio without changing the track
   assert.deepEqual([lead.utm_source, lead.utm_campaign], ["direct", "direct"]);
 });
 
+test("CRM: direct DP delivery includes the instructor on the captured enrollment only", async () => {
+  const { w, confirm } = await readyToPay(crm);
+  const db = w.db.tables;
+  db.funnel_dp_payments[0].enrollment_id = "course1";
+  db.Instructor = [{ id_instructor: "i1", name: "Meena" }];
+  db.Schedule.push({ enrollment_id: "course1", instructor_id: "i1", status: "booked", date: "2026-12-18", start_time: "11:00" });
+  await confirm();
+  const body = JSON.parse(w.cratioPosts()[0].init.body);
+  assert.equal(body.instructorName, "Meena");
+  assert.equal(body.customerLocation, shortages(w)[0].location_label);
+});
+
 test("CRM lead: created only after the verified payment, once, with stage 'DP Paid - Classes' and the structured notes", async () => {
   const { w, id, confirm } = await readyToPay(crm);
   assert.equal(w.cratioPosts().length, 0, "nothing is sent before payment");

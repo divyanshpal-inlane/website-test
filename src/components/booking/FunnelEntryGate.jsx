@@ -24,7 +24,7 @@ function messageFor(error) {
  *
  * UI-only restyle: same state, validation and submit behaviour.
  */
-export default function FunnelEntryGate({open, onCaptured, onClose }) {
+export default function FunnelEntryGate({open, pickup, onCaptured, onClose }) {
   const titleId = useId();
   const nameRef = useRef(null);
   const inFlight = useRef(false);
@@ -61,7 +61,7 @@ export default function FunnelEntryGate({open, onCaptured, onClose }) {
     try {
       const name = values.name.trim().replace(/\s+/g, " ");
       const phone = cleanPhone(values.phone);
-      await captureFunnelEntry({ name, phone }, { rotateOnConflict: true });
+      await captureFunnelEntry({ name, phone, pickup }, { rotateOnConflict: true });
       onCaptured({ name, phone });
     } catch (error) {
       setSubmitError(messageFor(error));

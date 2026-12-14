@@ -9,6 +9,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { debounce } from 'lodash';
 import ScrollToTop from '../components/ScrollToTop';
 import { useLocation } from 'react-router-dom';
+import { crmPickupFields } from "../utils/locationLabel";
 import LocationSelector from '../components/locationSelector';
 import { APIProvider } from '@vis.gl/react-google-maps';
 
@@ -273,6 +274,7 @@ const Signup = () => {
       // Submit to Cratio webhook
       const cratioPayload = {
         ...payload,
+        ...crmPickupFields(formData.pickup),
         // Add any additional fields required by Cratio
         source: utmSource,
         timestamp: new Date().toISOString()

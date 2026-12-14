@@ -15,6 +15,7 @@ import { errorResponse, isBookingError, BookingError } from "../_shared/errors.t
 import { serviceClient } from "../_shared/client.ts";
 import { fetchServiceZones, fetchActiveAreas } from "../_shared/queries.ts";
 import { readBookingFlowConfig } from "../_shared/config.ts";
+import { savePickup } from "../_shared/cratioPickup.ts";
 import { resolveServiceability, type ServiceabilityInput } from "../_shared/serviceability.ts";
 import {
   deriveCoordinateClientEventId,
@@ -59,6 +60,7 @@ serve(async (req) => {
       input_source?: unknown;
       /** Optional human label for the point (what the visitor typed / picked). Used only for the shortage record. */
       location_label?: unknown;
+      selected_at_ms?: unknown;
     };
 
     const hasLat = body.latitude !== undefined && body.latitude !== null && body.latitude !== "";
@@ -88,6 +90,7 @@ serve(async (req) => {
       );
     }
 
+    const selectedAt = body.selected_at_ms ?? Date.now();
     const inputSource =
       typeof body.input_source === "string" && body.input_source
         ? body.input_source.slice(0, 24)
@@ -148,13 +151,15 @@ serve(async (req) => {
       lng,
       result,
       sessionId: body.client_session_id,
-      locationLabel: cleanText(body.location_label, 160) || null,
+      locationLabel: cleanText(body.location_label, 500) || null,
       userAgent: req.headers.get("user-agent"),
     });
 
+    await savePickup(client, body.client_session_id, body.location_label, { latitude: lat, longitude: lng }, selectedAt);
+
     // `location_entered` fires for EVERY completed check (serviceable or not)
     // because a non-serviceable point is still a location the customer
-    // entered. The raw coordinates are NEVER persisted: the idempotency key
+    // entered. The analytics event omits raw coordinates: the idempotency key
     // is a hash of them and the properties carry only the resolved area.
     try {
       await emitServerEvent(client as never, {

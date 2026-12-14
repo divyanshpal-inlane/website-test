@@ -5,6 +5,8 @@ import { loadMapsApi, geocodeText } from "../../lib/googleMapsLoader";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
 import { useBooking } from "../../context/BookingContext";
 
+import { selectedPickup } from "../../utils/locationLabel";
+
 // Roughly the Bengaluru urban area. It only BIASES the suggestions (Bengaluru places first); it must not restrict them,
 // or outskirts such as Hoskote, Harohalli or Dobbaspet disappear, which page 1's search (no bounds) still offers.
 const BENGALURU_BOUNDS = { south: 12.72, west: 77.38, north: 13.25, east: 77.85 };
@@ -30,6 +32,7 @@ export default function HomepageLocationSearch() {
   const inputRef = useRef(null);
   const autoRef = useRef(null);
   const pickedRef = useRef(null); // { lat, lng, label, text } from a suggestion or the GPS button
+  const searchVersion = useRef(0);
 
   // undefined = loading, null = failed / no key, object = ready
   const [maps, setMaps] = useState(undefined);
@@ -81,6 +84,7 @@ export default function HomepageLocationSearch() {
           serviceable: false,
           inActivationZone: false,
           dpOffer: null,
+          dpShortageId: null,
           startDate: null,
           preferredSlots: [],
           planPreview: null,
@@ -103,11 +107,14 @@ export default function HomepageLocationSearch() {
       });
       ac.addListener("place_changed", () => {
         const place = ac.getPlace();
-        const loc = place?.geometry?.location;
-        if (!loc) return;
-        const label = place.formatted_address || place.name || inputRef.current?.value || "";
-        if (inputRef.current) inputRef.current.value = place.name || label;
-        pickedRef.current = { lat: loc.lat(), lng: loc.lng(), label, text: inputRef.current?.value?.trim() || "" };
+        const picked = selectedPickup(place, inputRef.current);
+        pickedRef.current = null;
+        if (!picked) return;
+        searchVersion.current++;
+        setBusy(false);
+        const { latitude: lat, longitude: lng, locationName: label } = picked;
+        if (inputRef.current) inputRef.current.value = label;
+        pickedRef.current = { lat, lng, label, text: label };
         setError(null);
       });
       autoRef.current = ac;
@@ -144,7 +151,9 @@ export default function HomepageLocationSearch() {
       // Free text (e.g. an apartment name): resolve it to a point.
       setBusy(true);
       try {
+        const version = ++searchVersion.current;
         const pt = await geocodeText(maps, text);
+        if (version !== searchVersion.current || inputRef.current?.value?.trim() !== text) return;
         if (pt) {
           goToFunnel({ lat: pt.lat, lng: pt.lng, label: text });
         } else {
@@ -164,14 +173,17 @@ export default function HomepageLocationSearch() {
     }
     setBusy(true);
     setError(null);
+    const version = ++searchVersion.current;
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (version !== searchVersion.current) return;
         const { latitude, longitude } = position.coords;
         if (inputRef.current) inputRef.current.value = "Current location";
         pickedRef.current = { lat: latitude, lng: longitude, label: "Current location (GPS)", text: "Current location" };
         setBusy(false);
       },
       (err) => {
+        if (version !== searchVersion.current) return;
         setError(
           err.code === err.PERMISSION_DENIED
             ? "Location access is off. Turn it on, or type your area instead."
@@ -215,7 +227,12 @@ export default function HomepageLocationSearch() {
                 enterKeyHint="search"
                 aria-label="Your apartment or nearest landmark in Bengaluru"
                 placeholder={placeholder}
-                onChange={() => setError(null)}
+                onChange={() => {
+                  searchVersion.current++;
+                  pickedRef.current = null;
+                  setBusy(false);
+                  setError(null);
+                }}
                 data-testid="hero-location-input"
                 className="h-[55px] w-full min-w-0 rounded-full border-[1.5px] border-transparent bg-[#F4F2E8] pl-[52px] pr-5
                            font-['Bricolage_Grotesque'] text-[17px] text-[#141414] outline-none transition

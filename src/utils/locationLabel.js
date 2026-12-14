@@ -41,5 +41,28 @@ export function displayLocation(form) {
   return "";
 }
 
+// Autocomplete puts the selected suggestion (including landmark) in the input.
+// Keep that exact text and the geometry returned by the same place_changed event.
+export function selectedPickup(place, input) {
+  const loc = place?.geometry?.location;
+  const latitude = loc?.lat?.();
+  const longitude = loc?.lng?.();
+  const locationName = readableLocation(input?.value, [place?.formatted_address, place?.name]);
+  if (!locationName || !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  return { locationName, latitude, longitude };
+}
+
+export function crmPickupFields(pickup) {
+  const label = text(pickup?.locationName);
+  if (!label) return {};
+  const { latitude, longitude } = pickup;
+  return {
+    locality: label, customerLocation: label,
+    ...(Number.isFinite(latitude) && Number.isFinite(longitude)
+      ? { latitude: String(latitude), longitude: String(longitude) } : {}),
+  };
+}
+
 /** The same rule for a value being sent to the server or stored (never coordinates; empty when there is nothing readable). */
 export const readableLocation = (value, fallbacks = []) => displayLocation({ locationName: value, placeName: fallbacks[0], areaName: fallbacks[1] });

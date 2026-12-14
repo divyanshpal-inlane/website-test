@@ -81,6 +81,9 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
   if (stage) lead["Lead Stage"] = stage;
   const dp = reason === "dp_paid" ? dpCratioAttribution(draft.attribution.source, draft.attribution.campaign) : null;
   const values: Record<string, string | number | null | undefined> = {
+    instructorName: draft.selections.schedule?.instructor?.trim(),
+    latitude: draft.journey.coords?.lat ?? null,
+    longitude: draft.journey.coords?.lng ?? null,
     email: draft.email, location: draft.journey.location, course: draft.selections.course?.name,
     courseFee: draft.selections.course?.price, expectedRevenue: draft.payment.total ?? draft.selections.course?.price,
     licence4W: draft.journey.licence4W === "dl" ? "yes" : draft.journey.licence4W ? "no" : null,
@@ -92,7 +95,7 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
     schedule: draft.selections.schedule ? JSON.stringify(draft.selections.schedule) : null,
     source: dp?.source, campaign: dp?.campaign ?? draft.attribution.campaign, campaignContent: draft.attribution.content, medium: draft.attribution.medium,
   };
-  const labels = { email: "Email Address", location: "Customer Location", course: "Course Applicable", courseFee: "Course Fee",
+  const labels = { instructorName: "Instructor Name", latitude: "Latitude", longitude: "Longitude", email: "Email Address", location: "Customer Location", course: "Course Applicable", courseFee: "Course Fee",
     expectedRevenue: "Expected Revenue", licence4W: "4 Wheeler DL", source: "Source", campaign: "Campaign Name", campaignContent: "Campaign Content", medium: "Medium", ...fields };
   for (const [key, label] of Object.entries(labels)) {
     const value = values[key];

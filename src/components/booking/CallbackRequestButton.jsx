@@ -56,7 +56,7 @@ export default function CallbackRequestButton({ origin, label, icon, testId, cla
     const name = values.name.trim();
     const phone = cleanPhone(values.phone);
     try {
-      await captureFunnelEntry({ name, phone }, { rotateOnConflict: true });
+      await captureFunnelEntry({ name, phone, pickup: form }, { rotateOnConflict: true });
       await requestSalesCallback({ reason: "no_preferred_slot", origin });
       setCustomer({ name, phone });
       setForm({ entrySession: getFunnelSessionId() });

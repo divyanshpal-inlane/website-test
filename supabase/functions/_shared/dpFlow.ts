@@ -397,6 +397,8 @@ export interface CratioLeadInput {
   followUpNote: string;
   additionalNote: string;
   locationLabel: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
   course: { name: string; price: number | null; totalLessons: number | null } | null;
   fourWheelerDl: boolean | null;
   twoWheelerDl: boolean | null;
@@ -405,6 +407,7 @@ export interface CratioLeadInput {
   leadDateIso: string;
 }
 
+import { pinFields } from "./cratioPickup.ts";
 import { cratioCourseOption } from "./cratioCourseOption.ts";
 import { CUSTOMER_FUNNEL_SOURCE, dpCratioAttribution } from "./cratioFunnelRest.ts";
 
@@ -412,8 +415,10 @@ const yesNo = (v: boolean | null): string => (v === null ? "" : v ? "Yes" : "No"
 
 /**
  * The flat payload posted to the CRM webhook. Only fields we actually have are sent (an empty value is omitted);
- * fields the customer cannot know (lead owner, intent, segmentation, instructor name, call date, discount, refund
- * amount, state of DL, car buying and selling) are deliberately NOT sent: the team sets them.
+ * fields the customer cannot know (lead owner, intent, segmentation, call date, discount, refund amount, state of DL,
+ * car buying and selling) are deliberately NOT sent: the team sets them. A deposit customer has no instructor at
+ * payment time, so no instructor name is sent here; the assignment is read from the enrollment when it exists.
+ * The selected pick-up is sent as `customerLocation`, and its `latitude` / `longitude` when both are known.
  * Prices come from the courses table, never from a constant.
  */
 export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, string | null> = {}): Record<string, string> {
@@ -467,6 +472,7 @@ export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, st
     if (value === "" || value == null) continue;
     out[key] = value;
   }
+  Object.assign(out, pinFields(i));
   out["utm_source"] = source;
   if (i.attribution.utmMedium) out["utm_medium"] = i.attribution.utmMedium;
   out["utm_campaign"] = campaign;

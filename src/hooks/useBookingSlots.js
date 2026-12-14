@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getBookingSlots } from "../services/bookingApi";
 
-export function useBookingSlots({ areaId, courseId, has_a_DL, scheduleNow, femaleInstructorPreference, learnerLat, learnerLng }) {
+export function useBookingSlots({ areaId, courseId, has_a_DL, scheduleNow, femaleInstructorPreference, learnerLat, learnerLng, locationName }) {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -39,6 +39,7 @@ export function useBookingSlots({ areaId, courseId, has_a_DL, scheduleNow, femal
           ...(scheduleNow ? { scheduleNow: true } : {}),
           from: null,
           femaleInstructorPreference: Boolean(femaleInstructorPreference),
+          locationName,
           learnerLat: locationReady ? learnerLat : undefined,
           learnerLng: locationReady ? learnerLng : undefined,
         });
@@ -57,7 +58,7 @@ export function useBookingSlots({ areaId, courseId, has_a_DL, scheduleNow, femal
     return () => {
       cancelled = true;
     };
-  }, [areaId, courseId, has_a_DL, scheduleNow, femaleInstructorPreference, learnerLat, learnerLng, locationReady, attempt]);
+  }, [areaId, courseId, has_a_DL, scheduleNow, femaleInstructorPreference, learnerLat, learnerLng, locationName, locationReady, attempt]);
 
   const refetch = () => setAttempt((n) => n + 1);
 

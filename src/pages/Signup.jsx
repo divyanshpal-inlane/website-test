@@ -25,6 +25,7 @@ import { Link, useNavigate } from "react-router-dom";
 import debounce from "lodash/debounce";
 import ScrollToTop from "../components/ScrollToTop";
 import { useLocation } from "react-router-dom";
+import { crmPickupFields } from "../utils/locationLabel";
 import LocationSelector from "../components/locationSelector";
 import { APIProvider } from "@vis.gl/react-google-maps";
 import { supabase } from "../supabaseClient";
@@ -371,6 +372,7 @@ const Signup = () => {
       const cratioPayload = {
         ...utmParams,
         ...payload,
+        ...crmPickupFields(formData.pickup),
         timestamp: new Date().toISOString(),
       };
 
@@ -388,6 +390,7 @@ const Signup = () => {
               email: formData.email,
               city: formData.city || null,
               area: formData.area || null,
+              ...crmPickupFields(formData.pickup),
               license: formData.license === "yes" ? "yes" : "no",
               dl_status: formData.license === "yes" ? "has_dl" : "no_dl",
               source: "signup_page",
@@ -529,6 +532,7 @@ const Signup = () => {
       const cratioPayload = {
         ...utmParams,
         ...payload,
+        ...crmPickupFields(formData.pickup),
         timestamp: new Date().toISOString(),
       };
 

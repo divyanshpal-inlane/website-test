@@ -174,6 +174,7 @@ export default function BookingFlowPage() {
         )}
 
         <FunnelEntryGate
+          pickup={form}
           open={needsEntry}
           onClose={() => navigate("/", { state: { keepLocation: true } })}
           onCaptured={(customer) => {

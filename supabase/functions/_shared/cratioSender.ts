@@ -161,6 +161,12 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
     const draft = row.draft as Draft;
     const reason = row.end_reason as EndReason | null;
     const phone10 = String(row.phone10);
+    // Once a Form ID exists, updates require the REST route. A webhook would
+    // create a second lead if REST credentials were temporarily unavailable.
+    if (row.cratio_form_id && !deps.restOnly) {
+      summary.skipped++;
+      continue;
+    }
     if (!draft || !reason || !(callbackPhone ? phone10 === callbackPhone && reason === "callback_requested" && draft.callback.requested : deps.restOnly ? draft.funnel && inSendScope(send, draft.journey.segment ?? draft.journey.licence4W, phone10) : isSendEligible(draft, send))) {
       summary.skipped++;
       continue;
@@ -226,7 +232,7 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
       continue;
     }
     log("sending", { phone10, reason, attempt: attempts + 1 });
-    const r = rest && restRecord ? await rest(restRecord, row.cratio_form_id, !(Array.isArray(row.history) && row.history.some((item: { state?: string }) => item.state === "unclear"))) : await post(deps, url!, payload);
+    const r = rest && restRecord ? await rest(restRecord, row.cratio_form_id ? String(row.cratio_form_id) : null, !(Array.isArray(row.history) && row.history.some((item: { state?: string }) => item.state === "unclear"))) : await post(deps, url!, payload);
     const after = new Date((deps.now ?? (() => new Date()))()).toISOString();
     const base = { payload: { reason, record: restRecord ?? payload }, payload_hash: hash, updated_at: after };
     if (r.kind === "ok") {

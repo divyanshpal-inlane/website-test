@@ -60,6 +60,7 @@ import { BookingError, errorResponse } from "../_shared/errors.ts";
 //
 // Response: { ok, leadId, sessionId, duplicate, delivery, clientFallback }
 
+import { pinFields, pickupLabel, savePickup } from "../_shared/cratioPickup.ts";
 import { cratioHeaders } from "../_shared/cratioWebhook.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
@@ -120,6 +121,9 @@ interface CaptureBody {
   service?: unknown;
   lead_owner?: unknown;
   locality?: unknown;
+  customerLocation?: unknown;
+  latitude?: unknown;
+  longitude?: unknown;
   lift_activation?: unknown;
   society?: unknown;
   client_session_id?: unknown;
@@ -365,6 +369,12 @@ serve(async (req: Request) => {
     isRto ? rtoPayload : sheetPayload,
     new Date().toISOString(),
   );
+
+  const location = pickupLabel(body.customerLocation) || pickupLabel(body.locality);
+  if (location) {
+    Object.assign(cratioPayload, { locality: location, customerLocation: location, ...pinFields(body) });
+    await savePickup(client, body.client_session_id, location, body, Date.now());
+  }
 
   const fromBooking = typeof body.page_path === "string" && /^\/book(?:\/|$)/.test(body.page_path);
   const cratioUrl = fromBooking && hasFunnelRestCredentials((name) => Deno.env.get(name)) ? undefined : isRto
