@@ -35,6 +35,11 @@ function world({ dp = { enabled: true, amount: 1000, cratio_enabled: false }, fl
   const db = createFakeFunnelDb({
     app_settings: settings,
     service_area_zones: zones,
+    course_addons: [],
+    booking_addons: [
+      { id: "ll-addon", code: "rto_4w_ll", name: "4W LL", price: 1700, active: true, vehicle_type: "4W", service_category: "LEARNING_LICENSE" },
+      { id: "bundle-addon", code: "rto_4w_ll_dl", name: "4W LL + DL", price: 4000, active: true, vehicle_type: "4W", service_category: "LL_TO_DL", bundles_ll: true },
+    ],
     lead_sessions: [
       { id: "aaaaaaaa-0000-4000-8000-000000000001", client_session_id: S1, lead_id: LEAD },
       { id: "aaaaaaaa-0000-4000-8000-000000000002", client_session_id: S2, lead_id: null },
@@ -612,6 +617,38 @@ for (const [serviceCode, expected] of [
   assert.equal(payload.leadStage, "DP Paid - LL/DL");
   assert.equal(payload.serviceType, expected);
   assert.equal(payload.amountPaid, "1000");
+});
+
+test("licence-first DP snapshots the LL+DL total without increasing or duplicating the deposit", async () => {
+  const w = world();
+  w.db.tables.Courses[0].price = 10000;
+  const { dp } = await detectLocationShortage(loc(w, IN_ZONE));
+  const id = dp.shortageId;
+  const shortage = shortages(w)[0];
+  const input = save(id, { course_id: COURSE, service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false, twoWheelerLicenseState: "none", serviceCode: "rto_4w_ll_dl" } });
+  await w.call(input);
+  assert.equal(shortage.course_price, 10000);
+  assert.equal(shortage.quoted_total, 14000);
+  assert.deepEqual((await w.call(base(id, { action: "get" }))).breakdown, {
+    downPayment: 1000, courseFee: 14000, balance: 13000,
+  });
+  w.db.tables.booking_addons[1].price = 4800;
+  await w.call(input);
+  assert.equal(shortage.quoted_total, 14000, "retry must not reprice the quote");
+  const order = await w.call(base(id, { action: "create_order" }));
+  assert.equal(w.db.tables.funnel_dp_payments[0].amount, 1000);
+  const confirm = base(id, { action: "confirm", razorpay_order_id: order.orderId, razorpay_payment_id: "pay_test_1", razorpay_signature: "test_signature" });
+  await w.call(confirm);
+  await w.call(confirm);
+  assert.equal(w.db.tables.funnel_dp_payments.length, 1);
+  assert.equal((await w.call(base(id, { action: "get" }))).breakdown.balance, 13000);
+});
+
+test("a licence service included in the driving course is not charged twice", async () => {
+  const { w, id } = await started();
+  w.db.tables.course_addons.push({ course_id: COURSE, addon_id: "bundle-addon", included: true });
+  await w.call(save(id, { service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false, serviceCode: "rto_4w_ll_dl" } }));
+  assert.equal(shortages(w)[0].quoted_total, shortages(w)[0].course_price);
 });
 
 test("CRM switch off, or no webhook configured: the payment is recorded and the status says why", async () => {

@@ -273,6 +273,10 @@ export function createFakeFunnelDb(seed = {}) {
       if (f.kind === "lte") return row[f.column] != null && String(row[f.column]) <= String(f.value);
       if (f.kind === "in") return f.value.includes(row[f.column]);
       if (f.kind === "lt") return row[f.column] != null && String(row[f.column]) < String(f.value);
+      if (f.kind === "like") {
+        const pattern = [...String(f.value)].map((c) => c === "%" ? ".*" : c === "_" ? "." : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("");
+        return new RegExp(`^${pattern}$`).test(String(row[f.column] ?? ""));
+      }
       if (f.kind === "ilike") return String(row[f.column] ?? "").toLowerCase() === String(f.value).toLowerCase();
       if (f.kind === "or") {
         // PostgREST-style: "col.is.null,col.eq.value" (OR across the parts).
@@ -414,6 +418,10 @@ export function createFakeFunnelDb(seed = {}) {
       },
       lt(column, value) {
         state.filters.push({ kind: "lt", column, value });
+        return q;
+      },
+      like(column, value) {
+        state.filters.push({ kind: "like", column, value });
         return q;
       },
       ilike(column, value) {

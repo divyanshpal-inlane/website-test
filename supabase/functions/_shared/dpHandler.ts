@@ -44,6 +44,9 @@ import { assertNoCallbackLock } from "./callbackLock.ts";
 import { assertNoFunnelPurchase, findFunnelPurchase } from "./funnelPurchase.ts";
 import { isUuid, resolveSessionLead } from "./slotHolds.ts";
 import { istTodayISO } from "./validation.ts";
+import { loadRtoCatalogue } from "./rtoCatalogue.ts";
+import { resolveRto, validateSelection } from "./rtoEngine.ts";
+import { computeBookingAmounts } from "./pricing.ts";
 import {
   buildAdditionalNote,
   buildCratioLead,
@@ -106,6 +109,7 @@ interface Shortage {
   course_id: string | null;
   course_name: string | null;
   course_price: number | null;
+  quoted_total?: number | null;
   course_lessons: number | null;
   availability_requirements: { startDate?: string | null; preferredTimes?: string[] } | null;
   service?: string | null;
@@ -513,7 +517,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       preferencesSummary: s.preferences ? summariseWindows(s.preferences) : null,
       course: s.course_id ? { id: s.course_id, name: s.course_name, price: s.course_price == null ? null : Number(s.course_price), lessons: s.course_lessons } : null,
       // The numbers on the payment page come from here, never from the browser.
-      breakdown: dpBreakdown(Number(s.dp_amount), s.course_id && s.course_price != null ? Number(s.course_price) : null),
+      breakdown: dpBreakdown(Number(s.dp_amount), s.course_id && (s.quoted_total ?? s.course_price) != null ? Number(s.quoted_total ?? s.course_price) : null),
     };
   }
 
@@ -565,8 +569,36 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
         patch.course_lessons = Number(course.total_lessons) || Number(course.duration) || null;
       }
     }
-    const { error } = await client.from("funnel_instructor_shortages").update(patch).eq("id", s.id).eq("status", "open");
+    // Snapshot the same chargeable catalogue lines as checkout. The deposit
+    // itself does not change and the base class price remains separate.
+    if (s.quoted_total != null && licence.serviceCode !== s.licence?.serviceCode) {
+      throw new BookingError(409, "quote_changed", "This reservation already has a price for a different licence option. Please start a new reservation.");
+    }
+    if (licence.serviceCode && s.quoted_total == null) {
+      const courseId = s.course_id ?? patch.course_id;
+      const basePrice = Number(s.course_price ?? patch.course_price);
+      if (typeof courseId !== "string" || !Number.isFinite(basePrice) || basePrice <= 0) {
+        throw new BookingError(422, "course_required", "Select a course before reserving classes and licence services.");
+      }
+      const { rows, rules } = await loadRtoCatalogue(client);
+      const plan = resolveRto({ service: "CLASSES_AND_RTO", vehicles: ["4W"], licences: { "4W": { status: "none", state: null } } }, [licence.serviceCode], rows, rules);
+      const valid = validateSelection(plan);
+      if (!valid.ok || !plan.lines.some((line) => line.code === licence.serviceCode && !line.includedIn)) {
+        throw new BookingError(422, "licence_price_unavailable", "That licence option is no longer available. Please choose it again.");
+      }
+      const lines = plan.lines.filter((line) => !line.includedIn);
+      const { data: included, error: includedError } = await client.from("course_addons")
+        .select("addon_id").eq("course_id", courseId).eq("included", true).in("addon_id", lines.map((line) => line.addonId));
+      if (includedError) throw includedError;
+      const includedIds = new Set((included ?? []).map((item: { addon_id: string }) => item.addon_id));
+      patch.quoted_total = computeBookingAmounts(basePrice, lines.filter((line) => !includedIds.has(line.addonId)).map((line) => line.price)).total;
+    }
+    let update = client.from("funnel_instructor_shortages").update(patch)
+      .eq("id", s.id).eq("status", "open").neq("payment_status", "paid");
+    update = s.quoted_total == null ? update.is("quoted_total", null) : update.eq("quoted_total", s.quoted_total);
+    const { data: updated, error } = await update.select("id");
     if (error) throw error;
+    if (!updated?.length) throw new BookingError(409, "reservation_changed", "This reservation changed. Refresh before continuing.");
     return { status: "preferences_saved", shortageId: s.id, amount: Number(s.dp_amount), summary: summariseWindows(prefs.value) };
   }
 
