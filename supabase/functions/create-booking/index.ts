@@ -31,7 +31,7 @@ import { readBookingFlowConfig } from "../_shared/config.ts";
 import { resolveServiceability } from "../_shared/serviceability.ts";
 import { whiteZoneVerdict } from "../_shared/whiteZone.ts";
 import { loadRtoCatalogue } from "../_shared/rtoCatalogue.ts";
-import { loadWebsiteCataloguePricing, websiteCoursePrice, websiteAddonPrice } from "../_shared/websiteCataloguePricing.ts";
+import { WEBSITE_PRICING_PILOT_ENV, loadWebsiteCataloguePricing, websiteCoursePrice, websiteAddonPrice } from "../_shared/websiteCataloguePricing.ts";
 import { normalizeLearnerPrefs, type LearnerPrefs } from "../_shared/learnerWindows.ts";
 import { LEARNER_HORIZON_DAYS } from "../_shared/learnerWindowScheduler.ts";
 import { caseTypeFor, includesClasses, legacyLicenceFields, normalizeQualification, resolveRto, schedulesClassesNow, validateSelection, type Line as RtoLine, type Qualification } from "../_shared/rtoEngine.ts";
@@ -261,7 +261,7 @@ serve(async (req) => {
     // SERVER decides the licence facts, the case type, the mandatory services and every price; whatever the browser
     // sent for those is overwritten. Requests without one take the original path unchanged.
     // ---------------------------------------------------------------------------
-    const websitePricing = await loadWebsiteCataloguePricing(client);
+    const websitePricing = await loadWebsiteCataloguePricing(client, { origin: req.headers.get("origin"), pilotOrigins: Deno.env.get(WEBSITE_PRICING_PILOT_ENV) });
     let rtoPlan: { q: Qualification; lines: RtoLine[]; caseType: string } | null = null;
     const twoWheelerAnswer = normalizeTwoWheelerAnswer(body.twoWheelerAnswer);
     if (!twoWheelerAnswer.ok) throw new BookingError(422, "validation_error", twoWheelerAnswer.message);

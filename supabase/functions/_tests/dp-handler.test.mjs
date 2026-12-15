@@ -669,7 +669,8 @@ test("licence-first DP uses ₹2,500 and preserves the saved LL+DL quote on retr
 });
 
 test("the new Website catalogue sets the licence-first DP balance without mutating shared prices", async () => {
-  const w = world();
+  const w = world({ razorpay: { env: { FUNNEL_WEBSITE_PRICING_PILOT_ORIGINS: "https://testing.example" } } });
+  w.deps.origin = "https://testing.example";
   const course = w.db.tables.Courses[0];
   const oldPrice = course.price;
   w.db.tables.app_settings.push({ key: "website_catalogue_pricing", value: {

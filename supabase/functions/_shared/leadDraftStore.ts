@@ -16,7 +16,6 @@ import {
 } from "./leadDraft.ts";
 
 import { loadPickup } from "./cratioPickup.ts";
-import { loadWebsiteCataloguePricing, websiteCoursePrice } from "./websiteCataloguePricing.ts";
 import { completedFunnelBookings, isPaymentStage, PAID_DP_STATUSES, PAID_PRIORITY_STATUSES } from "./funnelPurchase.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -168,8 +167,10 @@ export async function loadSources(client: Db, lead: Record<string, unknown>, now
   if (courseId) {
     const { data: c } = await client.from("Courses").select("name, total_lessons, price").eq("id", courseId).maybeSingle();
     if (c) {
-      const price = websiteCoursePrice(await loadWebsiteCataloguePricing(client), { id: courseId, price: c.price });
-      eventCourse = { id: courseId, name: c.name ?? null, price: price || null, lessons: c.total_lessons ?? null };
+      // The event is a historical customer-visible price, not payment authority.
+      // A paid booking/deposit uses its own saved DB quote instead.
+      const offered = ce?.properties?.course_id === courseId ? Number(ce?.properties?.course_price) : 0;
+      eventCourse = { id: courseId, name: c.name ?? null, price: offered > 0 && Number.isFinite(offered) ? offered : c.price == null ? null : Number(c.price), lessons: c.total_lessons ?? null };
     }
   }
   return {

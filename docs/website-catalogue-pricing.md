@@ -1,6 +1,6 @@
 # Website funnel price sheet
 
-The prices below apply only to new Website funnel quotes, not Sales or standalone Webapp checkout. The price sheet is stored in `app_settings.website_catalogue_pricing`, keyed by course ID and add-on code. The Website catalogue, RTO quote, checkout, and reservation quote read the same server-side setting. Purchases already saved keep their original quote and payments.
+The prices below apply only to new Website funnel quotes on origins listed in `FUNNEL_WEBSITE_PRICING_PILOT_ORIGINS`, not Sales or standalone Webapp checkout. An empty allowlist leaves existing catalogue pricing in effect. The price sheet is stored in `app_settings.website_catalogue_pricing`, keyed by course ID and add-on code. The Website catalogue, RTO quote, checkout, and reservation quote read the same server-side setting. Purchases already saved keep their original quote and payments.
 
 | Website course | Price | Hours |
 | --- | ---: | ---: |
@@ -14,10 +14,11 @@ The prices below apply only to new Website funnel quotes, not Sales or standalon
 | 4W LL + DL | ₹4,000 | — |
 | 4W LL only | ₹1,500 | — |
 
-The existing ₹2,500 licence-first DP policy is separate from catalogue pricing. For example: a Beginner course with LL + DL costs ₹11,000; a ₹2,500 reservation leaves ₹8,500 due. An LL-only Beginner booking costs ₹8,500; if a DP is offered under the existing coverage rules, ₹6,000 remains. Eligibility, course hours, and the deposit itself are unchanged by this price sheet.
+The testing catalogue also enables the priced 4W LL offer through `enabled_addons` without enabling it in the shared catalogue. The existing ₹2,500 licence-first DP policy is separate from catalogue pricing. For example: a Beginner course with LL + DL costs ₹11,000; a ₹2,500 reservation leaves ₹8,500 due. An LL-only Beginner booking costs ₹8,500; if a DP is offered under the existing coverage rules, ₹6,000 remains. Eligibility, course hours, and the deposit itself are unchanged by this price sheet.
 
 ## Rollout checks
 
-1. Confirm the live catalogue row matches and hours with a read-only check. Dry-run only `20261215170000_website_catalogue_pricing.sql`. The migration aborts on missing, duplicate, disabled, or wrong-duration course matches. Do not change shared course records to bypass it.
-2. Ensure `20261215150000_funnel_dp_quote_total.sql` and `20261215160000_funnel_licence_first_deposit.sql` are installed before rolling out the related functions. Keep gateway mode and payment settings unchanged. Coordinate `get-booking-config`, `rto-quote`, `get-booking-slots`, `create-booking`, `priority-hold`, and the funnel-only consumers of the shared DP/lead-draft modules.
+1. Verify the configured price sheet and course hours by read-back before rollout. If the setting is absent, dry-run and apply only `20261215170000_website_catalogue_pricing.sql`. The migration aborts on missing, duplicate, disabled, or wrong-duration course matches. Do not change shared course records to bypass it or replay an already applied migration.
+2. Configure the pilot origins before deploying the Website functions; do not allowlist the public Website for a test-only rollout. Ensure `20261215150000_funnel_dp_quote_total.sql` and `20261215160000_funnel_licence_first_deposit.sql` are installed before rolling out the related functions. Coordinate `get-booking-config`, `rto-quote`, `get-booking-slots`, `create-booking`, `priority-hold`, and the funnel-only consumers of the shared DP/lead-draft modules.
 3. Verify new full, 50/50 and reservation quotes agree with the order, receipt and Payment Tracker in Test Mode; confirm a previously saved order and a standalone Webapp course retain their original prices. Do not rerun or resend existing customer payments or leads.
+4. After the compatible public Website build is live and approved, add its exact HTTPS origin to `FUNNEL_WEBSITE_PRICING_PILOT_ORIGINS`. Read back the catalogue and quote from that origin. Removing the origin rolls back pricing for new quotes only. OTP, the ₹2,500 test deposit, and Razorpay mode have separate controls; a price rollout must not change them.

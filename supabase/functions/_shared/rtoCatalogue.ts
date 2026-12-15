@@ -1,6 +1,6 @@
 // Loads the RTO catalogue (booking_addons) and the rules (app_settings.rto_rules) for the engine.
 import { readRtoRules, type CatalogueRow, type RtoRules } from "./rtoEngine.ts";
-import { loadWebsiteCataloguePricing, websiteAddonPrice, type WebsiteCataloguePricing } from "./websiteCataloguePricing.ts";
+import { loadWebsiteCataloguePricing, websiteAddonEnabled, websiteAddonPrice, type WebsiteCataloguePricing } from "./websiteCataloguePricing.ts";
 
 export const CATALOGUE_COLUMNS =
   "id, code, name, description, price, active, sort_order, vehicle_type, service_category, requires_ll, required_ll_vehicle_type, requires_same_state_ll, requires_migration, bundles_ll, price_is_placeholder";
@@ -20,7 +20,7 @@ export async function loadRtoCatalogue(client: any, pricing?: WebsiteCataloguePr
     name: String(r.name),
     description: (r.description as string | null) ?? null,
     price: websiteAddonPrice(websitePricing, { code: r.code, price: r.price }) || 0,
-    active: r.active === true,
+    active: websiteAddonEnabled(websitePricing, { code: r.code, active: r.active }),
     sort_order: Number(r.sort_order) || 0,
     vehicle_type: (r.vehicle_type as CatalogueRow["vehicle_type"]) ?? null,
     service_category: (r.service_category as CatalogueRow["service_category"]) ?? null,

@@ -46,7 +46,7 @@ import { isUuid, resolveSessionLead } from "./slotHolds.ts";
 import { istTodayISO } from "./validation.ts";
 import { loadRtoCatalogue } from "./rtoCatalogue.ts";
 import { originInPilot } from "./funnelContactOtp.ts";
-import { loadWebsiteCataloguePricing, websiteCoursePrice, type WebsiteCataloguePricing } from "./websiteCataloguePricing.ts";
+import { WEBSITE_PRICING_PILOT_ENV, loadWebsiteCataloguePricing, websiteCoursePrice, type WebsiteCataloguePricing } from "./websiteCataloguePricing.ts";
 import { resolveRto, validateSelection } from "./rtoEngine.ts";
 import { computeBookingAmounts } from "./pricing.ts";
 import {
@@ -598,7 +598,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       if (course) {
         patch.course_id = course.id;
         patch.course_name = course.name ?? null;
-        websitePricing = await loadWebsiteCataloguePricing(client);
+        websitePricing = await loadWebsiteCataloguePricing(client, { origin: deps.origin, pilotOrigins: deps.env(WEBSITE_PRICING_PILOT_ENV) });
         const price = websiteCoursePrice(websitePricing, course);
         patch.course_price = price > 0 ? price : null;
         patch.course_lessons = Number(course.total_lessons) || Number(course.duration) || null;
@@ -615,6 +615,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       if (typeof courseId !== "string" || !Number.isFinite(basePrice) || basePrice <= 0) {
         throw new BookingError(422, "course_required", "Select a course before reserving classes and licence services.");
       }
+      websitePricing ??= await loadWebsiteCataloguePricing(client, { origin: deps.origin, pilotOrigins: deps.env(WEBSITE_PRICING_PILOT_ENV) });
       const { rows, rules } = await loadRtoCatalogue(client, websitePricing);
       const plan = resolveRto({ service: "CLASSES_AND_RTO", vehicles: ["4W"], licences: { "4W": { status: "none", state: null } } }, [licence.serviceCode], rows, rules);
       const valid = validateSelection(plan);

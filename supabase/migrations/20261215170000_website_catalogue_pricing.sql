@@ -41,7 +41,8 @@ BEGIN
   INSERT INTO public.app_settings(key, value, description)
   VALUES ('website_catalogue_pricing', jsonb_build_object(
     'courses', prices,
-    'addons', jsonb_build_object('rto_4w_ll_dl', 4000, 'rto_4w_ll', 1500)
+    'addons', jsonb_build_object('rto_4w_ll_dl', 4000, 'rto_4w_ll', 1500),
+    'enabled_addons', jsonb_build_array('rto_4w_ll')
   ), 'Website funnel price overrides keyed by course ID and add-on code. Not used by standalone Sales or Webapp checkout.')
   ON CONFLICT (key) DO NOTHING;
 END $migration$;

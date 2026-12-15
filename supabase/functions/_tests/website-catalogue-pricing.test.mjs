@@ -8,7 +8,7 @@ import { computeBookingAmounts } from '../_shared/pricing.ts';
 
 const beginner = { id: 'beginner-id', price: 10000 };
 const addon = { code: 'rto_4w_ll_dl', price: 3900 };
-const priceSheet = { courses: { [beginner.id]: 7000 }, addons: { [addon.code]: 4000, rto_4w_ll: 1500 } };
+const priceSheet = { courses: { [beginner.id]: 7000 }, addons: { [addon.code]: 4000, rto_4w_ll: 1500 }, enabled_addons: ['rto_4w_ll'] };
 
 const qualification = { service: 'CLASSES_AND_RTO', vehicles: ['4W'], licences: { '4W': { status: 'none', state: null } } };
 
@@ -32,11 +32,15 @@ test('Website LL and LL+DL pricing flows through the RTO engine without a duplic
     app_settings: [{ key: 'website_catalogue_pricing', value: priceSheet }],
     booking_addons: [
       { id: 'bundle', ...addon, active: true, vehicle_type: '4W', service_category: 'LL_TO_DL', bundles_ll: true },
-      { id: 'll', code: 'rto_4w_ll', price: 1000, active: true, vehicle_type: '4W', service_category: 'LEARNING_LICENSE', price_is_placeholder: true },
+      { id: 'll', code: 'rto_4w_ll', price: 1000, active: false, vehicle_type: '4W', service_category: 'LEARNING_LICENSE', price_is_placeholder: true },
     ],
   });
-  const pricing = await loadWebsiteCataloguePricing(db.client);
+  const pricing = await loadWebsiteCataloguePricing(db.client, { origin: "https://testing.example", pilotOrigins: "https://testing.example" });
+  assert.equal(websiteCoursePrice(await loadWebsiteCataloguePricing(db.client, { origin: "https://public.example", pilotOrigins: "https://testing.example" }), beginner), 10000);
+  assert.equal(websiteCoursePrice(await loadWebsiteCataloguePricing(db.client), beginner), 10000);
   const { rows, rules } = await loadRtoCatalogue(db.client, pricing);
+  assert.equal(rows.find(r => r.code === "rto_4w_ll").active, true);
+  assert.equal((await loadRtoCatalogue(db.client)).rows.find(r => r.code === "rto_4w_ll").active, false);
   const coursePrice = websiteCoursePrice(pricing, beginner);
   for (const [code, fee, total] of [['rto_4w_ll', 1500, 8500], ['rto_4w_ll_dl', 4000, 11000]]) {
     const resolution = resolveRto(qualification, [code], rows, rules);
