@@ -65,6 +65,8 @@ export interface SenderDeps {
   restOnly?: boolean;
   /** Internal, exact-phone delivery for a server-verified terminal callback. */
   callbackPhone?: string;
+  /** Internal fast path after a server-confirmed booking, still subject to sender settings. */
+  paidBooking?: { phone10: string; bookingId: string };
 }
 
 export interface SendSummary {
@@ -129,12 +131,13 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
   const send = settings.send;
   const summary: SendSummary = { enabled: send.enabled, dryRun: send.dryRun, looked: 0, sent: 0, failed: 0, unclear: 0, dryRuns: 0, skipped: 0, reset: 0 };
   const callbackPhone = deps.callbackPhone;
+  const paidBooking = deps.paidBooking;
   if (!send.enabled && !callbackPhone) return summary;
 
   const client = deps.client;
   // a row stuck in `sending` was interrupted: we cannot know whether it went, so it is parked for a human
   const stuckBefore = new Date(now.getTime() - STUCK_SENDING_MS).toISOString();
-  const { data: stuck } = callbackPhone ? { data: [] } : await client.from("funnel_lead_drafts")
+  const { data: stuck } = callbackPhone || paidBooking ? { data: [] } : await client.from("funnel_lead_drafts")
     .select("phone10, history, updated_at").eq("state", "sending").lt("updated_at", stuckBefore).limit(20);
   for (const r of (stuck ?? []) as Array<{ phone10: string; history: unknown }>) {
     await client.from("funnel_lead_drafts").update({ state: "unclear", last_error: "interrupted while sending", history: trimHistory(r.history, { at: nowIso, state: "unclear", note: "interrupted while sending" }), updated_at: nowIso }).eq("phone10", r.phone10).eq("state", "sending");
@@ -146,7 +149,8 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
   // must never crowd out the few that are in scope). The code check below stays as the second lock.
   let readQuery = client.from("funnel_lead_drafts").select("*").in("state", ["ready", "failed"]);
   if (callbackPhone) readQuery = readQuery.eq("phone10", callbackPhone).eq("end_reason", "callback_requested");
-  else if (send.phonePrefixes.length > 0 && typeof readQuery.or === "function") readQuery = readQuery.or(send.phonePrefixes.map((p) => `phone10.like.${p}*`).join(","));
+  else if (paidBooking) readQuery = readQuery.eq("phone10", paidBooking.phone10).eq("end_reason", "booking_paid");
+  else if (!send.allPhones && send.phonePrefixes.length > 0 && typeof readQuery.or === "function") readQuery = readQuery.or(send.phonePrefixes.map((p) => `phone10.like.${p}*`).join(","));
   const { data: rows, error } = await readQuery.limit(deps.restOnly ? Math.min(deps.limit ?? 16, 16) : deps.limit ?? 50);
   if (error) throw error;
   const restBase = deps.env("CRATIO_REST_BASE_URL");
@@ -171,6 +175,10 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
       summary.skipped++;
       continue;
     }
+    if (paidBooking && (phone10 !== paidBooking.phone10 || reason !== "booking_paid" || draft.payment.status !== "paid" || draft.payment.bookingId !== paidBooking.bookingId)) {
+      summary.skipped++;
+      continue;
+    }
     if (!isPaymentStage(reason) && await findFunnelPurchase(client, phone10)) {
       await syncDraftForPhone(client, phone10, deps.now);
       summary.skipped++;
@@ -188,16 +196,49 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
         continue;
       }
     }
-    const stage = callbackPhone ? "CALL BACK" : stageFor(settings.stages, send.stage, draft, reason);
     // an UPDATE lead: the customer was already sent at an earlier step (state is "ready" again because the journey moved on)
-    const sentBefore = [...(Array.isArray(row.history) ? row.history : [])].reverse().find((e: { state?: string }) => e?.state === "sent") as { reason?: string } | undefined;
-    const payload = buildWebhookLead(draft, reason, send, nowIso, stage, sentBefore?.reason ?? null);
-    if (callbackPhone) {
-      payload.leadStage = "CALL BACK";
-      payload.leadSource = "Website - Customer Web Funnel";
-      payload.source = payload.leadSource;
+    const history = Array.isArray(row.history) ? row.history : [];
+    const sentBefore = [...history].reverse().find((e: { state?: string }) => e?.state === "sent") as { reason?: string } | undefined;
+    const mayAlreadyExist = Boolean(row.cratio_form_id || sentBefore || history.some((e: { state?: string }) => e?.state === "unclear"));
+    // The webhook can only create. Park later outcomes rather than creating a
+    // second lead or retrying an ambiguous previous delivery. REST can match
+    // the existing lead, but must not create one after an earlier attempt.
+    if (mayAlreadyExist && !deps.restOnly && !send.dryRun) {
+      const note = "Earlier Cratio delivery exists or is ambiguous; in-place update required";
+      let park = client.from("funnel_lead_drafts").update({
+        state: "unclear", last_error: note, updated_at: nowIso,
+        history: trimHistory(history, { at: nowIso, state: "unclear", reason, note }),
+      }).eq("phone10", phone10).eq("state", String(row.state)).eq("end_reason", reason);
+      if (row.updated_at) park = park.eq("updated_at", row.updated_at);
+      const { data: parked, error: parkError } = await park.select("phone10");
+      if (parkError) throw parkError;
+      if (parked?.length) summary.unclear++;
+      continue;
     }
-    const restRecord = deps.restOnly ? funnelRestRecord(draft, reason, restFields) : null;
+    let payload: ReturnType<typeof buildWebhookLead>;
+    let restRecord: ReturnType<typeof funnelRestRecord> | null;
+    try {
+      const stage = stageFor(settings.stages, callbackPhone ? null : send.stage, draft, reason);
+      payload = buildWebhookLead(draft, reason, send, nowIso, stage, sentBefore?.reason ?? null);
+      if (callbackPhone) {
+        payload.leadStage = stage;
+        payload.leadSource = "Website - Customer Web Funnel";
+        payload.source = payload.leadSource;
+      }
+      restRecord = deps.restOnly ? funnelRestRecord(draft, reason, restFields) : null;
+    } catch (error) {
+      const note = "Invalid Cratio draft; rebuild before retrying";
+      log("draft_error", { reason, schemaVersion: row.schema_version, error: error instanceof Error ? error.message : String(error) });
+      let park = client.from("funnel_lead_drafts").update({
+        state: "unclear", last_error: note, updated_at: nowIso,
+        history: trimHistory(history, { at: nowIso, state: "unclear", reason, note }),
+      }).eq("phone10", phone10).eq("state", String(row.state)).eq("end_reason", reason);
+      if (row.updated_at) park = park.eq("updated_at", row.updated_at);
+      const { data: parked, error: parkError } = await park.select("phone10");
+      if (parkError) throw parkError;
+      if (parked?.length) summary.unclear++;
+      continue;
+    }
     const hash = stableHash({ reason, payload: restRecord ?? { ...payload, leadDate: "" } });
     if (!deps.restOnly) log("payload", { phone10, reason, stage: send.stage, payload });
 
@@ -232,7 +273,7 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
       continue;
     }
     log("sending", { phone10, reason, attempt: attempts + 1 });
-    const r = rest && restRecord ? await rest(restRecord, row.cratio_form_id ? String(row.cratio_form_id) : null, !(Array.isArray(row.history) && row.history.some((item: { state?: string }) => item.state === "unclear"))) : await post(deps, url!, payload);
+    const r = rest && restRecord ? await rest(restRecord, row.cratio_form_id ? String(row.cratio_form_id) : null, !mayAlreadyExist) : await post(deps, url!, payload);
     const after = new Date((deps.now ?? (() => new Date()))()).toISOString();
     const base = { payload: { reason, record: restRecord ?? payload }, payload_hash: hash, updated_at: after };
     if (r.kind === "ok") {

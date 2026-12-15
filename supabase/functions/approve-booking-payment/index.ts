@@ -20,7 +20,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse, BookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
-import { addedServices, llServicesFor } from "../_shared/llServices.ts";
+import { addedServices, llServicesFor, purchasedRtoCodes } from "../_shared/llServices.ts";
 import {
   pipelineOpenedNote,
   pipelineServiceAddedNote,
@@ -166,14 +166,14 @@ serve(async (req) => {
 
     const isRtoOnlyBooking = String(booking.case_type ?? "course_rto") === "rto_only";
 
-    // Fetch RTO addon IDs for this booking
-    const { data: bookingAddons } = await client
-      .from("booking_addons")
-      .select("code")
-      .in("id", booking.addon_ids || []);
-    const rtoAddonCodes = (bookingAddons || [])
-      .map((a) => a.code)
-      .filter((c) => c && c.startsWith("rto_"));
+    let rtoAddonCodes = purchasedRtoCodes(booking.rto_lines);
+    if (rtoAddonCodes === null && booking.addon_ids?.length) {
+      const { data: bookingAddons, error } = await client.from("booking_addons")
+        .select("code").in("id", booking.addon_ids);
+      if (error) throw error;
+      rtoAddonCodes = purchasedRtoCodes(bookingAddons);
+    }
+    rtoAddonCodes ??= [];
 
     const status = String(booking.status);
     if (status === "created") {

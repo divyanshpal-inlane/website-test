@@ -4,7 +4,7 @@
 //   |- Yes, I have DL for 4W -> classes (slots / down payment)
 //   |- LL for 4W             -> classes (slots / down payment); no 4W LL is ever sold again
 //   `- No license            -> "Do you have a 2W LL/DL?"
-//        |- No  -> Sales callback
+//        |- No  -> courses and 4W licence services
 //        `- Yes -> "Was it issued in the same state?"
 //             |- No  -> Sales callback
 //             `- Yes -> courses and 4W licence services
@@ -39,7 +39,6 @@ export function journeyStep(form) {
 
   // status === "none"
   if (two.has === null || two.has === undefined) return { step: "two_wheeler" };
-  if (two.has === false) return { step: "callback", callbackReason: "no_4w_no_2w" };
   if (two.has === true && (two.sameState === null || two.sameState === undefined)) return { step: "same_state" };
   if (two.has === true && two.sameState === false) return { step: "callback", callbackReason: "2w_other_state" };
   // No more "What would you like?": a customer with no 4W licence is shown the courses and the licence service on page 2.
@@ -65,7 +64,7 @@ export function callbackAnswersFor(form) {
 export function noLicenceReady(form) {
   const status = form?.licences?.["4W"]?.status ?? null;
   const two = form?.twoWheeler || emptyTwoWheeler();
-  return status === "none" && two.has === true && two.sameState === true;
+  return status === "none" && (two.has === false || (two.has === true && two.sameState === true));
 }
 
 /** Does this journey ask for class slots / the schedule-preference form? Only a 4W licence holder buying classes. */

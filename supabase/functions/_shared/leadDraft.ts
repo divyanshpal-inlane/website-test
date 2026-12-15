@@ -8,7 +8,7 @@
 import { depositPoint, pin, pickupLabel, type Pickup } from "./cratioPickup.ts";
 import { callbackTimeLabel } from "./callbackTimes.ts";
 
-export const DRAFT_VERSION = 6;
+export const DRAFT_VERSION = 7;
 
 export type DraftState = "draft" | "ready" | "excluded" | "sending" | "sent" | "failed" | "unclear";
 /**
@@ -209,15 +209,20 @@ export interface BookingRow {
   service_requirement?: string | null;
   qualification?: { licences?: Record<string, { status?: string }>; ownLicence?: boolean } | null;
   rto_lines?: Array<{ code?: string; name?: string }> | null;
+  payment_enrollment_id?: string | null;
   two_wheeler_answer?: { has?: boolean; sameState?: boolean | null } | null;
   location_name?: string | null;
   learner_preferences?: { startDate?: string; flexible?: boolean; cells?: Array<{ day?: number; band?: string }> } | null;
   created_at?: string;
 }
+import { licenceServiceForCodes } from "./cratioServiceType.ts";
+import { purchasedRtoCodes } from "./llServices.ts";
+
 export interface ShortageRow {
   location_label?: string | null;
   /** The enrollment Ops schedules this deposit customer on (from funnel_dp_payments). */
   enrollment_id?: string | null;
+  licence?: { serviceCode?: string | null } | null;
   id: string;
   payment_status?: string | null;
   paid_at?: string | null;
@@ -232,6 +237,7 @@ export interface ShortageRow {
   created_at?: string;
 }
 export interface CallbackRow {
+  answers?: { booking_context?: { courseId?: string; startDate?: string } } | null;
   reason: string;
   created_at?: string;
   preferred_time?: string | null;
@@ -428,8 +434,8 @@ export function buildDraft(src: DraftSources): Draft {
   const licence4W = (["dl", "ll", "none"].includes(str(qualStatus)) ? str(qualStatus) : bookingLicence ?? dpLicence ?? dlFromEvent?.[1] ?? null) as Draft["journey"]["licence4W"];
 
   const ownLl = booking?.qualification?.ownLicence === true;
-  const codes = (booking?.rto_lines ?? []).map((l) => str(l.code));
-  const licenceService: Draft["selections"]["licenceService"] = ownLl ? "OWN_LL" : codes.includes("rto_4w_ll_dl") ? "LL_DL" : codes.includes("rto_4w_ll") ? "LL" : null;
+  const codes = purchasedRtoCodes(booking?.rto_lines) ?? [];
+  const licenceService = ownLl ? "OWN_LL" : licenceServiceForCodes(paidDp?.service === "CLASSES_AND_RTO" ? [paidDp.licence?.serviceCode] : codes);
 
   const callbackReasons = [...new Set(src.callbacks.map((c) => c.reason))];
   let path: Draft["journey"]["path"] = null;
@@ -479,7 +485,9 @@ export function buildDraft(src: DraftSources): Draft {
   });
   // A deposit customer has no booking yet: the instructor comes from the lessons of
   // their own enrollment (funnel_dp_payments.enrollment_id -> Schedule.enrollment_id).
-  const schedule = scheduleOf(lessons) ?? depositSchedule(paidDp?.enrollment_id, src.dpLessons);
+  const completed = paidBooking ? (src.lessons ?? []).filter(own).filter(l => str(l.status).toLowerCase() === "completed") : [];
+  const schedule = scheduleOf(lessons) ?? scheduleOf(completed.map(l => ({ ...l, status: "booked" })))
+    ?? depositSchedule(paidDp?.enrollment_id, src.dpLessons);
 
   const decisionRow = (src.decisions ?? []).find((d) => !d.booking_id || d.booking_id === booking?.id);
   const ops: Draft["ops"] = decisionRow && ["approved", "rejected"].includes(str(decisionRow.decision)) ? { decision: str(decisionRow.decision) as "approved" | "rejected", reason: decisionRow.reason ? str(decisionRow.reason) : null, decidedAt: decisionRow.decided_at ?? null } : null;
@@ -529,7 +537,7 @@ export function buildDraft(src: DraftSources): Draft {
       segment: licence4W ?? (wentOutOfZone(events) ? "outside" : "unknown"),
     },
     customer: { existing: src.existingCustomer === true, otherNumbers: [...new Set(src.otherNumbers ?? [])].slice(0, 5) },
-    selections: { course, licenceService, startDate: booking?.learner_preferences?.startDate ?? null, preferences, schedule },
+    selections: { course, licenceService, startDate: booking?.learner_preferences?.startDate ?? src.callbacks[0]?.answers?.booking_context?.startDate ?? null, preferences, schedule },
     payment: { status: paidBooking ? "paid" : paidDp ? "dp_paid" : "none", bookingId: paidBooking?.id ?? null, ...(paidDp ? { shortageId: paidDp.id } : {}), amount, mode, total, dueLater: total != null && amount != null && mode === "first_half" ? Math.max(0, total - amount) : mode === "full" ? 0 : null },
     ops,
     signals: {
@@ -593,7 +601,9 @@ export function decide(src: DraftSources, draft: Draft, settings: Pick<SyncSetti
   if (!draft.funnel) return { state: "excluded", endReason: null };
   if (draft.payment.status === "paid") return { state: "ready", endReason: "booking_paid" };
   if (draft.payment.status === "dp_paid") return { state: "ready", endReason: "dp_paid" };
-  const actions: { at: string; reason: EndReason }[] = src.callbacks.map((c) => ({ at: c.updated_at ?? c.created_at ?? "", reason: "callback_requested" }));
+  // A submitted callback is terminal; late slot telemetry is not a new outcome.
+  if (src.callbacks.length) return { state: "ready", endReason: "callback_requested" };
+  const actions: { at: string; reason: EndReason }[] = [];
   for (const event of src.events) {
     let reason: EndReason | undefined;
     if (event.event_name === "waitlist_joined") reason = "outside_area";
@@ -607,7 +617,6 @@ export function decide(src: DraftSources, draft: Draft, settings: Pick<SyncSetti
   const resumed = lastOf(src.events, (event) => ["dl_status_selected", "course_selected", "rto_services_changed", "slot_selected", "payment_option_selected"].includes(event.event_name));
   if (latest && (!resumed || latest.at >= resumed.occurred_at)) return { state: "ready", endReason: latest.reason };
   const last = Date.parse(draft.lead.lastActivityAt);
-  if (draft.callback.requested && Number.isFinite(last) && now.getTime() - last >= settings.waitMinutes * 60_000) return { state: "ready", endReason: "callback_requested" };
   if (Number.isFinite(last) && now.getTime() - last >= settings.waitMinutes * 60_000) return { state: "ready", endReason: quietReason(draft) };
   return { state: "draft", endReason: null };
 }
@@ -673,8 +682,8 @@ export function buildNote(draft: Draft, reason: EndReason): string {
     lines.push(draft.payment.mode === "first_half" ? `Paid Rs ${Math.round(draft.payment.amount)} now (first half)${draft.payment.dueLater ? `, Rs ${Math.round(draft.payment.dueLater)} due after the first class` : ""}.` : `Paid Rs ${Math.round(draft.payment.amount)} in full.`);
   }
   if (draft.ops) lines.push(`Ops: ${draft.ops.decision}${draft.ops.reason ? ` (${draft.ops.reason})` : ""}.`);
-  if (draft.signals.availabilityProblem === "none") lines.push("No slot for the chosen days and times.");
-  if (draft.signals.availabilityProblem === "slots_no_date") lines.push("Slots exist, but not from the chosen start date.");
+  if (draft.signals?.availabilityProblem === "none") lines.push("No slot for the chosen days and times.");
+  if (draft.signals?.availabilityProblem === "slots_no_date") lines.push("Slots exist, but not from the chosen start date.");
   if (draft.callback.reasons.includes("2w_other_state")) lines.push("Asked for a call back (2W licence from another state).");
   if (draft.callback.reasons.includes("no_preferred_slot")) lines.push("Asked for a call back: not getting the preferred slot.");
   if (draft.callback.requested && !draft.callback.reasons.some((r) => r === "2w_other_state" || r === "no_preferred_slot")) lines.push("Asked for a call back.");

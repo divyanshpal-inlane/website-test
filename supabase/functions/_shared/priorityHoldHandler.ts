@@ -30,6 +30,7 @@ import { buildCratioPayload } from "./leadAttribution.ts";
 import { syncDraftForPhone } from "./leadDraftStore.ts";
 import { hasFunnelRestCredentials } from "./cratioFunnelRest.ts";
 import { assertNoFunnelPurchase, findFunnelPurchase } from "./funnelPurchase.ts";
+import { assertNoCallbackLock } from "./callbackLock.ts";
 import { isUuid, resolveSessionLead } from "./slotHolds.ts";
 import { isValidDateISO } from "./validation.ts";
 import {
@@ -376,6 +377,7 @@ export async function handlePriorityHold(body: PriorityHoldBody, deps: PriorityH
   if (body.action === "create_order") {
     if (hold.status === "paid") return { status: "paid", priorityHoldId: hold.id };
     await assertNoFunnelPurchase(client, hold.phone_normalized);
+    await assertNoCallbackLock(client, hold.phone_normalized);
     if (!OPEN.includes(hold.status)) {
       throw new BookingError(409, "not_open", "This request can't take a payment any more. Please start again.");
     }
@@ -450,6 +452,7 @@ export async function handlePriorityHold(body: PriorityHoldBody, deps: PriorityH
     const flow = await loadFlow(client);
     // Test approvals exist only while BOTH the order and the current config are in test mode.
     const testApproval = flow.payment_mode === "test" && hold.payment_mode === "test";
+    if (testApproval) await assertNoCallbackLock(client, hold.phone_normalized);
     if (!testApproval) {
       const secret = deps.env("RAZORPAY_KEY_SECRET");
       const keyId = deps.env("RAZORPAY_KEY_ID");

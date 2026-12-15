@@ -12,6 +12,8 @@
 // a replayed confirm-booking call) can never duplicate or overwrite work that
 // Operations has already touched.
 
+import { isLicenceFirstCourse, purchasedRtoCodes } from "./llServices.ts";
+
 export type OpsKind = "class" | "licence" | "migration";
 
 export interface OpsRoutingConfig {
@@ -60,7 +62,7 @@ export function readOpsRoutingConfig(value: unknown): OpsRoutingConfig {
 }
 
 export interface RoutingInput {
-  booking: { id: string; learner_id: string | null; case_type: string | null; course_id: string | null; status: string };
+  booking: { id: string; learner_id: string | null; case_type: string | null; course_id: string | null; status: string } & Parameters<typeof isLicenceFirstCourse>[0];
   /** Courses.total_lessons of the purchased course, or null when there is no course / the value is missing. */
   courseTotalLessons: number | null;
   /** booking.addon_ids resolved to booking_addons.code. */
@@ -123,7 +125,7 @@ export function planRouting(input: RoutingInput, config: OpsRoutingConfig): Rout
   const licenceCodes = rtoCodes.filter((c) => !config.migrationCodes.includes(c));
 
   // --- class line: only when a course (hence classes) was purchased ----------
-  const hasClasses = booking.case_type !== "rto_only" && !!booking.course_id;
+  const hasClasses = booking.case_type !== "rto_only" && !!booking.course_id && !isLicenceFirstCourse(booking, input.addonCodes);
   if (hasClasses) {
     const total = input.courseTotalLessons;
     let nextAction = "schedule_classes";
@@ -261,7 +263,7 @@ export async function routeBooking(
     const { data: booking } = must(
       await client
         .from("booking")
-        .select("id, learner_id, case_type, course_id, status, addon_ids")
+        .select("id, learner_id, case_type, course_id, status, addon_ids, qualification, rto_lines")
         .eq("id", bookingId)
         .maybeSingle(),
       "load booking",
@@ -271,8 +273,8 @@ export async function routeBooking(
     const learnerId = booking.learner_id ? String(booking.learner_id) : null;
 
     const addonIds: string[] = Array.isArray(booking.addon_ids) ? booking.addon_ids.map(String) : [];
-    let addonCodes: string[] = [];
-    if (addonIds.length > 0) {
+    let addonCodes = purchasedRtoCodes(booking.rto_lines);
+    if (addonCodes === null && addonIds.length > 0) {
       const { data } = must(
         await client.from("booking_addons").select("code").in("id", addonIds),
         "load addons",
@@ -362,9 +364,11 @@ export async function routeBooking(
           case_type: booking.case_type ?? null,
           course_id: booking.course_id ? String(booking.course_id) : null,
           status: String(booking.status),
+          qualification: booking.qualification,
+          rto_lines: booking.rto_lines,
         },
         courseTotalLessons,
-        addonCodes,
+        addonCodes: addonCodes ?? [],
         heldLessonCount: heldCount ?? 0,
         learnersWithSamePhone,
         enrollmentId,

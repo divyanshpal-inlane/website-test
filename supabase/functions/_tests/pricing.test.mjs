@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   computeBookingAmounts,
   splitInstallment,
+  bookingInstallment,
   getHalfPaymentLessons,
   rupeesToPaise,
 } from "../_shared/pricing.ts";
@@ -11,6 +12,16 @@ test("rupeesToPaise avoids float drift", () => {
   assert.equal(rupeesToPaise(0.1), 10);
   assert.equal(rupeesToPaise("400"), 40000);
   assert.equal(rupeesToPaise(-5), 0);
+});
+
+test("course + licence uses 50/50 when enabled; standalone RTO and disabled 50/50 stay full", () => {
+  const modes = ["full", "first_half"];
+  const half = bookingInstallment(1400000, "first_half", modes, false);
+  assert.deepEqual([half.installmentMode, half.installment1, half.installment2], ["first_half", 7000, 7000]);
+  for (const full of [
+    bookingInstallment(1400000, "first_half", ["full"], false),
+    bookingInstallment(1400000, "first_half", modes, true),
+  ]) assert.deepEqual([full.installmentMode, full.installment1, full.installment2], ["full", 14000, 0]);
 });
 
 test("splitInstallment: even totals split into two equal halves (paise)", () => {

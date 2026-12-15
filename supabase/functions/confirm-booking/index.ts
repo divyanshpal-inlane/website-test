@@ -24,7 +24,15 @@ import {
 import { findLeadByPhone } from "../_shared/funnelStore.ts";
 import { phoneToLast10 } from "../_shared/funnelTaxonomy.ts";
 import { routeBooking } from "../_shared/opsRouting.ts";
-import { runAfterBookingPaid } from "../_shared/licenceActions.ts";
+import { isLicenceFirstCourse } from "../_shared/llServices.ts";
+import { deliverConfirmedBookingDraft, runAfterBookingPaid } from "../_shared/licenceActions.ts";
+
+async function runConfirmationActions(client: unknown, bookingId: string) {
+  const deps = { client, env: (n: string) => Deno.env.get(n), fetchFn: fetch };
+  await runAfterBookingPaid(deps, bookingId);
+  const runtime = (globalThis as typeof globalThis & { EdgeRuntime?: { waitUntil(promise: Promise<void>): void } }).EdgeRuntime;
+  if (runtime) runtime.waitUntil(deliverConfirmedBookingDraft(deps, bookingId));
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -75,7 +83,7 @@ async function emitBookingConfirmed(
 ): Promise<void> {
   await routeToOps(client, args.bookingId);
   // Outcome A side effects (Cratio lead + sales-call task): queued, idempotent, never able to fail the confirmation.
-  await runAfterBookingPaid({ client, env: (n) => Deno.env.get(n), fetchFn: fetch }, args.bookingId);
+  await runConfirmationActions(client, args.bookingId);
   try {
     await emitServerEvent(client as never, {
       eventName: "booking_confirmed",
@@ -166,10 +174,11 @@ serve(async (req) => {
 
     const bookingId = String(booking.id);
     const currentStatus = String(booking.status);
+    const licenceFirst = isLicenceFirstCourse(booking);
 
     if (currentStatus === "confirmed") {
       await routeToOps(client, bookingId);
-      await runAfterBookingPaid({ client, env: (n) => Deno.env.get(n), fetchFn: fetch }, bookingId);
+      await runConfirmationActions(client, bookingId);
       return jsonResponse({
         success: true,
         alreadyConfirmed: true,
@@ -312,7 +321,8 @@ serve(async (req) => {
     };
 
     const planScheduling = async (): Promise<void> => {
-      await client.from("Learner").update({ needs_scheduling: true }).eq("id", booking.learner_id);
+      // Licence-first customers have a paid LL application, not a scheduling request.
+      if (!licenceFirst) await client.from("Learner").update({ needs_scheduling: true }).eq("id", booking.learner_id);
       // No tentative Schedule rows exist on assign_later, so review-booking will not activate this enrollment.
       await client
         .from("enrollment")
@@ -422,9 +432,11 @@ serve(async (req) => {
     });
     return jsonResponse({
       success: true,
-      schedulingMode: "assign_later",
+      schedulingMode: licenceFirst ? "licence_first" : "assign_later",
       scheduledCount: 0,
-      message: "Paid. Our team will contact you to fix your lesson schedule.",
+      message: licenceFirst
+        ? "Paid. Complete your learner’s licence application in the Lane app before scheduling lessons."
+        : "Paid. Our team will contact you to fix your lesson schedule.",
     });
   } catch (error) {
     return errorResponse(error);

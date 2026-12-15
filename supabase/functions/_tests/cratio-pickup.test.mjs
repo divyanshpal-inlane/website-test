@@ -160,6 +160,55 @@ function world({ extra = {}, settings = { mode: "shadow", wait_minutes: 60, enab
   });
 }
 
+test("a paid course picks up its enrollment-linked instructor without borrowing from another booking", async () => {
+  const db = world({ extra: {
+    booking: [{ ...PAID_FULL, learner_id: "l1", payment_enrollment_id: "paid-enrollment" }],
+    Instructor: [{ id_instructor: "right", name: " Meena Rao " }, { id_instructor: "wrong", name: "Unrelated Instructor" }],
+    Schedule: [
+      { ...lesson(), booking_id: "other-booking", enrollment_id: "paid-enrollment", instructor_id: "wrong" },
+      { ...lesson(), booking_id: null, enrollment_id: "paid-enrollment", instructor_id: "right", status: "completed" },
+    ],
+  } });
+  await syncDrafts({ client: db.client, now: () => at(30) });
+  const row = db.tables.funnel_lead_drafts[0];
+  assert.equal(row.draft.selections.schedule.instructor, "Meena Rao");
+  const rest = funnelRestRecord(row.draft, "booking_paid");
+  assert.equal(rest["Instructor Name"], "Meena Rao");
+  assert.match(rest["Additional Notes"], /Instructor: Meena Rao/);
+});
+
+test("slot callback keeps the chosen course and updates an earlier lead by Form ID", async () => {
+  const db = world({ settings: { mode: "shadow", enabled_from: iso(-1000), wait_minutes: 60,
+    send: { enabled: true, all_phones: true, cases: ["unknown"] } } });
+  await syncDrafts({ client: db.client, now: () => at(70) });
+  const row = db.tables.funnel_lead_drafts[0];
+  Object.assign(row, { state: "sent", end_reason: "abandoned", payload: { reason: "abandoned", record: {} }, history: [{ state: "sent", reason: "abandoned", http: 200 }] });
+  db.tables.funnel_callback_requests.push({ lead_id: "lead1", reason: "no_preferred_slot", created_at: iso(71), answers: { booking_context: { courseId: "c1", startDate: "2026-12-20" } } });
+  db.tables.funnel_leads[0].last_activity_at = iso(72);
+  await syncDrafts({ client: db.client, now: () => at(73) });
+  assert.equal(row.state, "ready");
+  assert.equal(row.end_reason, "callback_requested");
+  const payload = buildWebhookLead(row.draft, row.end_reason, SETTINGS.send, iso(73), "CALL BACK");
+  assert.match(payload.nextFollowUpNotes, /Comprehensive starting 2026-12-20/);
+  assert.equal(payload.name, "Asha");
+  const writes = [];
+  const result = await sendReadyDrafts({ client: db.client, callbackPhone: row.phone10, restOnly: true,
+    now: () => at(74), env: k => k.endsWith("FIELDS") ? undefined : "https://mock.invalid",
+    fetchFn: async (_, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.filters) return Response.json({ data: body.filters[0].field === "Mobile Number" ? [
+        { "Form ID": "F-original", "Mobile Number": row.phone10, "Lead Source": "Website - Customer Web Funnel" },
+      ] : [] });
+      writes.push(body);
+      return Response.json({ "Form ID": "F-original", action: "updated" });
+    } });
+  assert.equal(result.sent, 1);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0]["Form ID"], "F-original");
+  assert.equal(writes[0]["Lead Stage"], "CALL BACK");
+  assert.match(writes[0]["Additional Notes"], /Comprehensive/);
+});
+
 test("a paid lead sent without an instructor is refreshed in place once Ops assigns one", async () => {
   const db = world({ extra: { booking: [{ ...PAID_FULL, learner_id: "l1" }] } });
   const run = (min) => syncDrafts({ client: db.client ?? db, now: () => at(min) });

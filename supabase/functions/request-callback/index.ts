@@ -1,5 +1,5 @@
-// "Our Sales team will call you back": stores the request of a visitor whose answers end there (no booking is made) and
-// calls the Cratio anchor (a labelled placeholder: nothing is sent to Cratio yet). See _shared/salesCallback.ts.
+// Stores the callback request. Shared-form requests lock booking and attempt exact-phone Cratio delivery.
+// See _shared/salesCallback.ts for the legacy request and preferred-time paths.
 //
 // Body: { client_session_id, reason: "2w_other_state", answers: { licence4W: "none", has2W: true, sameState: false } }
 // Response (200): { ok, requested, alreadyRequested }
@@ -11,8 +11,9 @@ import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { sendReadyDrafts } from "../_shared/cratioSender.ts";
+import { hasFunnelRestCredentials } from "../_shared/cratioFunnelRest.ts";
 import { resolveSessionLead } from "../_shared/slotHolds.ts";
-import { handleCallbackRequest, handleCallbackTime } from "../_shared/salesCallback.ts";
+import { handleCallbackRequest, handleCallbackTime, isTerminalCallback } from "../_shared/salesCallback.ts";
 
 serve(async (req: Request) => {
   const preflight = handleOptions(req);
@@ -31,12 +32,13 @@ serve(async (req: Request) => {
     if (body.action === "set_time") return jsonResponse(await handleCallbackTime(body, { client: serviceClient() }));
     const client = serviceClient();
     const result = await handleCallbackRequest(body, { client });
-    if (body.reason === "no_preferred_slot") {
+    if (isTerminalCallback(body)) {
       try {
         const id = await resolveSessionLead(client, body.client_session_id);
         const { data } = await client.from("funnel_leads").select("phone_normalized").eq("id", id).maybeSingle();
         if (/^\d{10}$/.test(data?.phone_normalized ?? "")) {
-          await sendReadyDrafts({ client, callbackPhone: data.phone_normalized, env: (key) => Deno.env.get(key), fetchFn: fetch });
+          const env = (key: string) => Deno.env.get(key);
+          await sendReadyDrafts({ client, callbackPhone: data.phone_normalized, env, fetchFn: fetch, restOnly: hasFunnelRestCredentials(env) });
         }
       } catch (e) {
         console.error("request-callback: CRM delivery failed", e instanceof Error ? e.message : String(e));

@@ -27,6 +27,17 @@ export const FUNNEL_CODE_TO_LL_KEYS: Record<string, string[]> = {
 /** Board key ticked when a course (classes) was bought together with an RTO service. */
 export const LL_CLASSES_KEY = "classes";
 
+/** Use the server's purchased quote snapshot, not mutable catalogue codes.
+ * Null means a pre-quote booking; an empty quote is authoritative.
+ */
+export function purchasedRtoCodes(lines: unknown): string[] | null {
+  if (!Array.isArray(lines)) return null;
+  return [...new Set(lines.flatMap((line) => {
+    const code = line?.code;
+    return typeof code === "string" && code.startsWith("rto_") && !line.includedIn ? [code] : [];
+  }))];
+}
+
 /**
  * Raw codes first (unchanged behaviour), then any mapped board keys,
  * de-duplicated. `includeClasses` adds the board's "Classes" tick (course +
@@ -46,6 +57,18 @@ export function llServicesFor(
   for (const c of codes) for (const k of FUNNEL_CODE_TO_LL_KEYS[c] ?? []) add(k);
   if (options.includeClasses && codes.length > 0) add(LL_CLASSES_KEY);
   return out;
+}
+
+/** A paid course with purchased 4W LL assistance must go to RTO before class scheduling. */
+export function isLicenceFirstCourse(booking: {
+  case_type?: string | null;
+  course_id?: string | null;
+  qualification?: { licences?: { "4W"?: { status?: string | null } } } | null;
+  rto_lines?: unknown;
+}, legacyCodes: string[] = []): boolean {
+  return booking.case_type !== "rto_only" && Boolean(booking.course_id) &&
+    booking.qualification?.licences?.["4W"]?.status === "none" &&
+    (purchasedRtoCodes(booking.rto_lines) ?? legacyCodes).some((code) => code === "rto_4w_ll" || code === "rto_4w_ll_dl");
 }
 
 /** Services in `next` that were not already in `current` (for the "service added" note). */

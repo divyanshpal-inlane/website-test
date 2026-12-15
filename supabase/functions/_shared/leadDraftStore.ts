@@ -23,7 +23,7 @@ type Db = any;
 
 const LEAD_COLUMNS = "id, name, email, phone_normalized, lead_source, created_at, last_activity_at, locality, utm_source, utm_medium, utm_campaign, utm_content, utm_term, gclid";
 const BOOKING_COLUMNS =
-  "id, status, learner_id, case_type, course_id, course_name, course_price, total_amount, installment_mode, installment1_amount, licence_type, hold_started_at, latitude, longitude, service_requirement, qualification, rto_lines, gateway_reference, two_wheeler_answer, location_name, learner_preferences, created_at, updated_at";
+  "id, status, learner_id, case_type, course_id, course_name, course_price, total_amount, installment_mode, installment1_amount, licence_type, hold_started_at, latitude, longitude, service_requirement, qualification, rto_lines, gateway_reference, payment_enrollment_id, two_wheeler_answer, location_name, learner_preferences, created_at, updated_at";
 const LOOKBACK_DAYS = 14;
 const PAYMENT_RECHECK_MS = 15 * 60_000;
 export const BATCH_SIZE = 100;
@@ -63,7 +63,7 @@ export async function loadSchedule(client: Db, bookingIds: string[]) {
 /** The lessons of a deposit customer's enrollment (Schedule rows by enrollment_id). Ops schedules them after the deposit. */
 export async function loadEnrollmentSchedule(client: Db, enrollmentIds: string[]) {
   const { data: lessons, error } = enrollmentIds.length
-    ? await client.from("Schedule").select("enrollment_id, date, start_time, status, instructor_id").in("enrollment_id", enrollmentIds).limit(200)
+    ? await client.from("Schedule").select("booking_id, enrollment_id, date, start_time, status, instructor_id").in("enrollment_id", enrollmentIds).limit(200)
     : { data: [], error: null };
   if (error) throw error;
   return withInstructorNames(client, (lessons ?? []) as Array<LessonRow & { enrollment_id: string }>);
@@ -116,7 +116,20 @@ export async function loadSources(client: Db, lead: Record<string, unknown>, now
   if (bookingError) throw bookingError;
   const bookings = await completedFunnelBookings<DraftSources["bookings"][number]>(client, bookingRows ?? []);
   const bookingIds = ((bookings ?? []) as Array<{ id: string }>).map((b) => b.id);
-  const lessonsWithInstructor = await loadSchedule(client, bookingIds);
+  const directLessons = await loadSchedule(client, bookingIds);
+  const paidByEnrollment = new Map<string, string | null>();
+  for (const b of bookings) {
+    if (!b.payment_enrollment_id || !["confirmed", "payment_completed"].includes(b.status)) continue;
+    // If an old enrollment was reused, only an explicit booking_id can tie its lessons to a purchase.
+    const prior = paidByEnrollment.get(b.payment_enrollment_id);
+    paidByEnrollment.set(b.payment_enrollment_id, prior === undefined || prior === b.id ? b.id : null);
+  }
+  const enrolledLessons = await loadEnrollmentSchedule(client,
+    [...paidByEnrollment].filter(([, bookingId]) => bookingId !== null).map(([enrollmentId]) => enrollmentId));
+  // Ops may schedule against the paid enrollment without the original booking ID.
+  // Do not borrow a lesson explicitly linked to another booking.
+  const lessonsWithInstructor = [...directLessons, ...enrolledLessons.filter(l => !l.booking_id)
+    .map(l => ({ ...l, booking_id: paidByEnrollment.get(l.enrollment_id) as string }))];
   if (lessonsWithInstructor.some((lesson) => lesson.status === "pending_payment")) {
     const { data: flow } = await client.from("app_settings").select("value").eq("key", "booking_flow").maybeSingle();
     const holdMs = Number(flow?.value?.hold_minutes) * 60_000;
@@ -128,14 +141,16 @@ export async function loadSources(client: Db, lead: Record<string, unknown>, now
   const { data: decisions } = bookingIds.length
     ? await client.from("funnel_review_decisions").select("booking_id, decision, reason, decided_at").in("booking_id", bookingIds).order("decided_at", { ascending: false }).limit(20)
     : { data: [] };
-  const { data: shortages, error: shortageError } = await client.from("funnel_instructor_shortages").select("id, payment_status, service, licence_type, location_label, latitude, longitude, course_name, course_price, dp_amount, payment_id, created_at, paid_at").or(`lead_id.eq.${leadId},phone_normalized.eq.${phone10}`);
+  const { data: shortages, error: shortageError } = await client.from("funnel_instructor_shortages").select("id, payment_status, service, licence_type, licence, location_label, latitude, longitude, course_name, course_price, dp_amount, payment_id, created_at, paid_at").or(`lead_id.eq.${leadId},phone_normalized.eq.${phone10}`);
   const { data: priorityHolds, error: priorityError } = await client.from("funnel_priority_holds").select("id, course_id, amount, locality, latitude, longitude, has_four_wheeler_dl, gateway_payment_id, created_at, paid_at").eq("phone_normalized", phone10).in("status", PAID_PRIORITY_STATUSES);
   if (shortageError || priorityError) throw shortageError || priorityError;
   const priorityPayments = await Promise.all((priorityHolds ?? []).map(async (hold: { id: string; course_id: string; amount: number; locality?: string; latitude?: number; longitude?: number; has_four_wheeler_dl?: boolean; gateway_payment_id?: string; created_at: string; paid_at?: string }) => {
     const { data: course } = await client.from("Courses").select("name, price").eq("id", hold.course_id).maybeSingle();
     return { id: hold.id, location_label: hold.locality, latitude: hold.latitude, longitude: hold.longitude, payment_status: "paid", dp_amount: hold.amount, course_name: course?.name, course_price: course?.price, payment_id: hold.gateway_payment_id, licence_type: hold.has_four_wheeler_dl ? "DL" : null, created_at: hold.created_at, paid_at: hold.paid_at };
   }));
-  const { data: callbacks } = await client.from("funnel_callback_requests").select("reason, created_at, updated_at, preferred_time").eq("lead_id", leadId);
+  const { data: callbacks, error: callbackError } = await client.from("funnel_callback_requests")
+    .select("reason, created_at, updated_at, preferred_time, answers").eq("lead_id", leadId).order("created_at", { ascending: false });
+  if (callbackError) throw callbackError;
 
   // A captured deposit receipt ties the lead to the enrollment that Ops schedules later.
   // Only that enrollment's lessons may name the instructor.
@@ -146,7 +161,9 @@ export async function loadSources(client: Db, lead: Record<string, unknown>, now
   const evs = events;
   let eventCourse: DraftSources["eventCourse"] = null;
   const ce = [...evs].reverse().find((e) => e.event_name === "course_selected");
-  const courseId = typeof ce?.properties?.course_id === "string" ? (ce.properties.course_id as string) : "";
+  const callbackCourse = callbacks?.[0]?.answers?.booking_context?.courseId;
+  const courseId = typeof callbackCourse === "string" ? callbackCourse :
+    (typeof ce?.properties?.course_id === "string" ? ce.properties.course_id : "");
   if (courseId) {
     const { data: c } = await client.from("Courses").select("name, total_lessons, price").eq("id", courseId).maybeSingle();
     if (c) eventCourse = { id: courseId, name: c.name ?? null, price: c.price == null ? null : Number(c.price), lessons: c.total_lessons ?? null };
@@ -196,7 +213,7 @@ export interface SyncResult {
 }
 
 /** Rebuild one lead's draft and store it. Idempotent: running it again with nothing new changes nothing. */
-export async function syncLead(client: Db, lead: Record<string, unknown>, settings: SyncSettings, now: Date): Promise<SyncResult> {
+export async function syncLead(client: Db, lead: Record<string, unknown>, settings: SyncSettings, now: Date, canUpdateCratio = false): Promise<SyncResult> {
   const phone10 = String(lead.phone_normalized);
   const { data: existing, error: existingError } = await client.from("funnel_lead_drafts").select("*").eq("phone10", phone10).maybeSingle();
   if (existingError) throw existingError;
@@ -242,8 +259,21 @@ export async function syncLead(client: Db, lead: Record<string, unknown>, settin
   const crmDetails = (d?: typeof draft) => [d?.tracking, d?.journey?.location, d?.journey?.coords, d?.selections?.schedule?.instructor];
   const restChanged = existing?.state === "sent" && Boolean(existing.cratio_form_id) &&
     Boolean(existing.end_reason) && stableHash(crmDetails(existing.draft)) !== stableHash(crmDetails(draft));
+  const callbackUpgrade = existing?.state === "sent" && decision.endReason === "callback_requested" &&
+    (existing.payload?.reason ?? existing.end_reason) !== "callback_requested";
+  const acknowledged = history.some(h => h.state === "sent");
+  const canReconcile = canUpdateCratio && acknowledged &&
+    (existing?.state === "sent" || existing?.state === "unclear" &&
+      existing.last_error === "Earlier Cratio delivery exists or is ambiguous; in-place update required");
+  const lastRecord = existing?.payload?.record;
+  const newInstructor = draft.selections.schedule?.instructor;
+  const needsRestUpdate = canReconcile && (
+    decision.endReason === "callback_requested" && existing.payload?.reason !== "callback_requested" ||
+    isPaymentStage(decision.endReason) && newInstructor &&
+      newInstructor !== (lastRecord?.["Instructor Name"] ?? lastRecord?.instructorName)
+  );
   const upgrade =
-    restChanged || (!!existing && !locked && decision.state === "ready" && !!decision.endReason &&
+    restChanged || callbackUpgrade || needsRestUpdate || (!!existing && !locked && decision.state === "ready" && !!decision.endReason &&
     (isPaymentStage(decision.endReason) ? ["sent", "failed", "unclear"].includes(existing.state)
       : existing.state === "sent" && settings.send.upgradeResend && decision.endReason !== existing.end_reason && sentCount < MAX_SENDS));
   const owned = existing && ["sending", "sent", "failed", "unclear"].includes(existing.state) && !upgrade;
@@ -295,7 +325,7 @@ export interface SyncSummary {
 }
 
 /** The periodic sweep: drafts for every recent funnel lead that is new, has had activity since, or has gone quiet. */
-export async function syncDrafts(deps: { client: Db; now?: () => Date; limit?: number }): Promise<SyncSummary> {
+export async function syncDrafts(deps: { client: Db; now?: () => Date; limit?: number; canUpdateCratio?: boolean }): Promise<SyncSummary> {
   const { client } = deps;
   const now = (deps.now ?? (() => new Date()))();
   const settings = await loadSettings(client);
@@ -334,7 +364,7 @@ export async function syncDrafts(deps: { client: Db; now?: () => Date; limit?: n
       (d.state === "draft" && now.getTime() - Date.parse(activity) >= quietMs) ||
       (d.state !== "excluded" && d.state !== "sending" && !isPaymentStage(d.end_reason) && now.getTime() - Date.parse(d.updated_at) >= PAYMENT_RECHECK_MS);
     if (needs) pending.push(lead);
-    else if (isPaymentStage(d.end_reason) && (d.state === "ready" || (d.state === "sent" && d.cratio_form_id)) &&
+    else if (isPaymentStage(d.end_reason) && (d.state === "ready" || (d.state === "sent" && (d.cratio_form_id || deps.canUpdateCratio)) || (d.state === "unclear" && deps.canUpdateCratio)) &&
       now.getTime() - Date.parse(d.updated_at) >= PAYMENT_RECHECK_MS) duePaid.push(lead);
   }
   const lastChecked = (lead: Record<string, unknown>) => Date.parse(byPhone.get(String(lead.phone_normalized))!.updated_at);
@@ -344,7 +374,7 @@ export async function syncDrafts(deps: { client: Db; now?: () => Date; limit?: n
     summary.considered++;
     budget--;
     try {
-      const r = await syncLead(client, lead, settings, now);
+      const r = await syncLead(client, lead, settings, now, deps.canUpdateCratio);
       summary.synced++;
       if (r.changed) summary.changed++;
       if (r.state === "ready") summary.ready++;

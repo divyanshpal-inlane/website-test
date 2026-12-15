@@ -120,6 +120,25 @@ function setupWorld({
   };
 }
 
+test("licence-first course with no held lessons captures only half and preserves the LL/DL workflow", async () => {
+  const w = setupWorld({ caseType: "course_rto", installmentMode: "first_half", totalAmount: 14000, heldSlot: false });
+  const booking = w.db.tables.booking[0];
+  booking.qualification = { licences: { "4W": { status: "none" } } };
+  booking.rto_lines = [{ code: "rto_4w_ll_dl" }];
+  const order = await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID }, w.mode, w.deps);
+  assert.equal(order.amount, 700000);
+  const posted = w.calls.find(c => c.init?.method === "POST" && c.url.endsWith("/v1/orders"));
+  assert.equal(JSON.parse(posted.init.body).amount, 700000);
+  const done = await completeBookingGatewayPayment(w.db.client, w.db.tables.booking_gateway_orders[0], "pay_gw_1", w.deps);
+  assert.equal(done.success, true);
+  const payment = w.db.tables.payment[0];
+  assert.deepEqual([payment.amount, payment.installment_type, payment.installment2_amount], [7000, "first_half", 7000]);
+  assert.equal(w.db.tables.enrollment[0].payment_status, "half_paid");
+  assert.deepEqual(w.db.tables.enrollment[0].unlocked_lessons, [1]);
+  assert.equal(w.db.tables.Schedule.length, 0);
+  assert.deepEqual(new Set(w.db.tables.ll_applications[0].services), new Set(["rto_4w_ll_dl", "ll", "dl", "ll_4w", "dl_4w", "classes"]));
+});
+
 test("booking gateway creates order from persisted quote, emits payment_initiated, verifies signature + captured payment, and completes atomically", async () => {
   const w = setupWorld({ installmentMode: "first_half", totalAmount: 10500, heldSlot: true });
   const order = await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID }, w.mode, w.deps);

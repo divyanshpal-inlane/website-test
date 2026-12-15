@@ -6,7 +6,7 @@ import { captureFunnelEntry, requestSalesCallback } from "../../services/booking
 import { cleanPhone, validateEntry } from "../../utils/entryValidation";
 import { getFunnelSessionId } from "../../utils/funnelTracking";
 
-export default function CallbackRequestButton({ origin, label, icon, testId, className }) {
+export default function CallbackRequestButton({ origin, reason = "no_preferred_slot", answers, label, icon, testId, className }) {
   const { form, setCustomer, setForm } = useBooking();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -57,10 +57,13 @@ export default function CallbackRequestButton({ origin, label, icon, testId, cla
     const phone = cleanPhone(values.phone);
     try {
       await captureFunnelEntry({ name, phone, pickup: form }, { rotateOnConflict: true });
-      await requestSalesCallback({ reason: "no_preferred_slot", origin });
+      await requestSalesCallback({ reason, answers, origin, bookingContext: origin === "schedule" ? {
+        courseId: form.courseId,
+        startDate: form.learnerPrefs?.startDate || form.startDate,
+      } : null });
       setCustomer({ name, phone });
       setForm({ entrySession: getFunnelSessionId() });
-      navigate("/book/callback-thanks", { replace: true, state: { reason: origin === "expert" ? "expert" : "no_preferred_slot", name, phone } });
+      navigate("/book/callback-thanks", { replace: true, state: { reason: origin === "expert" ? "expert" : reason, name, phone } });
     } catch (error) {
       setErrors({ request: error?.message || "We couldn't request a callback. Please try again." });
     } finally {

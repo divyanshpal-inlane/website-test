@@ -30,6 +30,7 @@ export const LL_SELF_ARRANGE_ENABLED = String(ENV.VITE_LL_SELF_ARRANGE ?? "off")
 export const REFER_AND_EARN_URL = ENV.VITE_REFER_URL || "https://inlane.in/signup";
 // The Lane app, where a customer fills the onboarding form after booking (opened from the checkout page).
 export const LANE_APP_URL = ENV.VITE_LANE_APP_URL || "https://inlane.in/signup";
+export const LANE_DOCUMENT_UPLOAD_URL = ENV.VITE_LANE_DOCUMENT_UPLOAD_URL || "https://inlane-web-app.vercel.app/login";
 export const TALK_TO_EXPERT_ENABLED = String(ENV.VITE_TALK_TO_EXPERT ?? "on").toLowerCase() !== "off";
 // The WhatsApp chat the funnel offers (confirmation pages, thank-you pages, the expert window). ONE number, here.
 export const WHATSAPP_URL = ENV.VITE_WHATSAPP_URL || "https://wa.me/916366212914";

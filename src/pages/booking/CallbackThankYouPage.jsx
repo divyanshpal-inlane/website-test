@@ -16,7 +16,7 @@ export default function CallbackThankYouPage() {
   const { form } = useBooking();
   const name = String(state?.name || form?.customer?.name || "").trim();
   const phone = formatPhone(String(state?.phone || form?.customer?.phone || "").trim());
-  const generalCallback = state?.reason === "expert" || state?.reason === "no_preferred_slot";
+  const generalCallback = ["expert", "no_preferred_slot", "2w_other_state"].includes(state?.reason);
   const when = generalCallback ? null : callbackTimePhrase(state?.time || form?.callbackTime);
   const firstName = name.split(/\s+/)[0] || "";
 

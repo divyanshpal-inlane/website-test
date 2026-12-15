@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useBooking } from "../../context/BookingContext";
 import { useBookingConfig } from "../../hooks/useBookingConfig";
@@ -8,7 +8,6 @@ import BookingLocationSelector from "../../components/booking/BookingLocationSel
 import ServiceQualification from "../../components/booking/ServiceQualification";
 import { qualificationComplete } from "../../utils/serviceSelection";
 import { journeyStep } from "../../utils/licenceJourney";
-import { setCallbackTime } from "../../services/bookingApi";
 import FunnelEntryGate from "../../components/booking/FunnelEntryGate";
 import { getFunnelSessionId, trackFunnelEvent } from "../../utils/funnelTracking";
 
@@ -72,30 +71,6 @@ export default function BookingFlowPage() {
   // Ready only on a finished path: a Sales-callback ending, or a question still open, is not ready.
   const ready = !needsEntry && locationOk && journey.step === "ready" && qualificationComplete(form);
 
-  // The Sales-callback ending: once the request is noted, Continue asks for the preferred time and leads to the thank-you page.
-  const onCallback = !needsEntry && locationOk && journey.step === "callback";
-  const [savingCallback, setSavingCallback] = useState(false);
-  const [callbackError, setCallbackError] = useState("");
-  const continueFromCallback = async () => {
-    if (savingCallback) return;
-    if (!form.callbackTime) {
-      setForm({ callbackNeedsTime: true });
-      document.getElementById("callback-time")?.scrollIntoView({ behavior: "smooth", block: "center" });
-      return;
-    }
-    setSavingCallback(true);
-    setCallbackError("");
-    try {
-      await setCallbackTime({ reason: journey.callbackReason, preferredTime: form.callbackTime });
-      void trackFunnelEvent("callback_preference_saved", { reason: journey.callbackReason, preferred_time: form.callbackTime }, { target: String(Date.now()) });
-      navigate("/book/callback-thanks", { state: { reason: journey.callbackReason, time: form.callbackTime, phone: form.customer?.phone || "", name: form.customer?.name || "" } });
-    } catch (e) {
-      setCallbackError(e?.message || "We couldn't save your preferred time. Please try again.");
-    } finally {
-      setSavingCallback(false);
-    }
-  };
-
   const empty =
     !configLoading &&
     !configError &&
@@ -153,19 +128,18 @@ export default function BookingFlowPage() {
             <div className="mt-8 flex flex-col items-start gap-3 sm:mt-10">
               <button
                 type="button"
-                disabled={onCallback ? !form.callbackNoted || savingCallback : !ready}
-                onClick={() => (onCallback ? void continueFromCallback() : navigate("/book/schedule"))}
+                disabled={!ready}
+                onClick={() => navigate("/book/schedule")}
                 className="lane-btn-primary lane-btn-lg lane-btn-block sm:w-auto sm:min-w-[260px]"
               >
-                {savingCallback ? "Saving…" : "Continue"}
+                Continue
               </button>
-              {callbackError ? <p role="alert" className="lane-note-error" data-testid="callback-save-error">{callbackError}</p> : null}
-              {!ready && (!onCallback || !form.callbackNoted) && (
+              {!ready && (
                 <p className="lane-meta">
                   {!locationOk
                     ? "Pick your location to continue."
                     : journey.step === "callback"
-                      ? "Confirm that you'd like a callback to continue."
+                      ? "For an out-of-state licence, our team can help you with the next steps."
                       : "Answer the questions above to continue."}
                 </p>
               )}

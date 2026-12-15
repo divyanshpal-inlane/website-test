@@ -677,6 +677,7 @@ export default function SchedulePage() {
         hasDl={form.has_a_DL}
         licenceType={qualification?.licences?.["4W"]?.status === "ll" ? "LL" : qualification?.licences?.["4W"]?.status === "dl" ? "DL" : null}
         service={qualification?.service === "CLASSES_ONLY" || qualification?.service === "CLASSES_AND_RTO" ? qualification.service : null}
+        licenceServiceCode={licenceFirst ? (form.rtoSelected || []).find((c) => c === BUNDLE_CODE || c === LL_CODE) : null}
         skipPreferences={licenceFirst}
         twoWheelerLicenseState={form.twoWheelerLicenseState}
         onClose={() => setDpOffer(null)}

@@ -62,7 +62,7 @@ export const DEFAULT_RULES: Rule[] = [
   { key: K.courseApplicable, value: "{ctx.courseOption}" },
   { key: K.courseTenure, value: "{ctx.courseTenure}" },
   { key: K.courseFee, value: "{selections.course.price|round}" },
-  { key: K.priceOffered, value: "{selections.course.price|round}" },
+  { key: K.priceOffered, value: "{ctx.expectedRevenue}" },
   // money
   { key: K.paymentAmount, value: "{payment.amount|round}" },
   { key: K.paymentStatus, value: "{ctx.paymentStatusText}" },
@@ -280,12 +280,23 @@ export function followUpFor(draft: Draft, reason: EndReason): string {
       return `Their place is outside the area we serve today. Call to check the location and when we can serve it. Customer is ${who}.`;
     case "thank_you":
       return `Finished and reached the thank-you page. ${upsell} Customer is ${who}.`;
-    case "booking_paid":
-      return `Paid for 4W classes. ${upsell} Customer is ${who}.`;
+    case "booking_paid": {
+      const service = draft.selections.licenceService;
+      const licence = service === "LL_DL" ? "learner’s and driving licence" : service === "LL" ? "learner’s licence only" : null;
+      const classes = Boolean(draft.selections.course);
+      if (!licence) {
+        return `${draft.payment.mode === "first_half" ? "Paid the first installment" : "Paid"} for 4W classes. ${upsell} Customer is ${who}.`;
+      }
+      const total = draft.payment.total;
+      const course = draft.selections.course?.price;
+      const quote = total == null ? "" : ` Booking total: Rs ${Math.round(total)}${course == null ? "" : ` (course fee Rs ${Math.round(course)})`}.`;
+      const paid = draft.payment.mode === "first_half" ? "First installment received" : "Payment received";
+      return `${paid} for ${classes ? "4W classes + " : ""}${licence}.${quote} Help the learner complete their licence application.`;
+    }
     case "dp_paid":
       return `Paid the down payment. ${upsell} Customer is ${who}.`;
     case "callback_requested":
-      return `Asked for a call back${draft.callback.preferredTime ? ` (${draft.callback.preferredTime})` : ""}. Help them book classes, then ${tail} Customer is ${who}.`;
+      return `Asked for a call back${draft.callback.preferredTime ? ` (${draft.callback.preferredTime})` : ""}. Help them book${draft.selections.course?.name ? ` ${draft.selections.course.name}` : " classes"}${draft.selections.startDate ? ` starting ${draft.selections.startDate}` : ""}. ${tail} Customer is ${who}.`;
     case "no_slot":
       return `We could not offer a schedule. Call with other times or dates, then ${tail} Customer is ${who}.`;
     case "expert_requested":
@@ -296,6 +307,8 @@ export function followUpFor(draft: Draft, reason: EndReason): string {
       return `Did not finish booking. Call to help them, then ${tail} Customer is ${who}.`;
   }
 }
+
+import { cratioServiceType } from "./cratioServiceType.ts";
 
 export function leadContext(draft: Draft, reason: EndReason, stage: string, nowIso: string, previousReason?: string | null): LeadContext {
   const seg = draft.journey.segment ?? (draft.journey.licence4W ?? "unknown");
@@ -311,10 +324,7 @@ export function leadContext(draft: Draft, reason: EndReason, stage: string, nowI
     nowIso,
     adName: holder ? `Website Funnel - 2W RTO add-on (4W ${seg.toUpperCase()} holder)` : `Website Funnel - Lane driving (${seg === "none" ? "no 4W licence" : seg === "outside" ? "outside service area" : "licence not given"})`,
     serviceInterest: holder ? "2W RTO services (additional)" : "Driving classes and licence services",
-    // the CRM's own Service Type option (an unknown option is dropped by Cratio, so the same existing one for every funnel lead)
-    serviceType: draft.selections.licenceService === "LL_DL" ? (draft.selections.course ? "4W DL+LL +Classes" : "4W DL+LL only")
-      : draft.selections.licenceService === "LL" ? (draft.selections.course ? "4W LL+Classes" : "4W LL only")
-      : "4W learning",
+    serviceType: cratioServiceType(draft.selections.licenceService, Boolean(draft.selections.course) || holder, seg === "none"),
     addServices: holder ? "Yes" : "",
     instructorName: draft.selections.schedule?.instructor ?? "",
     courseOption: cratioCourseOption(draft.selections.course?.name, draft.journey.licence4W),

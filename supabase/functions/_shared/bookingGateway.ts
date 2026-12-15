@@ -1,7 +1,7 @@
 import { BookingError } from "./errors.ts";
 import { assertLearnerHasNoCallbackLock } from "./callbackLock.ts";
 import { assertGatewayKey, bookingCharge, verifyCapturedPayment, verifyGatewaySignature } from "./razorpayValidation.ts";
-import { llServicesFor } from "./llServices.ts";
+import { llServicesFor, purchasedRtoCodes } from "./llServices.ts";
 import { pipelineOpenedNote, THANK_YOU_MESSAGE_TYPE } from "./webRecords.ts";
 import { deriveHashedClientEventId, emitServerEvent } from "./funnelEvents.ts";
 import { findLeadByPhone } from "./funnelStore.ts";
@@ -294,16 +294,17 @@ export async function completeBookingGatewayPayment(db: Db, row: any, gatewayPay
   });
   const { data: booking, error } = await db
     .from("booking")
-    .select("case_type, course_id, addon_ids, installment_mode")
+    .select("case_type, course_id, addon_ids, installment_mode, rto_lines")
     .eq("id", row.booking_id)
     .single();
   if (error) throw error;
-  let codes: string[] = [];
-  if (booking.addon_ids?.length) {
+  let codes = purchasedRtoCodes(booking.rto_lines);
+  if (codes === null && booking.addon_ids?.length) {
     const { data, error: addonError } = await db.from("booking_addons").select("code").in("id", booking.addon_ids);
     if (addonError) throw addonError;
     codes = (data ?? []).map((a: any) => String(a.code)).filter((c: string) => c.startsWith("rto_"));
   }
+  codes ??= [];
   const { data, error: completionError } = await db.rpc("complete_booking_gateway_payment", {
     p_checkout_id: row.id,
     p_order_id: row.order_id,

@@ -483,7 +483,8 @@ test("direct DP payment sends funnel labels to Cratio without changing the track
   assert.equal(p.utm_source, p.source);
   assert.equal(p.campaignName, "Customer Web Funnel");
   assert.equal(p.utm_campaign, p.campaignName);
-  assert.equal(p.leadSource, "Website");
+  assert.equal(p.leadSource, "Website - Customer Web Funnel");
+  assert.equal(p.serviceType, "4W learning");
   assert.deepEqual([lead.utm_source, lead.utm_campaign], ["direct", "direct"]);
 });
 
@@ -591,17 +592,26 @@ test("after a CRM failure, several callbacks arriving together create the lead e
   assert.deepEqual([shortages(w)[0].cratio_status, shortages(w)[0].cratio_lead_id], ["sent", "777"]);
 });
 
-test("paid no-licence reservation keeps the payment and skips Cratio even when sending is enabled", async () => {
+for (const [serviceCode, expected] of [
+  ["rto_4w_ll_dl", "4W DL+LL +Classes"],
+  ["rto_4w_ll", "4W LL+Classes"],
+  ["invalid", undefined],
+]) test(`paid licence-first reservation keeps only the selected service: ${serviceCode}`, async () => {
   const { w, id } = await started({ dp: { enabled: true, amount: 1000, cratio_enabled: true }, cratioUrl: "https://crm.example/hook" });
   await w.call(save(id, { service: "CLASSES_ONLY", licence_type: "DL" }));
-  await w.call(save(id, { service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false } }));
+  await w.call(save(id, { service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false, serviceCode } }));
   assert.equal(shortages(w)[0].licence_type, null);
+  assert.equal(shortages(w)[0].licence.serviceCode, expected ? serviceCode : undefined);
   const order = await w.call(base(id, { action: "create_order" }));
   const confirm = base(id, { action: "confirm", razorpay_order_id: order.orderId, razorpay_payment_id: "pay_test_1", razorpay_signature: "test_signature" });
   await w.call(confirm);
   await w.call(confirm);
-  assert.deepEqual([shortages(w)[0].payment_status, shortages(w)[0].cratio_status], ["paid", "disabled"]);
-  assert.equal(w.cratioPosts().length, 0);
+  assert.deepEqual([shortages(w)[0].payment_status, shortages(w)[0].cratio_status], ["paid", "sent"]);
+  assert.equal(w.cratioPosts().length, 1);
+  const payload = JSON.parse(w.cratioPosts()[0].init.body);
+  assert.equal(payload.leadStage, "DP Paid - LL/DL");
+  assert.equal(payload.serviceType, expected);
+  assert.equal(payload.amountPaid, "1000");
 });
 
 test("CRM switch off, or no webhook configured: the payment is recorded and the status says why", async () => {

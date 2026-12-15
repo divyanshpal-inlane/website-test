@@ -65,7 +65,7 @@ export interface DpBody {
   shortage_id?: string | null;
   course_id?: string | null;
   preferences?: unknown;
-  licence?: { hasFourWheelerDl?: unknown; twoWheelerLicenseState?: unknown } | null;
+  licence?: { hasFourWheelerDl?: unknown; twoWheelerLicenseState?: unknown; serviceCode?: unknown } | null;
   /** "LL for 4W" / "Yes, I have DL for 4W". */
   licence_type?: unknown;
   /** CLASSES_ONLY (a 4W licence holder) | CLASSES_AND_RTO ("RTO + Class": no class scheduling is asked). */
@@ -108,7 +108,8 @@ interface Shortage {
   course_price: number | null;
   course_lessons: number | null;
   availability_requirements: { startDate?: string | null; preferredTimes?: string[] } | null;
-  licence: { hasFourWheelerDl?: boolean | null; twoWheelerLicenseState?: string | null } | null;
+  service?: string | null;
+  licence: { hasFourWheelerDl?: boolean | null; twoWheelerLicenseState?: string | null; serviceCode?: string | null } | null;
   preferences: DpPreferences | null;
   dp_amount: number;
   payment_status: string;
@@ -253,22 +254,22 @@ const CRATIO_RETRYABLE = ["not_attempted", "failed"];
 async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: string; orderId: string; status: string; paidAtIso: string }, settings: ReturnType<typeof readDpSettings>): Promise<string> {
   const client = deps.client;
   try {
-    // The no-licence reservation uses the post-payment TODO in licenceActions.ts.
+    // The first confirmed purchase owns the lead. Keep one sender for each phone.
     const purchase = await findFunnelPurchase(client, s.phone_normalized);
     const superseded = purchase && (purchase.stage !== "dp_paid" || purchase.id !== s.id);
     const noLicenceReservation = s.service === "CLASSES_AND_RTO" && !isLicenceType(s.licence_type) && s.licence?.hasFourWheelerDl !== true;
-    if (hasFunnelRestCredentials(deps.env) || superseded || noLicenceReservation || !settings.cratioEnabled) {
+    if (hasFunnelRestCredentials(deps.env) || superseded || !settings.cratioEnabled) {
       await client.from("funnel_instructor_shortages").update({ cratio_status: "disabled", updated_at: new Date().toISOString() }).eq("id", s.id).in("cratio_status", CRATIO_RETRYABLE);
       return "disabled";
     }
     // ONE lead system: a 4W DL / LL holder in the draft sender's scope gets the draft's lead (end reason dp_paid), not this one.
-    const dpLicence = isLicenceType(s.licence_type) ? (String(s.licence_type).toLowerCase() as "dl" | "ll") : s.licence?.hasFourWheelerDl === true ? "dl" : null;
+    const dpLicence = isLicenceType(s.licence_type) ? (String(s.licence_type).toLowerCase() as "dl" | "ll") : s.licence?.hasFourWheelerDl === true ? "dl" : noLicenceReservation ? "none" : null;
     if (dpLicence && s.phone_normalized && (await draftOwnsLeadFor(client, dpLicence, s.phone_normalized))) {
       await client.from("funnel_instructor_shortages").update({ cratio_status: "disabled", updated_at: new Date().toISOString() }).eq("id", s.id).in("cratio_status", CRATIO_RETRYABLE);
       return "disabled";
     }
     // Cratio leads are created through the webhook only (its keys are mapped inside the CRM).
-    const url = deps.env("CRATIO_DP_WEBHOOK_URL") || deps.env("CRATIO_WEBHOOK_URL") || deps.env("VITE_CRATIO_WEBHOOK_URL");
+    const url = deps.env("CRATIO_WEBHOOK_URL") || deps.env("CRATIO_DP_WEBHOOK_URL") || deps.env("VITE_CRATIO_WEBHOOK_URL");
     if (!url) {
       await client.from("funnel_instructor_shortages").update({ cratio_status: "not_configured", updated_at: new Date().toISOString() }).eq("id", s.id).in("cratio_status", CRATIO_RETRYABLE);
       return "not_configured";
@@ -323,6 +324,8 @@ async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: strin
         longitude: point.longitude,
         course: row.course_name ? { name: row.course_name, price: row.course_price == null ? null : Number(row.course_price), totalLessons: row.course_lessons } : null,
         fourWheelerDl: four,
+        licenceFirst: noLicenceReservation,
+        licenceServiceCode: row.licence?.serviceCode,
         twoWheelerDl: twoState === null ? null : twoState === "active_dl",
         payment: { paymentId: pay.paymentId, orderId: pay.orderId, status: pay.status, gateway: "razorpay", paidAtIso: pay.paidAtIso },
         attribution: { utmSource: l.utm_source, utmMedium: l.utm_medium, utmCampaign: l.utm_campaign, utmContent: l.utm_content, gclid: l.gclid },
@@ -527,8 +530,14 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
     if (leadError) throw leadError;
     if (!lead?.phone_normalized) throw new BookingError(422, "lead_required", "Please share your details first.");
 
-    const licence = sanitizeLicence(body.licence);
     const licenceType = isLicenceType(body.licence_type) ? body.licence_type : null;
+    const facts = sanitizeLicence(body.licence);
+    const code = body.licence?.serviceCode;
+    const licence = {
+      ...facts,
+      ...(body.service === "CLASSES_AND_RTO" && !licenceType && facts.hasFourWheelerDl !== true &&
+        (code === "rto_4w_ll_dl" || code === "rto_4w_ll") ? { serviceCode: code } : {}),
+    };
     const patch: Record<string, unknown> = {
       lead_id: leadId,
       contact_name: lead.name ?? null,

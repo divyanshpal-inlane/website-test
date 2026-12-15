@@ -286,8 +286,8 @@ export function confirmDpPayment({ shortageId, razorpayOrderId, razorpayPaymentI
  * "Our Sales team will call you back": the end of the branches with no 4W licence + no 2W LL/DL, or a 2W LL/DL from another
  * state. Stores the request (the server also calls a Cratio anchor, a labelled placeholder today). Needs the sign-up first.
  */
-export function requestSalesCallback({ reason, answers, origin }) {
-  return invoke("request-callback", withSession({ reason, answers, origin }));
+export function requestSalesCallback({ reason, answers, origin, bookingContext }) {
+  return invoke("request-callback", withSession({ reason, answers, origin, bookingContext }));
 }
 
 /** The visitor picked when they would like Sales to call (after the request above was noted). */

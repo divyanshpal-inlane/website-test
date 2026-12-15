@@ -47,12 +47,18 @@ async function postToCratio(deps: ActionDeps, payload: Record<string, string>): 
 }
 
 import { hasFunnelRestCredentials } from "./cratioFunnelRest.ts";
+import { sendReadyDrafts } from "./cratioSender.ts";
 import { findFunnelPurchase } from "./funnelPurchase.ts";
 import { draftOwnsLeadFor } from "./leadOwnership.ts";
 import { cratioHeaders } from "./cratioWebhook.ts";
 import { buildDraft } from "./leadDraft.ts";
 import { pinFields } from "./cratioPickup.ts";
 import { loadSources, loadSchedule } from "./leadDraftStore.ts";
+import { licenceServiceForCodes } from "./cratioServiceType.ts";
+import { purchasedRtoCodes } from "./llServices.ts";
+
+const hasPurchased4wLicenceHelp = (booking: { rto_lines?: unknown }) =>
+  licenceServiceForCodes(purchasedRtoCodes(booking.rto_lines) ?? []) !== null;
 import { buildLeadFromRules, stageFor } from "./leadMapping.ts";
 
 export const bookingKey = (bookingId: string, kind: string) => `booking:${bookingId}:${kind}`;
@@ -70,13 +76,15 @@ export async function draftOwnsBooking(client: Db, bookingId: string): Promise<b
 
 /** Outcome A: a confirmed (paid) booking -> the Cratio lead (Closed Won) and the sales-call task. Safe to call again. */
 export async function enqueueAfterBookingPaid(client: Db, bookingId: string): Promise<string[]> {
-  const { data: b } = await client.from("booking").select("id, licence_type, qualification").eq("id", bookingId).maybeSingle();
-  if (!b || (!isLicenceType(b.licence_type) && !isOwnLl(b))) return []; // not an LL/DL classes or own-LL purchase: nothing to do here
+  const { data: b } = await client.from("booking").select("id, licence_type, qualification, rto_lines").eq("id", bookingId).maybeSingle();
+  if (!b) return [];
+  const needsSalesCall = isLicenceType(b.licence_type) || isOwnLl(b);
+  if (!needsSalesCall && !hasPurchased4wLicenceHelp(b)) return [];
   const keys = [bookingKey(bookingId, "cratio_lead"), bookingKey(bookingId, "sales_task")];
   // ONE lead system: for a 4W DL / LL holder in the draft sender's scope the lead is the draft's (see cratioSender.ts), so this
   // separate "Closed Won" lead is not made. The sales-call task is unaffected.
   if (!(await draftOwnsBooking(client, bookingId))) await enqueue(client, { kind: "cratio_lead", dedupeKey: keys[0], bookingId });
-  await enqueue(client, { kind: "sales_task", dedupeKey: keys[1], bookingId });
+  if (needsSalesCall) await enqueue(client, { kind: "sales_task", dedupeKey: keys[1], bookingId });
   return keys;
 }
 
@@ -135,7 +143,8 @@ export function buildHandlers(deps: ActionDeps): OutboxHandlers {
     if (!b) return { ok: false, error: "booking not found" };
     if (b.status !== "confirmed" && b.status !== "payment_completed") return { ok: false, error: `booking not paid (${b.status})` };
     const ownLl = !isLicenceType(b.licence_type) && isOwnLl(b);
-    if (!isLicenceType(b.licence_type) && !ownLl) return { ok: false, error: "licence type missing" };
+    const licenceHelp = hasPurchased4wLicenceHelp(b);
+    if (!isLicenceType(b.licence_type) && !ownLl && !licenceHelp) return { ok: false, error: "licence type missing" };
     const { data: l } = await client.from("Learner").select("name, email, phone").eq("id", b.learner_id).maybeSingle();
     const phone10 = String(l?.phone ?? "").replace(/\D/g, "").slice(-10);
     if (!phone10) return { ok: false, error: "learner phone missing" };
@@ -155,6 +164,9 @@ export function buildHandlers(deps: ActionDeps): OutboxHandlers {
         const r = await postToCratio(deps, payload);
         return r.ok ? { ok: true, result: { status: r.status, body: r.body } } : { ok: false, error: r.error };
       }
+    }
+    if (!isLicenceType(b.licence_type) && !ownLl && licenceHelp) {
+      return { ok: false, error: "Missing linked funnel draft for paid licence service" };
     }
     const { data: course } = b.course_id ? await client.from("Courses").select("name, price, total_lessons").eq("id", b.course_id).maybeSingle() : { data: null };
     const paid = Number(b.total_amount ?? b.base_amount ?? 0);
@@ -223,6 +235,28 @@ export async function runAfterBookingPaid(deps: ActionDeps, bookingId: string): 
   // Cratio lead draft (shadow mode): refresh it now that the booking is paid. Best-effort, can never affect the payment.
   await syncDraftAfterBooking(deps.client, bookingId, deps.now);
 }
+/** Try the existing queued draft immediately, without creating a separate lead.
+ * Cron still handles it if this background attempt cannot run or should retry.
+ */
+export async function deliverConfirmedBookingDraft(deps: ActionDeps, bookingId: string): Promise<void> {
+  try {
+    const { data: booking, error } = await deps.client.from("booking").select("learner_id, status").eq("id", bookingId).maybeSingle();
+    if (error) throw error;
+    if (!booking || booking.status !== "confirmed") return;
+    const { data: learner, error: learnerError } = await deps.client.from("Learner").select("phone").eq("id", booking.learner_id).maybeSingle();
+    if (learnerError) throw learnerError;
+    const phone10 = String(learner?.phone ?? "").replace(/\D/g, "").slice(-10);
+    if (!/^\d{10}$/.test(phone10)) return;
+    await sendReadyDrafts({
+      ...deps,
+      paidBooking: { phone10, bookingId },
+      restOnly: hasFunnelRestCredentials(deps.env),
+    });
+  } catch (e) {
+    console.error("licence: immediate Cratio delivery failed; cron will handle the draft", e instanceof Error ? e.message : String(e));
+  }
+}
+
 export async function runAfterTokenPaid(deps: ActionDeps, shortageId: string): Promise<void> {
   try {
     const { data: s } = await deps.client.from("funnel_instructor_shortages").select("service, licence_type").eq("id", shortageId).maybeSingle();

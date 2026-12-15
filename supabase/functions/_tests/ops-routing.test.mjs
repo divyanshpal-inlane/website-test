@@ -232,6 +232,23 @@ const seed = (over = {}) => ({
 });
 
 // ---------------------------------------------------------------- executor
+test("a confirmed 4W LL purchase without a car licence goes only to the LL pipeline", () => {
+  for (const twoWheeler of [{ has: true, sameState: true }, { has: false, sameState: null }]) {
+    for (const code of ["rto_4w_ll", "rto_4w_ll_dl"]) {
+      const base = input({ heldLessonCount: 0, addonCodes: [code], llApplicationId: "ll-1" });
+      const plan = planRouting({ ...base, booking: {
+        ...base.booking,
+        qualification: { licences: { "4W": { status: "none" } } },
+        two_wheeler_answer: twoWheeler,
+        rto_lines: [{ code }],
+      } }, CFG_OWNED);
+      assert.deepEqual(plan.workstreams.map(w => w.kind), ["licence"]);
+      assert.equal(plan.workstreams[0].llApplicationId, "ll-1");
+      assert.ok(!plan.exceptions.some(e => e.kind === "class"));
+    }
+  }
+});
+
 test("routeBooking creates class + licence workstreams, links existing rows, records events", async () => {
   const c = makeClient(seed());
   const r = await routeBooking(c, "b1", "11111111-1111-4111-8111-111111111111", NOW);

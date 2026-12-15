@@ -444,6 +444,7 @@ export function normalizeIndianMobile(input: unknown): string | null {
 }
 
 import { assertNoFunnelPurchase, PURCHASE_COMPLETE_MESSAGE } from "./funnelPurchase.ts";
+import { assertNoCallbackLock, CALLBACK_REQUESTED_MESSAGE } from "./callbackLock.ts";
 
 export const FUNNEL_ENTRY_CAPTURE_SOURCE = "funnel_entry";
 
@@ -537,8 +538,10 @@ export async function capturePriceLead(
   const { name, email, phone10 } = fields.value;
   try {
     await assertNoFunnelPurchase(client, phone10);
+    if (input.entry) await assertNoCallbackLock(client, phone10);
   } catch (error) {
     if ((error as { code?: string })?.code === "purchase_complete") return err(409, "purchase_complete", PURCHASE_COMPLETE_MESSAGE);
+    if ((error as { code?: string })?.code === "callback_already_requested") return err(409, "callback_already_requested", CALLBACK_REQUESTED_MESSAGE);
     return err(503, "purchase_status_unavailable", "We could not check your purchase status. Please try again.");
   }
 

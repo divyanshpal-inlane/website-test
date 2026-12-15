@@ -35,7 +35,7 @@ const OPTIONS = [
  * services, the Sales callback) is decided by the tree in utils/licenceJourney.js, and every price comes from the server.
  *
  *   4W licence?  DL -> classes            LL -> classes   (neither is asked about a 2W licence)
- *                No -> "Do you have a 2W LL/DL?" -> No: Sales callback
+ *                No -> "Do you have a 2W LL/DL?" -> No: licence-first route
  *                                                -> Yes -> "same state?" -> Yes: on to page 2
  *                                                                        -> No: Sales callback
  *

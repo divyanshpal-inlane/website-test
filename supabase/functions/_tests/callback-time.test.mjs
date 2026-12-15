@@ -70,17 +70,9 @@ test("the Cratio lead draft carries the preferred time into the note for Sales",
   assert.doesNotMatch(buildNote(buildDraft({ ...src, callbacks: [{ reason: "2w_other_state" }] }), "callback_requested"), /Preferred time/);
 });
 
-test("the website: Continue stays available once the request is noted, asks for the time, and leads to the thank-you page", () => {
-  const flow = read("src/pages/booking/BookingFlowPage.jsx");
-  assert.match(flow, /disabled=\{onCallback \? !form\.callbackNoted \|\| savingCallback : !ready\}/);
-  assert.match(flow, /setForm\(\{ callbackNeedsTime: true \}\)/, "no time chosen: it asks instead of failing silently");
-  assert.match(flow, /navigate\("\/book\/callback-thanks"/);
-  const card = read("src/components/booking/SalesCallbackCard.jsx");
-  assert.match(card, /When's a good time to call\?/);
-  assert.match(card, /role="radiogroup"/);
-  assert.match(card, /setForm\(\{ callbackNoted: true \}\)/);
+test("current callback requests skip the time picker and land on the shared thank-you page", () => {
+  assert.doesNotMatch(read("src/pages/booking/BookingFlowPage.jsx"), /setCallbackTime/);
+  assert.doesNotMatch(read("src/components/booking/SalesCallbackCard.jsx"), /When's a good time to call/);
+  assert.match(read("src/components/booking/CallbackRequestButton.jsx"), /navigate\("\/book\/callback-thanks"/);
   assert.match(read("src/App.jsx"), /path: "\/book\/callback-thanks"/);
-  assert.match(read("src/utils/funnelPageTracker.js"), /callback-thanks/);
-  assert.match(read("src/components/booking/TalkToExpertButton.jsx"), /\/book\/callback-thanks/);
-  assert.match(read("src/components/booking/ServiceQualification.jsx"), /callbackNoted: false, callbackTime: null, callbackNeedsTime: false/, "changing an answer starts the callback over");
 });

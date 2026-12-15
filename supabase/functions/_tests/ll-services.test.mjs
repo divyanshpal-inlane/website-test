@@ -1,7 +1,16 @@
 // Unit tests for _shared/llServices.ts - funnel add-on codes -> LL board service keys.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FUNNEL_CODE_TO_LL_KEYS, addedServices, llServicesFor } from "../_shared/llServices.ts";
+import { FUNNEL_CODE_TO_LL_KEYS, addedServices, llServicesFor, purchasedRtoCodes } from "../_shared/llServices.ts";
+
+test("the paid quote snapshot maps only the purchased LL Pipeline services", () => {
+  const chips = (lines) => llServicesFor(purchasedRtoCodes(lines), [], { includeClasses: true })
+    .filter((key) => !key.startsWith("rto_") && !key.endsWith("_4w"));
+  assert.deepEqual(chips([{ code: "rto_4w_ll" }]), ["ll", "classes"]);
+  assert.deepEqual(chips([{ code: "rto_4w_ll_dl" }, { code: "rto_4w_ll", includedIn: "rto_4w_ll_dl" }]), ["ll", "dl", "classes"]);
+  assert.deepEqual(chips([]), [], "classes without bought licence help do not open an LL application");
+  assert.equal(purchasedRtoCodes(null), null, "legacy bookings can fall back to add-on IDs");
+});
 
 test("raw funnel codes are kept (audit/analytics unchanged) and board keys are added", () => {
   assert.deepEqual(llServicesFor(["rto_2w_dl"]), ["rto_2w_dl", "dl", "dl_2w"]);

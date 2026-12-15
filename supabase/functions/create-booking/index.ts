@@ -36,7 +36,7 @@ import { LEARNER_HORIZON_DAYS } from "../_shared/learnerWindowScheduler.ts";
 import { caseTypeFor, includesClasses, legacyLicenceFields, normalizeQualification, resolveRto, schedulesClassesNow, validateSelection, type Line as RtoLine, type Qualification } from "../_shared/rtoEngine.ts";
 import {
   computeBookingAmounts,
-  splitInstallment,
+  bookingInstallment,
   getHalfPaymentLessons,
 } from "../_shared/pricing.ts";
 import {
@@ -266,7 +266,7 @@ serve(async (req) => {
       const q = normalizeQualification(body.qualification);
       if (!q.ok) throw new BookingError(422, q.code, q.message);
       if (q.value.licences["4W"]?.status === "none" && twoWheelerAnswer.value &&
-          (twoWheelerAnswer.value.has !== true || twoWheelerAnswer.value.sameState !== true)) {
+          twoWheelerAnswer.value.has && twoWheelerAnswer.value.sameState !== true) {
         throw new BookingError(422, "callback_required", "Please request a Sales callback to continue.");
       }
       const { rows, rules } = await loadRtoCatalogue(client);
@@ -772,12 +772,7 @@ serve(async (req) => {
       0,
     );
 
-    const allowedInstallments = rtoPlan?.q.licences["4W"]?.status === "none" ? ["full"] : config.installment_modes;
-    const requestedInstallment =
-      typeof body.installmentMode === "string" && allowedInstallments.includes(body.installmentMode)
-        ? body.installmentMode
-        : allowedInstallments[0];
-    const installment = splitInstallment(amounts.totalPaise, requestedInstallment);
+    const installment = bookingInstallment(amounts.totalPaise, body.installmentMode, config.installment_modes, isRtoOnly);
 
     // ---------------------------------------------------------------------------
     // 7. Learner upsert (phone is the identity)

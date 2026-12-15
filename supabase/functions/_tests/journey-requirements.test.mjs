@@ -161,7 +161,7 @@ test("the Talk to an expert button is mounted once, for every booking screen, an
   assert.match(read("src/App.jsx"), /element: <BookingLayout \/>/);
   const b = read("src/components/booking/TalkToExpertButton.jsx");
   assert.match(b, /<CallbackRequestButton origin="expert"/);
-  assert.match(read("src/components/booking/CallbackRequestButton.jsx"), /await requestSalesCallback\(\{ reason: "no_preferred_slot", origin \}\)/);
+  assert.match(read("src/components/booking/CallbackRequestButton.jsx"), /await requestSalesCallback\(\{ reason, answers, origin, bookingContext:/);
   assert.doesNotMatch(b, /cratio/i, "no CRM call from the browser");
   assert.ok(b.includes('["/book/success", "/book/callback-thanks"'), "hidden on the confirmation page");
 });

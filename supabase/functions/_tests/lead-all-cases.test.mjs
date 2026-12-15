@@ -150,7 +150,7 @@ const base = { mode: "shadow", wait_minutes: 60, enabled_from: iso(-1000), send:
 const sync = (db, min) => syncDrafts({ client: db.client ?? db, now: () => at(min) });
 const sendAll = (db, min, posted) => sendReadyDrafts({ client: db.client ?? db, env: (n) => (n === "CRATIO_WEBHOOK_URL" ? "https://crm.example/h" : undefined), now: () => at(min), fetchFn: async (_u, init) => { posted.push(JSON.parse(init.body)); return { status: 200, text: async () => "Payload Received" }; } });
 
-test("left at payment, sent; then he pays: a second UPDATE lead goes with the new stage, once", async () => {
+test("left at payment, sent; then he pays: the paid outcome is saved without reposting the webhook", async () => {
   const db = world(base);
   const posted = [];
   await sync(db, 10);
@@ -166,19 +166,20 @@ test("left at payment, sent; then he pays: a second UPDATE lead goes with the ne
   assert.equal(db.tables.funnel_lead_drafts[0].state, "ready");
   assert.equal(db.tables.funnel_lead_drafts[0].end_reason, "booking_paid");
   await sendAll(db, 207, posted);
-  assert.equal(posted.length, 2);
-  assert.equal(posted[1].leadStage, "CLOSED WON");
-  assert.match(posted[1].additionalNotes, /^UPDATE: this customer was sent earlier as "left_at_payment"/);
+  assert.equal(posted.length, 1);
+  const row = db.tables.funnel_lead_drafts[0];
+  assert.equal(row.state, "unclear");
+  assert.equal(stageFor({}, null, row.draft, row.end_reason), "CLOSED WON");
   // nothing more happens by itself
   await sync(db, 400);
   await sendAll(db, 401, posted);
-  assert.equal(posted.length, 2);
+  assert.equal(posted.length, 1);
   // Ops approves later: noted only, not sent again (same rank)
   db.tables.funnel_review_decisions = [{ booking_id: "b1", decision: "approved", decided_at: iso(300) }];
   db.tables.funnel_leads[0].last_activity_at = iso(310);
   await sync(db, 311);
   await sendAll(db, 312, posted);
-  assert.equal(posted.length, 2);
+  assert.equal(posted.length, 1);
 });
 
 test("payment supersedes an unpaid lead even when pre-payment updates are switched off", async () => {
@@ -191,9 +192,10 @@ test("payment supersedes an unpaid lead even when pre-payment updates are switch
   off.tables.funnel_leads[0].last_activity_at = iso(205);
   await sync(off, 206);
   await sendAll(off, 207, posted);
-  assert.equal(posted.length, 2, "the completed purchase still takes priority");
-  assert.equal(posted[1].leadStage, "CLOSED WON");
-  assert.equal(off.tables.funnel_lead_drafts[0].state, "sent");
+  assert.equal(posted.length, 1, "webhook delivery must not create a duplicate");
+  const row = off.tables.funnel_lead_drafts[0];
+  assert.equal(row.state, "unclear");
+  assert.equal(stageFor({}, null, row.draft, row.end_reason), "CLOSED WON");
   assert.ok(REASON_RANK.booking_paid > REASON_RANK.abandoned && REASON_RANK.thank_you === REASON_RANK.booking_paid);
 });
 
@@ -235,7 +237,7 @@ test("the lead carries the one source, the path and the drop-off text; a custome
   assert.equal(buildLeadFromRules(dropped, "left_at_payment", { stage: "Hot Lead- Close to conversion", nowIso: iso(100) }).leadStage, "Hot Lead- Close to conversion");
 });
 
-test("webhook route: a lead already sent is NOT posted again just because its path grew (the webhook only creates; only a stage change sends an UPDATE lead)", async () => {
+test("webhook route: a lead already sent is NOT posted again just because its path grew (the webhook only creates; updates require REST)", async () => {
   const db = world(base);
   const posted = [];
   await sync(db, 10);
@@ -266,8 +268,10 @@ test("payment locks the stage: a callback sent first is superseded by the paymen
   db.tables.funnel_leads[0].last_activity_at = iso(22);
   await sync(db, 23);
   await sendAll(db, 24, posted);
-  assert.equal(posted.length, 2);
-  assert.equal(posted[1].leadStage, "DP Paid - Classes", "payment supersedes the call back");
+  assert.equal(posted.length, 1);
+  const row = db.tables.funnel_lead_drafts[0];
+  assert.equal(row.state, "unclear");
+  assert.equal(stageFor({}, null, row.draft, row.end_reason), "DP Paid - Classes", "payment supersedes the call back in the draft");
   // later actions: another call back, more page views, a stale form change
   db.tables.funnel_callback_requests.push({ id: "cb2", lead_id: "lead1", client_session_id: "s1", reason: "no_preferred_slot", created_at: iso(40) });
   db.tables.lead_events.push({ id: "e8", lead_id: "lead1", event_name: "page_viewed", occurred_at: iso(41), properties: { page_key: "booking_schedule" } });
@@ -276,6 +280,6 @@ test("payment locks the stage: a callback sent first is superseded by the paymen
   await sendAll(db, 43, posted);
   await sync(db, 400);
   await sendAll(db, 401, posted);
-  assert.equal(posted.length, 2, "nothing more is posted after the payment");
+  assert.equal(posted.length, 1, "nothing more is posted after the payment");
   assert.equal(db.tables.funnel_lead_drafts[0].end_reason, "dp_paid", "the payment stage is final");
 });

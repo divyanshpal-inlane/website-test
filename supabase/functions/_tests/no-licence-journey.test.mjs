@@ -71,7 +71,7 @@ test("a completed DP blocks a later Sales callback for the same phone", async ()
   assert.equal(w.db.tables.funnel_callback_requests.length, 0);
 });
 
-test("callback: stored once per session and reason; asking again is harmless", async () => {
+test("callback: stored once per phone, including old clients without an origin", async () => {
   const w = world();
   const first = await w.call(ASK);
   assert.deepEqual([first.ok, first.requested, first.alreadyRequested], [true, true, false]);
@@ -80,12 +80,23 @@ test("callback: stored once per session and reason; asking again is harmless", a
   assert.equal(w.db.tables.funnel_callback_requests.length, 1);
   const row = w.db.tables.funnel_callback_requests[0];
   assert.deepEqual([row.reason, row.lead_id, row.client_session_id], ["2w_other_state", LEAD, SESSION]);
-  assert.deepEqual(row.answers, { licence4W: "none", has2W: true, sameState: false });
-  const without2W = { ...ASK, reason: "no_4w_no_2w", answers: { licence4W: "none", has2W: false } };
-  assert.equal((await w.call(without2W)).alreadyRequested, false);
-  assert.equal((await w.call(without2W)).alreadyRequested, true);
-  assert.deepEqual(w.db.tables.funnel_callback_requests[1].answers, { licence4W: "none", has2W: false, sameState: null });
-  assert.equal(w.db.tables.funnel_callback_requests.length, 2);
+  assert.deepEqual(row.answers, { ...ASK.answers, booking_locked: true, origin: "licence" });
+  const newSession = "33333333-3333-4333-8333-333333333333";
+  w.db.tables.lead_sessions.push({ id: "s2", client_session_id: newSession, lead_id: LEAD });
+  const repeat = await w.call({ client_session_id: newSession, reason: "no_preferred_slot", origin: "expert" });
+  assert.equal(repeat.alreadyRequested, true);
+  assert.equal(w.db.tables.funnel_callback_requests.length, 1);
+});
+
+test("the shared out-of-state callback preserves licence answers and locks the phone once", async () => {
+  const w = world();
+  const body = { ...ASK, origin: "licence" };
+  assert.equal((await w.call(body)).alreadyRequested, false);
+  assert.deepEqual(w.db.tables.funnel_callback_requests[0].answers, {
+    ...ASK.answers, origin: "licence", booking_locked: true,
+  });
+  assert.equal((await w.call({ client_session_id: SESSION, reason: "no_preferred_slot", origin: "expert" })).alreadyRequested, true);
+  assert.equal(w.db.tables.funnel_callback_requests.length, 1);
 });
 
 test("callback: sign-up first, a real session, a known reason, honest answers; nothing is written otherwise", async () => {

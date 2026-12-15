@@ -17,9 +17,12 @@ test("no 4W licence: 'Do you have 2W LL/DL?' comes first", () => {
   assert.equal(journeyStep(none({ has: null, sameState: null })).step, "two_wheeler");
 });
 
-test("2W = NO: only the Sales callback", () => {
-  assert.deepEqual(journeyStep(none({ has: false, sameState: null })), { step: "callback", callbackReason: "no_4w_no_2w" });
-  assert.equal(noLicenceReady(none({ has: false, sameState: null })), false);
+test("no 2W licence and a Karnataka 2W licence both enter the licence-first path", () => {
+  for (const two of [{ has: false, sameState: null }, { has: true, sameState: true }]) {
+    assert.deepEqual(journeyStep(none(two)), { step: "ready" });
+    assert.equal(noLicenceReady(none(two)), true);
+  }
+  assert.equal(noLicenceReady(none({ has: true, sameState: false })), false);
 });
 
 test("2W = YES: 'Same state?' is asked; YES goes to the RTO options, NO to the Sales callback (no address migration anywhere)", () => {
@@ -30,10 +33,10 @@ test("2W = YES: 'Same state?' is asked; YES goes to the RTO options, NO to the S
   assert.doesNotMatch(page1, /migrat/i);
 });
 
-test("the callback path never mentions money, asks for a call time, and only has a Cratio placeholder (no Cratio call in the browser)", () => {
+test("the callback path never mentions money, uses the shared callback form (no Cratio call in the browser)", () => {
   const card = read("src/components/booking/SalesCallbackCard.jsx");
   assert.doesNotMatch(card.replace(/\/\*[\s\S]*?\*\//g, ""), /₹|formatINR|payment|pay\b|price/i);
-  assert.match(card, /When's a good time to call\?/);
+  assert.match(card, /<CallbackRequestButton/);
   assert.doesNotMatch(card, /fetch\s*\(|webhook/i);
   assert.match(read("supabase/functions/_shared/cratioAnchors.ts"), /CRATIO-ANCHOR SALES_CALLBACK/);
 });
@@ -52,7 +55,7 @@ test("polygon: outside = the 1,000 reservation (Cratio anchor for 'DP paid - LL/
   assert.match(read("supabase/functions/_shared/cratioAnchors.ts"), /RTO_AND_CLASS_DP_PAID/);
 });
 
-test("opting out of LL+DL opens the popup: '4W LL only' goes to full payment; 'Bring my own LL' is COMING SOON (built last) and cannot be chosen", () => {
+test("opting out of LL+DL opens the popup: '4W LL only' uses the regular course checkout; 'Bring my own LL' is COMING SOON (built last) and cannot be chosen", () => {
   assert.equal(LL_SELF_ARRANGE_ENABLED, false);
   const sec = read("src/components/booking/LicenceServiceSection.jsx");
   assert.match(sec, /comingSoon: !LL_SELF_ARRANGE_ENABLED/);

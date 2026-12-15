@@ -81,6 +81,20 @@ export function splitInstallment(
   };
 }
 
+/** Course bookings use the configured payment plans, even when the learner
+ * needs a licence first. Standalone RTO has no first-lesson milestone.
+ */
+export function bookingInstallment(
+  totalPaise: number,
+  requested: unknown,
+  configuredModes: readonly string[],
+  rtoOnly: boolean,
+): InstallmentSplit {
+  const modes = rtoOnly ? ["full"] : configuredModes;
+  const mode = typeof requested === "string" && modes.includes(requested) ? requested : modes[0] ?? "full";
+  return splitInstallment(totalPaise, mode);
+}
+
 // New funnel: the first installment permits one class only.
 export function getHalfPaymentLessons(totalHours: number): number[] {
   return totalHours > 0 ? [1] : [];

@@ -30,15 +30,12 @@ test("both callback entry points share the same two-field popup and submit flow"
   assert.match(shared, /await requestSalesCallback[\s\S]*?navigate\("\/book\/callback-thanks"/);
 });
 
-test("the Sales callback card (2W from another state) asks first and no longer sends on its own", () => {
-  const c = read("src/components/booking/SalesCallbackCard.jsx");
-  assert.match(c, /useState\("confirm"\)/);
-  assert.match(c, /data-testid="callback-confirm-yes"/);
-  assert.match(c, /data-testid="callback-confirm-no"/);
-  // the request is sent by confirm(), never from an effect
-  const effect = c.slice(c.indexOf("useEffect(() => {"), c.indexOf("const confirm"));
-  assert.doesNotMatch(effect, /void send\(\)/);
-  assert.match(c, /const confirm = \(\) => \{[\s\S]{0,300}void send\(\);/);
-  assert.match(read("src/pages/booking/BookingFlowPage.jsx"), /Confirm that you'd like a callback to continue\./);
-  assert.match(read("src/pages/booking/BookingFlowPage.jsx"), /disabled=\{onCallback \? !form\.callbackNoted \|\| savingCallback : !ready\}/, "Continue stays off until the request is confirmed and noted");
+test("the out-of-state callback uses the shared prefilled form, with no request on opening or declining", () => {
+  const card = read("src/components/booking/SalesCallbackCard.jsx");
+  const shared = read("src/components/booking/CallbackRequestButton.jsx");
+  assert.match(card, /<CallbackRequestButton\s+origin="licence"\s+reason=\{reason\}\s+answers=\{answers\}/);
+  assert.match(card, /data-testid="callback-confirm-no"/);
+  assert.doesNotMatch(card, /requestSalesCallback|setCallbackTime/);
+  assert.match(shared, /setValues\(\{ name: form\?\.customer\?\.name \|\| "", phone: form\?\.customer\?\.phone \|\| "" \}\)/);
+  assert.match(shared, /await requestSalesCallback\(\{ reason, answers, origin, bookingContext:/);
 });

@@ -1,4 +1,4 @@
-import type { Draft, EndReason } from "./leadDraft.ts";
+import { buildNote, type Draft, type EndReason } from "./leadDraft.ts";
 
 export const hasFunnelRestCredentials = (env: (name: string) => string | undefined) => Boolean(env("CRATIO_REST_BASE_URL") && env("CRATIO_REST_API_KEY"));
 
@@ -67,6 +67,8 @@ export function funnelDropOff(draft: Draft, reason: EndReason): string {
   return draft.tracking?.dropOff ?? "";
 }
 
+import { cratioServiceType } from "./cratioServiceType.ts";
+
 export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record<string, string> = {}): Record<string, string | number | null> {
   const path = funnelPath(draft);
   const paymentEvent = draft.tracking?.events.find((event) => ["payment_success", "Deposit paid", "Booking payment completed"].includes(event.action) && (event.details.paymentId || event.details.payment_id));
@@ -76,6 +78,7 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
     "Lead Source": CUSTOMER_FUNNEL_SOURCE,
     "Customer Path": path,
     "Drop Off Stage": draft.tracking?.dropOff ?? null,
+    "Additional Notes": buildNote(draft, reason),
   };
   const stage = funnelStage(draft, reason);
   if (stage) lead["Lead Stage"] = stage;
@@ -86,7 +89,10 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
     longitude: draft.journey.coords?.lng ?? null,
     email: draft.email, location: draft.journey.location, course: draft.selections.course?.name,
     courseFee: draft.selections.course?.price, expectedRevenue: draft.payment.total ?? draft.selections.course?.price,
+    priceOffered: draft.payment.total ?? draft.selections.course?.price,
     licence4W: draft.journey.licence4W === "dl" ? "yes" : draft.journey.licence4W ? "no" : null,
+    serviceType: cratioServiceType(draft.selections.licenceService,
+      Boolean(draft.selections.course) || ["ll", "dl"].includes(draft.journey.licence4W ?? ""), draft.journey.licence4W === "none"),
     licenceService: draft.selections.licenceService, serviceable: String(draft.journey.serviceable ?? ""),
     status2W: draft.journey.twoWheeler.has == null ? null : draft.journey.twoWheeler.has ? "yes" : "no",
     paidAmount: draft.payment.amount, paymentType: draft.payment.status === "dp_paid" ? "DP" : draft.payment.mode,
@@ -96,7 +102,7 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
     source: dp?.source, campaign: dp?.campaign ?? draft.attribution.campaign, campaignContent: draft.attribution.content, medium: draft.attribution.medium,
   };
   const labels = { instructorName: "Instructor Name", latitude: "Latitude", longitude: "Longitude", email: "Email Address", location: "Customer Location", course: "Course Applicable", courseFee: "Course Fee",
-    expectedRevenue: "Expected Revenue", licence4W: "4 Wheeler DL", source: "Source", campaign: "Campaign Name", campaignContent: "Campaign Content", medium: "Medium", ...fields };
+    expectedRevenue: "Expected Revenue", priceOffered: "Price Offered", licence4W: "4 Wheeler DL", serviceType: "Service Type", source: "Source", campaign: "Campaign Name", campaignContent: "Campaign Content", medium: "Medium", ...fields };
   for (const [key, label] of Object.entries(labels)) {
     const value = values[key];
     if (label && value != null && value !== "" && !Object.hasOwn(lead, label)) lead[label] = value;

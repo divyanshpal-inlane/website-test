@@ -312,6 +312,18 @@ test("capture: no server secret -> 503 and NO orphan lead is created", async () 
   assert.equal(db.count("lead_sessions"), 0);
 });
 
+test("entry capture blocks a returning callback phone before creating a new session or lead", async () => {
+  const db = createFakeFunnelDb({
+    funnel_leads: [{ id: "prior-lead", phone_normalized: PHONE }],
+    funnel_callback_requests: [{ lead_id: "prior-lead", reason: "2w_other_state", answers: {} }],
+  });
+  const out = await capturePriceLead(db.client, capInput({ entry: true, phone: `+91 ${PHONE}` }));
+  assert.equal(out.status, 409);
+  assert.equal(out.body.error.code, "callback_already_requested");
+  assert.equal(db.count("funnel_leads"), 1);
+  assert.equal(db.count("lead_sessions"), 0);
+});
+
 test("capture: NEW lead -> created, session linked, pre-capture events stitched, one lead_captured, proof issued", async () => {
   const db = createFakeFunnelDb();
   // Pre-capture activity from the same session (recorded by track-event).

@@ -20,8 +20,8 @@ const mocks = {
     export const createRazorpayOrder=async()=>{globalThis.reviewWorld.orders++;return globalThis.reviewWorld.order;};`,
   bookingRules: `export const getBookingRules=()=>({installmentModes:['full','first_half'],paymentMode:globalThis.reviewWorld.mode,paymentModuleEnabled:globalThis.reviewWorld.mode!=='test'});`,
   bookingSteps: `export const bookingStep2Label=()=>'';`,
-  serviceSelection: `export const includesClasses=()=>true,buildQualification=()=>({}),needsLicenceFirst=()=>false,usesSlots=()=>globalThis.reviewWorld.direct;`,
-  licenceJourney: `export const noLicenceReady=()=>false,twoWheelerAnswerFor=()=>null;`,
+  serviceSelection: `export const includesClasses=()=>true,buildQualification=()=>({}),needsLicenceFirst=()=>Boolean(globalThis.reviewWorld.licenceFirst),usesSlots=()=>globalThis.reviewWorld.direct;`,
+  licenceJourney: `export const noLicenceReady=()=>Boolean(globalThis.reviewWorld.licenceFirst),twoWheelerAnswerFor=()=>null;`,
   learnerPreferences: `export const toLearnerPayload=x=>x;`,
   journeyEvents: `export const trackBack=()=>{};`,
   locationLabel: `export const displayLocation=()=> 'Pickup';`,
@@ -139,6 +139,22 @@ test("a changed price also pauses simulated test payments", async () => {
   assert.equal(w.navigation[0][1].state.summary.paidToday, 4500);
 });
 
+test("licence-first course offers 50/50 and opens Razorpay for exactly half the course and licence quote", async () => {
+  const w = globalThis.reviewWorld;
+  w.licenceFirst = true;
+  Object.assign(w.form, { service: "CLASSES_AND_RTO", serviceable: true, licences: { "4W": { status: "none" } } });
+  w.quote.summary.total = 14000;
+  w.created = { ...saved(14000), amounts: { base: 10000, addons: 4000, discount: 0, total: 14000 } };
+  w.order.amount = 700000;
+  const payment = section(Page());
+  assert.deepEqual(payment.modes, ["full", "first_half"]);
+  await payment.onPay();
+  assert.equal(w.lastCreate.installmentMode, "first_half");
+  assert.equal(w.checkouts[0].amount, 7000);
+  assert.equal(w.navigation[0][1].state.summary.paidToday, 7000);
+  assert.equal(w.navigation[0][1].state.summary.dueLater, 7000);
+});
+
 test("RTO-only full payment uses the saved total and has no remaining balance", async () => {
   const w = globalThis.reviewWorld;
   w.form.installmentMode = "full";
@@ -147,7 +163,9 @@ test("RTO-only full payment uses the saved total and has no remaining balance", 
   w.created = { ...saved(1500, "full"), courseId: null,
     amounts: { base: 0, addons: 1500, discount: 0, total: 1500 } };
   w.order.amount = 150000;
-  await section(Page()).onPay();
+  const payment = section(Page());
+  assert.deepEqual(payment.modes, ["full"]);
+  await payment.onPay();
   assert.equal(w.checkouts[0].amount, 1500);
   assert.equal(w.navigation[0][1].state.summary.paidToday, 1500);
   assert.equal(w.navigation[0][1].state.summary.dueLater, 0);

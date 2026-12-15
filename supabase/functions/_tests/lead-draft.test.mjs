@@ -86,19 +86,19 @@ test("every end: paid booking, paid down payment, callback request, the thank-yo
   assert.equal(decideNow(src({ callbacks: [{ reason: "2w_other_state" }] }), 6).endReason, "callback_requested");
   assert.equal(decideNow(src({ events: [page("booking_success", 6)] }), 6).endReason, "thank_you");
 });
-test("priority: a payment wins, otherwise the latest completed action wins", () => {
+test("priority: a payment wins, otherwise a confirmed callback wins over later telemetry", () => {
   const all = src({ bookings: [{ id: "b", status: "confirmed" }], callbacks: [{ reason: "x" }], events: [page("booking_success", 6)] });
   assert.equal(decideNow(all, 6).endReason, "booking_paid");
-  assert.equal(decideNow(src({ callbacks: [{ reason: "x", created_at: iso(5) }], events: [page("booking_success", 6)] }), 6).endReason, "thank_you");
+  assert.equal(decideNow(src({ callbacks: [{ reason: "x", created_at: iso(5) }], events: [page("booking_success", 6)] }), 6).endReason, "callback_requested");
 });
-test("before payment, a later completed callback replaces an older request and resuming clears its priority", () => {
+test("before payment, a confirmed callback stays ready after late client activity", () => {
   const s = src({
     callbacks: [{ reason: "2w_other_state", created_at: iso(6), updated_at: iso(8) }],
     events: [{ event_name: "expert_contact_requested", occurred_at: iso(7), properties: {} }],
   });
   assert.equal(decideNow(s, 9).endReason, "callback_requested");
   s.events.push({ event_name: "rto_services_changed", occurred_at: iso(10), properties: {} });
-  assert.equal(decideNow(s, 11).state, "draft");
+  assert.equal(decideNow(s, 11).endReason, "callback_requested");
 });
 
 test("outside the activation zone: a lead too (after the wait), saying so", () => {
@@ -338,7 +338,7 @@ const LESSONS = [
 
 test("v2 draft for a paid DL holder: preferences, proposed schedule, payment mode, and Ops' decision", () => {
   const d = buildDraft(src({ bookings: [PAID_DL], lessons: LESSONS }));
-  assert.equal(d.v, 6);
+  assert.equal(d.v, 7);
   assert.deepEqual(d.selections.preferences, { startDate: "2026-12-15", flexible: false, days: ["Monday", "Wednesday"], times: ["9 AM–12 PM", "6–9 PM"] });
   assert.deepEqual(d.selections.schedule, { lessonCount: 2, first: { date: "2026-12-15", startTime: "09:00:00" }, state: "held", instructor: null });
   assert.deepEqual([d.payment.status, d.payment.mode, d.payment.amount, d.payment.total, d.payment.dueLater], ["paid", "first_half", 2000, 4000, 2000]);

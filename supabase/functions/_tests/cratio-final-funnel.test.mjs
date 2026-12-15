@@ -58,6 +58,33 @@ test("DP draft webhooks and REST use the same source and campaign without rewrit
   }
 });
 
+test("LL-only and LL+DL survive full payment and deposit in both CRM payloads", () => {
+  for (const [code, expected] of [["rto_4w_ll", "4W LL+Classes"], ["rto_4w_ll_dl", "4W DL+LL +Classes"]]) {
+    for (const [reason, source] of [
+      ["booking_paid", make({ bookings: [{ ...booking("none")[0], rto_lines: [{ code }] }] })],
+      ["dp_paid", make({ shortages: [{ ...deposit("none")[0], licence: { serviceCode: code } }] })],
+    ]) {
+      const draft = buildDraft(source);
+      const rest = funnelRestRecord(draft, reason);
+      const payload = buildLeadFromRules(draft, reason, { stage: rest["Lead Stage"], nowIso: iso(12) });
+      assert.equal(rest["Service Type"], expected);
+      assert.equal(payload.serviceType, expected);
+      assert.equal(rest["Lead Stage"], reason === "dp_paid" ? "DP Paid - LL/DL" : "CLOSED WON");
+    }
+  }
+});
+
+test("LL-only purchase separates base course fee from total revenue and quoted price", () => {
+  const draft = buildDraft(make({ bookings: [{ ...booking("none")[0], total_amount: 11000,
+    course_price: 10000, rto_lines: [{ code: "rto_4w_ll" }] }] }));
+  const rest = funnelRestRecord(draft, "booking_paid");
+  const payload = buildLeadFromRules(draft, "booking_paid", { stage: rest["Lead Stage"], nowIso: iso(12) });
+  assert.deepEqual([payload.courseFee, payload.expectedRevenue, payload.priceOffered], ["10000", "11000", "11000"]);
+  assert.deepEqual([rest["Course Fee"], rest["Expected Revenue"], rest["Price Offered"]], [10000, 11000, 11000]);
+  assert.equal(payload.serviceType, "4W LL+Classes");
+  assert.match(payload.nextFollowUpNotes, /4W classes \+ learner’s licence only.*Booking total: Rs 11000 \(course fee Rs 10000\)/);
+});
+
 test("a direct full payment keeps its existing Cratio mapping", () => {
   const lead = { ...entry, utm_source: "direct", utm_campaign: "direct" };
   const draft = buildDraft(make({ lead, bookings: booking("dl") }));

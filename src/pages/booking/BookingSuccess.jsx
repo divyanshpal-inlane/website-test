@@ -4,6 +4,7 @@ import { Check, CalendarDays, ClipboardList, Clock, FileUp, MapPin, MessageCircl
 import { useBooking } from "../../context/BookingContext";
 import { formatINR } from "../../services/bookingApi";
 import { LANE_APP_URL, WHATSAPP_URL, visibleInstructorName } from "../../config/journey";
+import { LANE_DOCUMENT_UPLOAD_URL } from "../../config/journey";
 import { formatLongDate } from "../../utils/formatDate";
 
 
@@ -216,8 +217,8 @@ export default function BookingSuccess() {
         {variant === "licence" && (
           <section className="lane-card mb-6 text-left" data-testid="success-next-step">
             <p className="lane-eyebrow">What we need from you</p>
-            <p className="lane-body mt-2">Upload these in the Lane app so we can start your application: Aadhaar, address proof and a passport-size photo.</p>
-            <a href={LANE_APP_URL} target="_blank" rel="noopener noreferrer" data-testid="onboarding-button" className="lane-btn-primary mt-4 lane-btn-block sm:w-auto">
+            <p className="lane-body mt-2">Complete your learner’s licence application in the Lane app. Keep your Aadhaar, address proof and a passport-size photo ready.</p>
+            <a href={LANE_DOCUMENT_UPLOAD_URL} target="_blank" rel="noopener noreferrer" data-testid="onboarding-button" className="lane-btn-primary mt-4 lane-btn-block sm:w-auto">
               <FileUp className="h-4 w-4" aria-hidden="true" /> Upload documents in the Lane app
             </a>
             <p className="lane-meta mt-2">Sign in with the same mobile number you used here.</p>
@@ -241,7 +242,7 @@ export default function BookingSuccess() {
           <section className="lane-card mb-6 text-left" data-testid="success-next-step">
             <p className="lane-eyebrow">What we need from you</p>
             <p className="lane-body mt-2">Upload your documents in the Lane app so we can start your application. Sign in with the same mobile number you used here.</p>
-            <a href={LANE_APP_URL} target="_blank" rel="noopener noreferrer" data-testid="onboarding-button" className="lane-btn-primary mt-4 lane-btn-block sm:w-auto">
+            <a href={LANE_DOCUMENT_UPLOAD_URL} target="_blank" rel="noopener noreferrer" data-testid="onboarding-button" className="lane-btn-primary mt-4 lane-btn-block sm:w-auto">
               <FileUp className="h-4 w-4" aria-hidden="true" /> Upload documents in the Lane app
             </a>
           </section>

@@ -400,6 +400,8 @@ export interface CratioLeadInput {
   latitude?: number | string | null;
   longitude?: number | string | null;
   course: { name: string; price: number | null; totalLessons: number | null } | null;
+  licenceFirst?: boolean;
+  licenceServiceCode?: string | null;
   fourWheelerDl: boolean | null;
   twoWheelerDl: boolean | null;
   payment: { paymentId: string; orderId: string; status: string; gateway: string; paidAtIso: string | null };
@@ -409,7 +411,8 @@ export interface CratioLeadInput {
 
 import { pinFields } from "./cratioPickup.ts";
 import { cratioCourseOption } from "./cratioCourseOption.ts";
-import { CUSTOMER_FUNNEL_SOURCE, dpCratioAttribution } from "./cratioFunnelRest.ts";
+import { cratioServiceType, licenceServiceForCodes } from "./cratioServiceType.ts";
+import { CUSTOMER_FUNNEL_SOURCE, dpCratioAttribution, STAGE } from "./cratioFunnelRest.ts";
 
 const yesNo = (v: boolean | null): string => (v === null ? "" : v ? "Yes" : "No");
 
@@ -425,15 +428,18 @@ export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, st
   const { source, campaign } = dpCratioAttribution(i.attribution.utmSource, i.attribution.utmCampaign);
   const price = i.course?.price != null && Number.isFinite(i.course.price) ? String(Math.round(i.course.price)) : "";
   const vehicle = i.preferences.transmission === "manual" ? "Manual Vehicle" : i.preferences.transmission === "automatic" ? "Automatic Vehicle" : "";
+  const selection = i.licenceFirst ? licenceServiceForCodes([i.licenceServiceCode]) : null;
+  const selectedNote = selection === "LL_DL" ? "Licence selection: learner's + driving licence." :
+    selection === "LL" ? "Licence selection: learner's licence only." : "";
   const values: Record<CratioField, string> = {
     name: i.name,
     email: i.email,
     phone: `91${i.phone10}`,
-    leadStage: CRATIO_LEAD_STAGE,
-    leadSource: "Website",
+    leadStage: i.licenceFirst ? STAGE.DP_LL_DL : CRATIO_LEAD_STAGE,
+    leadSource: CUSTOMER_FUNNEL_SOURCE,
     leadDate: i.leadDateIso,
     amount: String(i.amountRupees),
-    additionalNotes: i.additionalNote,
+    additionalNotes: [i.additionalNote, selectedNote].filter(Boolean).join("\n"),
     nextFollowUpNotes: i.followUpNote,
     customerLocation: i.locationLabel,
     locality: i.locationLabel,
@@ -441,7 +447,7 @@ export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, st
     // without them), the same shape as the existing price-unlock and popup leads.
     adName: "Website Funnel - DP Paid",
     serviceInterest: i.course?.name ?? "Driving course",
-    serviceType: "4W learning",
+    serviceType: cratioServiceType(selection, Boolean(i.course) || !i.licenceFirst, i.licenceFirst),
     fourWheelerDl: yesNo(i.fourWheelerDl).toLowerCase(),
     twoWheelerDl: yesNo(i.twoWheelerDl).toLowerCase(),
     courseApplicable: cratioCourseOption(i.course?.name, i.fourWheelerDl == null ? null : i.fourWheelerDl ? "dl" : "none"),

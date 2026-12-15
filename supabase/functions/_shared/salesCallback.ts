@@ -7,7 +7,8 @@
 //
 // The visitor must already have signed up (a captured lead is required: the sign-up gate runs before the funnel).
 
-import { hasCallbackLock } from "./callbackLock.ts";
+import { CALLBACK_REASONS, hasCallbackLock, isConfirmedCallbackReason } from "./callbackLock.ts";
+export { CALLBACK_REASONS } from "./callbackLock.ts";
 import { BookingError } from "./errors.ts";
 import { cratioSalesCallbackLead, runAnchor } from "./cratioAnchors.ts";
 import { assertLeadHasNoFunnelPurchase } from "./funnelPurchase.ts";
@@ -17,7 +18,9 @@ import { isCallbackTime } from "./callbackTimes.ts";
 // deno-lint-ignore no-explicit-any
 type Db = any;
 
-export const CALLBACK_REASONS = ["2w_other_state", "no_4w_no_2w", "no_preferred_slot"] as const;
+export function isTerminalCallback(body: Record<string, unknown>): boolean {
+  return isConfirmedCallbackReason(body.reason);
+}
 export type CallbackReason = (typeof CALLBACK_REASONS)[number];
 
 export interface CallbackBody {
@@ -26,6 +29,7 @@ export interface CallbackBody {
   /** What the visitor answered, kept for Sales. Only these three keys are stored; anything else is dropped. */
   answers?: unknown;
   origin?: unknown;
+  bookingContext?: unknown;
 }
 
 /** The answers that lead to each reason: a mismatch is refused (the browser cannot ask for a callback it was not owed). */
@@ -97,16 +101,19 @@ export async function handleCallbackRequest(body: CallbackBody, deps: { client: 
   // sign-up first: throws 422 lead_required when the session has no lead
   const leadId = await resolveSessionLead(client, sessionId);
 
-  const terminal = reason === "no_preferred_slot";
-  if (terminal) {
-    await assertLeadHasNoFunnelPurchase(client, leadId);
-    if (await hasCallbackLock(client, leadId)) return { ok: true, requested: true, alreadyRequested: true };
-  }
-  const storedAnswers = terminal ? { ...answers.value, booking_locked: true, origin: body.origin === "expert" ? "expert" : "schedule" } : answers.value;
+  await assertLeadHasNoFunnelPurchase(client, leadId);
+  if (await hasCallbackLock(client, leadId)) return { ok: true, requested: true, alreadyRequested: true };
+  const storedAnswers = { ...answers.value, booking_locked: true, origin: reason !== "no_preferred_slot" ? "licence" : body.origin === "expert" ? "expert" : "schedule" };
+  const bookingContext = body.bookingContext as { courseId?: unknown; startDate?: unknown } | null;
+  const savedContext = reason === "no_preferred_slot" && body.origin !== "expert" ? {
+    ...(isUuid(bookingContext?.courseId) ? { courseId: bookingContext!.courseId } : {}),
+    ...(typeof bookingContext?.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(bookingContext.startDate)
+      ? { startDate: bookingContext.startDate } : {}),
+  } : {};
   const now = (deps.now ?? (() => new Date()))().toISOString();
   const { data: created, error } = await client
     .from("funnel_callback_requests")
-    .upsert({ client_session_id: sessionId, lead_id: leadId, reason, answers: storedAnswers, updated_at: now }, { onConflict: "client_session_id,reason", ignoreDuplicates: !terminal })
+    .upsert({ client_session_id: sessionId, lead_id: leadId, reason, answers: { ...storedAnswers, ...(Object.keys(savedContext).length ? { booking_context: savedContext } : {}) }, updated_at: now }, { onConflict: "client_session_id,reason", ignoreDuplicates: true })
     .select("id")
     .maybeSingle();
   if (error) throw error;

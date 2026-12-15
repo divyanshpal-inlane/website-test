@@ -6,6 +6,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { syncDrafts } from "../_shared/leadDraftStore.ts";
+import { hasFunnelRestCredentials } from "../_shared/cratioFunnelRest.ts";
 
 function sameSecret(a: string, b: string): boolean {
   if (a.length !== b.length || a.length === 0) return false;
@@ -23,7 +24,7 @@ serve(async (req: Request) => {
     return jsonResponse({ error: { code: "unauthorized", message: "Not allowed." } }, 401);
   }
   try {
-    const summary = await syncDrafts({ client: serviceClient() });
+    const summary = await syncDrafts({ client: serviceClient(), canUpdateCratio: hasFunnelRestCredentials((key) => Deno.env.get(key)) });
     return jsonResponse({ ok: true, ...summary });
   } catch (error) {
     console.error("lead-draft-sync: failed", error instanceof Error ? error.message : error);

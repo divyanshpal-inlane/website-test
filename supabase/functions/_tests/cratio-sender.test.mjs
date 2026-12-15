@@ -117,6 +117,11 @@ function world(rows, settings = SETTINGS) {
       eq(c, v) { state.filters.push((r) => r[c] === v); return api; },
       in(c, v) { state.filters.push((r) => v.includes(r[c])); return api; },
       lt(c, v) { state.filters.push((r) => String(r[c]) < v); return api; },
+      or(expr) {
+        const matches = expr.split(',').map(s => /^phone10\.like\.(\d+)\*$/.exec(s));
+        state.filters.push(r => matches.some(m => m && String(r.phone10).startsWith(m[1])));
+        return api;
+      },
       limit(n) { state.limit = n; return api; },
       maybeSingle: async () => ({ data: run().data?.[0] ?? null, error: null }),
       then: (resolve, reject) => Promise.resolve(run()).then(resolve, reject),
@@ -143,6 +148,58 @@ test("an explicit callback sends only the single scoped draft as CALL BACK", asy
   assert.equal(calls[0].body.leadSource, "Website - Customer Web Funnel");
   assert.equal(w.tables.funnel_lead_drafts[1].state, "ready");
   assert.equal((await sendReadyDrafts(options)).sent, 0);
+});
+
+test("automatic paid-booking delivery uses the same claim and cannot send another booking or bypass sender settings", async () => {
+  const row = readyRow();
+  const unrelated = readyRow({ row: { phone10: "9000000042" } });
+  unrelated.draft.phone10 = unrelated.phone10;
+  const w = world([row, unrelated]);
+  const calls = [];
+  const options = { ...deps(w), fetchFn: fetchOk(calls), paidBooking: { phone10: row.phone10, bookingId: row.draft.payment.bookingId } };
+  assert.equal((await sendReadyDrafts({ ...options, paidBooking: { ...options.paidBooking, bookingId: "different" } })).sent, 0);
+  const results = await Promise.all([sendReadyDrafts(options), sendReadyDrafts(options)]);
+  assert.equal(results[0].sent + results[1].sent, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(w.tables.funnel_lead_drafts[1].state, "ready");
+  const off = world([row], { ...SETTINGS, send: { ...SEND, enabled: false } });
+  assert.equal((await sendReadyDrafts({ ...options, client: off.client })).sent, 0);
+  assert.equal(calls.length, 1);
+});
+
+test("legacy one-off fields do not block sending, and a malformed row cannot stop the batch", async () => {
+  const legacy = readyRow();
+  delete legacy.draft.signals;
+  const phone = "9000000042";
+  const malformed = readyRow({ row: { phone10: phone } });
+  malformed.draft.phone10 = phone;
+  delete malformed.draft.selections;
+  const w = world([malformed, legacy], { ...SETTINGS, send: { ...SEND, all_phones: true } });
+  const calls = [];
+  const result = await sendReadyDrafts({ ...deps(w), fetchFn: fetchOk(calls) });
+  assert.equal(result.unclear, 1);
+  assert.equal(result.sent, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(w.tables.funnel_lead_drafts[0].attempts, 0);
+});
+
+test("all phones mode ignores a leftover rollout prefix at the query level", async () => {
+  const w = world([readyRow()], { ...SETTINGS, send: { ...SEND, all_phones: true, phone_prefixes: ["1234567890"] } });
+  const calls = [];
+  const result = await sendReadyDrafts({ ...deps(w), fetchFn: fetchOk(calls) });
+  assert.equal(result.sent, 1);
+  assert.equal(calls.length, 1);
+});
+
+test("a paid outcome after an earlier webhook outcome does not create a second lead", async () => {
+  const row = readyRow({ row: { history: [{ state: "sent", reason: "abandoned", http: 200 }] } });
+  const w = world([row]);
+  const calls = [];
+  const result = await sendReadyDrafts({ ...deps(w), fetchFn: fetchOk(calls) });
+  assert.equal(calls.length, 0);
+  assert.equal(result.unclear, 1);
+  assert.equal(w.tables.funnel_lead_drafts[0].state, "unclear");
+  assert.match(w.tables.funnel_lead_drafts[0].last_error, /in-place update required/);
 });
 
 test("run: a ready DL draft is claimed, posted once, and marked sent with the CRM's reply", async () => {
@@ -186,7 +243,7 @@ test("run: nothing is sent when the switch is off, in dry-run, or for a number o
 
   const real = world([{ ...readyRow(), phone10: "9812345678", draft: { ...readyRow().draft, phone10: "9812345678" } }]);
   const s = await sendReadyDrafts({ ...deps(real), fetchFn: fetchOk(calls) });
-  assert.deepEqual([s.sent, s.skipped], [0, 1], "a real customer's draft stays in shadow");
+  assert.deepEqual([s.sent, s.looked], [0, 0], "an out-of-scope draft is filtered before sending");
   assert.equal(calls.length, 0);
   assert.equal(real.tables.funnel_lead_drafts[0].state, "ready");
 });

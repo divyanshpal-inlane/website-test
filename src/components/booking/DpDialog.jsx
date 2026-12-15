@@ -24,7 +24,7 @@ import {
  * The popup only collects the preferences. The payment is NOT taken here: once they are saved the customer goes to the
  * final Review & Pay page, which shows the breakdown, the refund / adjustment terms and takes the payment there.
  */
-export default function DpDialog({ offer, courseId, courseName, locality, hasDl, licenceType, service, skipPreferences = false, twoWheelerLicenseState, onClose }) {
+export default function DpDialog({ offer, courseId, courseName, locality, hasDl, licenceType, service, licenceServiceCode, skipPreferences = false, twoWheelerLicenseState, onClose }) {
   const open = Boolean(offer);
   const titleId = useId();
   const descId = useId();
@@ -122,7 +122,7 @@ const toggleCell = (day, band) => {
         locality,
         licenceType,
         service,
-        licence: { hasFourWheelerDl: typeof hasDl === "boolean" ? hasDl : null, twoWheelerLicenseState: twoWheelerLicenseState ?? null },
+        licence: { hasFourWheelerDl: typeof hasDl === "boolean" ? hasDl : null, twoWheelerLicenseState: twoWheelerLicenseState ?? null, serviceCode: licenceServiceCode ?? null },
       }, { save: saveDpPreferences, checkLocation: checkLocationServiceability });
       void trackFunnelEvent("slot_preferences_form_viewed", { saved: true }, { target: `${savedOffer.shortageId}|saved` });
       // On to the final page: the payment is taken there, with the full breakdown.

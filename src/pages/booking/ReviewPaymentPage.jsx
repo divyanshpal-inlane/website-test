@@ -186,7 +186,7 @@ export default function ReviewPaymentPage() {
   const heldSlots = booking?.heldSlots || null;
 
   // Compute effective installment mode early so it can be used in handlers
-  const modes = journeyState.licenceFirst ? ["full"] : getBookingRules(config).installmentModes || [];
+  const modes = journeyState.rtoOnly ? ["full"] : getBookingRules(config).installmentModes || [];
   const effectiveInstallmentMode = booking?.installment?.mode || (modes.includes(form.installmentMode)
     ? form.installmentMode
     : modes[0] || null);
