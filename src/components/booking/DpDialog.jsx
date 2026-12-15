@@ -24,7 +24,7 @@ import {
  * The popup only collects the preferences. The payment is NOT taken here: once they are saved the customer goes to the
  * final Review & Pay page, which shows the breakdown, the refund / adjustment terms and takes the payment there.
  */
-export default function DpDialog({ offer, courseId, courseName, locality, hasDl, licenceType, service, licenceServiceCode, skipPreferences = false, twoWheelerLicenseState, onClose }) {
+export default function DpDialog({ offer, courseId, courseName, locality, hasDl, licenceType, service, licenceServiceCode, licenceFirst = false, skipPreferences = false, twoWheelerLicenseState, onClose }) {
   const open = Boolean(offer);
   const titleId = useId();
   const descId = useId();
@@ -43,13 +43,14 @@ export default function DpDialog({ offer, courseId, courseName, locality, hasDl,
   };
 
   const shortageId = offer?.shortageId;
+  const deposit = licenceFirst ? offer?.noLicenceAmount : offer?.amount;
   useEffect(() => {
     if (!shortageId) return;
     setStep("intro");
     setPrefs(emptyDpPreferences());
     setError("");
     setBusyBoth(false);
-    void trackFunnelEvent("priority_hold_offer_viewed", { reason: offer.reason, amount: offer.amount }, { target: `${shortageId}` });
+    void trackFunnelEvent("priority_hold_offer_viewed", { reason: offer.reason, ...(deposit == null ? {} : { amount: deposit }) }, { target: `${shortageId}` });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shortageId]);
 
@@ -144,7 +145,7 @@ const toggleCell = (day, band) => {
   }
 
   if (!open) return null;
-  const money = formatINR(offer.amount);
+  const money = deposit == null ? null : formatINR(deposit);
   // The down payment preferences start 10 days out (the same as the slot-booking calendar window, but its own setting).
   const minDate = earliestStartISO(new Date(), DP_EARLIEST_START_DAYS);
   const btn = "lane-btn-primary";
@@ -181,7 +182,7 @@ const toggleCell = (day, band) => {
             {step === "intro" && (
               <div className="space-y-3">
                 <p data-testid="dp-message" className="text-[15px] font-bold leading-[1.35] text-lane-ink">
-                  We're adding instructors in your area. Pay {money} today to be first in line for {courseName ? `the ${courseName}` : "your course"}.
+                  We're adding instructors in your area. {money ? `Reserve with ${money} to be first in line` : "Review the deposit before confirming your reservation"} for {courseName ? `the ${courseName}` : "your course"}.
                 </p>
                 <ul className="space-y-2" data-testid="dp-refund-note">
                   <li className="flex gap-2"><span aria-hidden="true">✓</span><span>Adjusted against your course fee when your instructor is assigned.</span></li>
@@ -261,7 +262,7 @@ const toggleCell = (day, band) => {
                 <button type="button" onClick={close} className={ghost}>Not now</button>
                 <button type="button" onClick={() => (skipPreferences ? void persist(NO_SCHEDULE_PREFS) : setStep("preferences"))} disabled={busy} className={btn} data-testid="dp-reserve">
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  Reserve for {money}
+                  {money ? `Reserve for ${money}` : "Review deposit"}
                 </button>
               </>
             )}

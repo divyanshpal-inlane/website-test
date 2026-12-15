@@ -88,6 +88,11 @@ export default function DownPaymentPage({ confirmation = false }) {
         navigate(THANK_YOU_PATH, { replace: true });
         return;
       }
+      if (Number(order.amount) !== Number(data.amount)) {
+        await load();
+        setPayError("Your reservation deposit changed. Review the updated amount before paying.");
+        return;
+      }
       let response;
       try {
         response = await openCheckout({

@@ -100,11 +100,13 @@ test("white zone: no usable serviceable piece means UNKNOWN, never 'inside'", ()
 // ───────────── settings ─────────────
 
 test("settings: absent = everything OFF, amount from the row (1000 default, bounded), key overrides sanitised", () => {
-  assert.deepEqual(readDpSettings(undefined), { enabled: false, amount: 1000, cratioEnabled: false, cratioKeys: {} });
+  assert.deepEqual(readDpSettings(undefined), { enabled: false, amount: 1000, noLicenceAmount: null, cratioEnabled: false, cratioKeys: {} });
   const s = readDpSettings({ enabled: true, amount: 1500, cratio_enabled: true, cratio_keys: { vehicleType: "Vehicle Type", hasCar: null, bad: "x;drop", leadStage: 5 } });
   assert.equal(s.enabled, true);
   assert.equal(s.amount, 1500);
   assert.deepEqual(s.cratioKeys, { vehicleType: "Vehicle Type", hasCar: null });
+  assert.equal(readDpSettings({ no_licence_amount: 2500 }).noLicenceAmount, 2500);
+  assert.equal(readDpSettings({ no_licence_amount: -1 }).noLicenceAmount, null);
   assert.equal(readDpSettings({ amount: -1 }).amount, 1000);
   assert.equal(readDpSettings({ amount: 12.5 }).amount, 1000);
   assert.equal(readDpSettings({ enabled: "true" }).enabled, false);

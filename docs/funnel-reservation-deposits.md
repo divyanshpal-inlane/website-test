@@ -1,0 +1,7 @@
+# Website reservation deposit amounts
+
+The existing `app_settings.priority_hold.amount` still controls reservations for customers with a four-wheeler LL or DL. The separate `no_licence_amount` controls a reservation for classes plus licence assistance when the customer has no four-wheeler licence (LL or LL + DL). The migration initializes it to ₹2,500 without replacing an existing override; it does not modify the ordinary ₹1,000 setting. Coverage eligibility and regular full/50–50 checkout are unchanged.
+
+The Website shows the appropriate amount after the licence choice. The preferences API and server-side order use the saved qualification and the settings, not a browser-provided amount. Final checkout requires the order amount to match the last displayed amount. Captures, including recovery of an older order, retain the amount from that order's verified receipt. Payment Tracker and balance checkout already use receipt/enrollment totals, so no Webapp pricing rule needs to be added.
+
+For later rollout: verify the earlier quote-total migration is present, dry-run and apply only `20261215160000_funnel_licence_first_deposit.sql`, then deploy the matching Website code and funnel-only functions that import the changed DP modules. Check LL, DL, and neither with both LL and LL + DL selections in Razorpay Test Mode. Confirm the reservation amount, paid balance, and Cratio amount agree, including recovery of an already captured older order. Do not reprice already captured receipts or change payment mode as part of this update.

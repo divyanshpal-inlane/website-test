@@ -176,6 +176,7 @@ export default function SchedulePage() {
   // "Continue to Review" (see goToReview). `shortfallDp` holds the offer when a schedule search could not fill the whole course.
   const [shortfallDp, setShortfallDp] = useState(null);
   const activeDpOffer = shortageOnly ? form.dpOffer : direct ? shortfallDp : null;
+  const shortageDeposit = licenceFirst ? form.dpOffer?.noLicenceAmount : form.dpOffer?.amount;
 
 
   const femalePreferenceAvailable =
@@ -515,9 +516,9 @@ export default function SchedulePage() {
           <p role="alert" className="lane-note-warn mb-6">{notice}</p>
         ) : null}
 
-        {shortageOnly && form.dpOffer?.amount ? (
+        {shortageOnly && form.dpOffer ? (
           <p className="lane-note mb-6" data-testid="reserve-banner">
-            Reserve now with {formatINR(form.dpOffer.amount)}. Fully refundable if we can't assign an instructor.
+            {shortageDeposit ? `Reserve now with ${formatINR(shortageDeposit)}.` : "Review your reservation deposit before paying."} Fully refundable if we can't assign an instructor.
           </p>
         ) : null}
 
@@ -678,6 +679,7 @@ export default function SchedulePage() {
       </div>
       <DpDialog
         offer={dpOffer}
+        licenceFirst={licenceFirst}
         courseId={form.courseId}
         courseName={(config?.courses || []).find((c) => String(c.id) === String(form.courseId))?.name}
         locality={displayLocation(form)}

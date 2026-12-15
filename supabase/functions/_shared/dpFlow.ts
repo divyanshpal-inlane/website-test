@@ -105,6 +105,8 @@ export interface DpSettings {
   enabled: boolean;
   /** Down payment in rupees (never hard-coded in the browser). */
   amount: number;
+  /** Deposit for licence-first classes; null until explicitly configured. */
+  noLicenceAmount: number | null;
   /** Create the CRM lead after a verified payment. Absent = OFF. */
   cratioEnabled: boolean;
   /** Per-field overrides for the CRM webhook keys: `{ internalName: "theirKey" | null }` (null = do not send). */
@@ -114,6 +116,7 @@ export interface DpSettings {
 export function readDpSettings(value: unknown): DpSettings {
   const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const amount = Number(v.amount);
+  const noLicenceAmount = Number(v.no_licence_amount);
   const keys: Record<string, string | null> = {};
   if (v.cratio_keys && typeof v.cratio_keys === "object") {
     for (const [k, val] of Object.entries(v.cratio_keys as Record<string, unknown>)) {
@@ -124,6 +127,7 @@ export function readDpSettings(value: unknown): DpSettings {
   return {
     enabled: v.enabled === true,
     amount: Number.isInteger(amount) && amount >= 1 && amount <= 100_000 ? amount : 1000,
+    noLicenceAmount: Number.isInteger(noLicenceAmount) && noLicenceAmount >= 1 && noLicenceAmount <= 100_000 ? noLicenceAmount : null,
     cratioEnabled: v.cratio_enabled === true,
     cratioKeys: keys,
   };

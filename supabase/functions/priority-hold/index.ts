@@ -1,4 +1,4 @@
-// The DP (down payment) flow of the booking site: preferences -> verified Rs 1,000 payment -> CRM lead.
+// The DP (down payment) flow of the booking site: preferences -> verified configured payment -> CRM lead.
 // All logic lives in ../_shared/dpHandler.ts so it is unit-tested; this file only adapts it to HTTP.
 // OFF until app_settings.priority_hold.enabled = true. See the handler for the safety rules.
 

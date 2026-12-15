@@ -252,6 +252,20 @@ const razorpayAuth = (id: string, secret: string) => `Basic ${btoa(`${id}:${secr
 
 // ───────────────────────── CRM lead ─────────────────────────
 
+function reservationDeposit(
+  settings: ReturnType<typeof readDpSettings>,
+  service: unknown,
+  licenceType: unknown,
+  hasFourWheelerDl: unknown,
+) {
+  const licenceFirst = service === "CLASSES_AND_RTO" && !isLicenceType(licenceType) && hasFourWheelerDl === false;
+  if (!licenceFirst) return settings.amount;
+  if (settings.noLicenceAmount == null) {
+    throw new BookingError(503, "deposit_not_configured", "The deposit for classes with licence assistance is unavailable right now.");
+  }
+  return settings.noLicenceAmount;
+}
+
 const CRATIO_RETRYABLE = ["not_attempted", "failed"];
 
 /** Creates the CRM lead once. Returns the status written to the record. Never throws. */
@@ -430,7 +444,7 @@ async function completeDpPayment(
 
   const alreadyPaid = rpcOut?.alreadyPaid === true;
   if (!alreadyPaid) {
-    await emit(deps, s, "priority_hold_paid", { course_id: s.course_id, amount: Number(s.dp_amount) }, [s.id, args.paymentId]);
+    await emit(deps, s, "priority_hold_paid", { course_id: s.course_id, amount: Number(row.amount) }, [s.id, args.paymentId]);
   }
 
   const cratio = await sendCratioLead(deps, s, { paymentId: args.paymentId, orderId: args.orderId, status: "captured", paidAtIso }, settings);
@@ -492,7 +506,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
   const settings = await loadSettings(client);
 
   if (body.action === "config") {
-    return { enabled: settings.enabled, amount: settings.amount, paymentMode: flow.payment_mode };
+    return { enabled: settings.enabled, amount: settings.amount, noLicenceAmount: settings.noLicenceAmount, paymentMode: flow.payment_mode };
   }
   if (!settings.enabled) throw new BookingError(403, "feature_disabled", "This option isn't available right now.");
 
@@ -506,18 +520,21 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
 
   // ───────────── get ─────────────
   if (body.action === "get") {
+    const deposit = s.payment_status === "paid" || s.payment_status === "refunded"
+      ? Number(s.dp_amount)
+      : reservationDeposit(settings, s.service, s.licence_type, s.licence?.hasFourWheelerDl);
     return {
       shortageId: s.id,
       reason: s.shortage_reason,
       status: s.status,
       paymentStatus: s.payment_status,
-      amount: Number(s.dp_amount),
-      message: dpPopupMessage(s.shortage_reason, Number(s.dp_amount)),
+      amount: deposit,
+      message: dpPopupMessage(s.shortage_reason, deposit),
       preferencesSaved: s.preferences !== null,
       preferencesSummary: s.preferences ? summariseWindows(s.preferences) : null,
       course: s.course_id ? { id: s.course_id, name: s.course_name, price: s.course_price == null ? null : Number(s.course_price), lessons: s.course_lessons } : null,
       // The numbers on the payment page come from here, never from the browser.
-      breakdown: dpBreakdown(Number(s.dp_amount), s.course_id && (s.quoted_total ?? s.course_price) != null ? Number(s.quoted_total ?? s.course_price) : null),
+      breakdown: dpBreakdown(deposit, s.course_id && (s.quoted_total ?? s.course_price) != null ? Number(s.quoted_total ?? s.course_price) : null),
     };
   }
 
@@ -593,13 +610,17 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       const includedIds = new Set((included ?? []).map((item: { addon_id: string }) => item.addon_id));
       patch.quoted_total = computeBookingAmounts(basePrice, lines.filter((line) => !includedIds.has(line.addonId)).map((line) => line.price)).total;
     }
+    const deposit = reservationDeposit(settings, patch.service ?? s.service, patch.licence_type ?? licenceType, facts.hasFourWheelerDl);
+    const quotedTotal = Number(patch.quoted_total ?? s.quoted_total ?? patch.course_price ?? s.course_price);
+    if (quotedTotal > 0 && deposit > quotedTotal) throw new BookingError(422, "deposit_exceeds_total", "The deposit exceeds this reservation total. Please choose another course.");
+    patch.dp_amount = deposit;
     let update = client.from("funnel_instructor_shortages").update(patch)
       .eq("id", s.id).eq("status", "open").neq("payment_status", "paid");
     update = s.quoted_total == null ? update.is("quoted_total", null) : update.eq("quoted_total", s.quoted_total);
     const { data: updated, error } = await update.select("id");
     if (error) throw error;
     if (!updated?.length) throw new BookingError(409, "reservation_changed", "This reservation changed. Refresh before continuing.");
-    return { status: "preferences_saved", shortageId: s.id, amount: Number(s.dp_amount), summary: summariseWindows(prefs.value) };
+    return { status: "preferences_saved", shortageId: s.id, amount: deposit, summary: summariseWindows(prefs.value) };
   }
 
   // ───────────── create_order ─────────────
@@ -610,6 +631,9 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
     if (!s.preferences) throw new BookingError(422, "preferences_required", "Please tell us when you'd like to learn first.");
 
     await assertNoCallbackLock(client, s.phone_normalized);
+    const deposit = reservationDeposit(settings, s.service, s.licence_type, s.licence?.hasFourWheelerDl);
+    const quotedTotal = Number(s.quoted_total ?? s.course_price);
+    if (quotedTotal > 0 && deposit > quotedTotal) throw new BookingError(422, "deposit_exceeds_total", "The deposit exceeds this reservation total. Please choose another course.");
     const testMode = flow.payment_mode === "test";
     const gatewayEnv = funnelRazorpayEnv(deps.env, flow.payment_mode);
     const keyId = testMode ? "" : gatewayEnv("RAZORPAY_KEY_ID");
@@ -657,7 +681,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
 
     // A retry re-uses the same order (same amount, same mode): the customer can never be charged twice for one record.
     let order = rows.find(
-      (r) => ["created", "failed", "cancelled", "authorized"].includes(r.status) && Number(r.amount) === settings.amount && r.mode === flow.payment_mode,
+      (r) => ["created", "failed", "cancelled", "authorized"].includes(r.status) && Number(r.amount) === deposit && r.mode === flow.payment_mode,
     );
     if (order) {
       if (await recoverDpOrder(order)) return { status: "paid", shortageId: s.id };
@@ -680,7 +704,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
             gateway: "razorpay",
             mode: flow.payment_mode,
             order_id: orderId,
-            amount: settings.amount,
+            amount: deposit,
             currency: "INR",
             raw_order: null,
           })
@@ -688,10 +712,10 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
           .single();
         if (error) throw error;
         order = created as Payment;
-        await logPaymentEvent(client, s.id, order.id, "order_created", { orderId, amount: settings.amount, mode: flow.payment_mode });
-        await emit(deps, s, "priority_hold_initiated", { course_id: s.course_id, amount: settings.amount }, [s.id, orderId]);
+        await logPaymentEvent(client, s.id, order.id, "order_created", { orderId, amount: deposit, mode: flow.payment_mode });
+        await emit(deps, s, "priority_hold_initiated", { course_id: s.course_id, amount: deposit }, [s.id, orderId]);
       } else {
-        let claim = rows.find((r) => r.status === "creating" && Number(r.amount) === settings.amount && r.mode === flow.payment_mode);
+        let claim = rows.find((r) => r.status === "creating" && Number(r.amount) === deposit && r.mode === flow.payment_mode);
         let claimed = false;
         if (!claim) {
           for (const old of rows.filter((r) => r.status === "creating")) {
@@ -739,7 +763,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
               mode: flow.payment_mode,
               order_id: null,
               status: "creating",
-              amount: settings.amount,
+              amount: deposit,
               currency: "INR",
               attempt_expires_at: new Date(now.getTime() + DP_ORDER_LEASE_MS).toISOString(),
             })
@@ -753,7 +777,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
             const latest = await ledger(client, s.id);
             if (latest.some((r) => r.status === "captured")) return { status: "paid", shortageId: s.id };
             const existing = latest.find(
-              (r) => ["created", "failed", "cancelled", "authorized"].includes(r.status) && Number(r.amount) === settings.amount && r.mode === flow.payment_mode,
+              (r) => ["created", "failed", "cancelled", "authorized"].includes(r.status) && Number(r.amount) === deposit && r.mode === flow.payment_mode,
             );
             if (existing) {
               if (await recoverDpOrder(existing)) return { status: "paid", shortageId: s.id };
@@ -767,7 +791,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
         if (!order && claim) {
           const receipt = `dp_${claim.id}`;
           const payload = {
-            amount: Math.round(settings.amount * 100),
+            amount: Math.round(deposit * 100),
             currency: "INR",
             receipt,
             notes: { purpose: "dp_shortage", shortage_id: s.id },
@@ -811,21 +835,21 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
             .single();
           if (finalizeError) throw finalizeError;
           order = finalized as Payment;
-          await logPaymentEvent(client, s.id, order.id, "order_created", { orderId, amount: settings.amount, mode: flow.payment_mode });
-          await emit(deps, s, "priority_hold_initiated", { course_id: s.course_id, amount: settings.amount }, [s.id, orderId]);
+          await logPaymentEvent(client, s.id, order.id, "order_created", { orderId, amount: deposit, mode: flow.payment_mode });
+          await emit(deps, s, "priority_hold_initiated", { course_id: s.course_id, amount: deposit }, [s.id, orderId]);
           if (recoveredFromReceipt && (await recoverDpOrder(order))) return { status: "paid", shortageId: s.id };
         }
       }
     }
     await client
       .from("funnel_instructor_shortages")
-      .update({ payment_status: "pending", payment_order_id: order!.order_id, dp_amount: settings.amount, updated_at: now.toISOString() })
+      .update({ payment_status: "pending", payment_order_id: order!.order_id, dp_amount: deposit, updated_at: now.toISOString() })
       .eq("id", s.id)
       .neq("payment_status", "paid");
     return {
       shortageId: s.id,
       orderId: order!.order_id,
-      amount: settings.amount,
+      amount: deposit,
       currency: "INR",
       mode: flow.payment_mode,
       key: keyId,

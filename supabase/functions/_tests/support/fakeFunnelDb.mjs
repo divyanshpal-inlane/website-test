@@ -486,6 +486,7 @@ export function createFakeFunnelDb(seed = {}) {
         status: "paid",
         payment_id: args.p_gateway_payment_id,
         payment_order_id: args.p_order_id,
+        dp_amount: p.amount,
         paid_at: args.p_paid_at,
         updated_at: args.p_paid_at,
       });

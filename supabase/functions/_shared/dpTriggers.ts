@@ -19,6 +19,7 @@ export interface DpOffer {
   reason: ShortageReason;
   shortageId: string;
   amount: number;
+  noLicenceAmount: number | null;
   message: string;
 }
 
@@ -32,7 +33,7 @@ async function settings(client: Db) {
 }
 
 const offerFor = (s: ReturnType<typeof readDpSettings>, reason: ShortageReason, id: string): DpOffer | null =>
-  s.enabled ? { reason, shortageId: id, amount: s.amount, message: dpPopupMessage(reason, s.amount) } : null;
+  s.enabled ? { reason, shortageId: id, amount: s.amount, noLicenceAmount: s.noLicenceAmount, message: dpPopupMessage(reason, s.amount) } : null;
 
 /**
  * Case A. `whiteZone` is `null` when the zone could not be read: that is never a trigger. A point outside the white
