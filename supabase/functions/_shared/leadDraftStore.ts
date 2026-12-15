@@ -16,6 +16,7 @@ import {
 } from "./leadDraft.ts";
 
 import { loadPickup } from "./cratioPickup.ts";
+import { loadWebsiteCataloguePricing, websiteCoursePrice } from "./websiteCataloguePricing.ts";
 import { completedFunnelBookings, isPaymentStage, PAID_DP_STATUSES, PAID_PRIORITY_STATUSES } from "./funnelPurchase.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -141,7 +142,7 @@ export async function loadSources(client: Db, lead: Record<string, unknown>, now
   const { data: decisions } = bookingIds.length
     ? await client.from("funnel_review_decisions").select("booking_id, decision, reason, decided_at").in("booking_id", bookingIds).order("decided_at", { ascending: false }).limit(20)
     : { data: [] };
-  const { data: shortages, error: shortageError } = await client.from("funnel_instructor_shortages").select("id, payment_status, service, licence_type, licence, location_label, latitude, longitude, course_name, course_price, dp_amount, payment_id, created_at, paid_at").or(`lead_id.eq.${leadId},phone_normalized.eq.${phone10}`);
+  const { data: shortages, error: shortageError } = await client.from("funnel_instructor_shortages").select("id, payment_status, service, licence_type, licence, location_label, latitude, longitude, course_name, course_price, quoted_total, dp_amount, payment_id, created_at, paid_at").or(`lead_id.eq.${leadId},phone_normalized.eq.${phone10}`);
   const { data: priorityHolds, error: priorityError } = await client.from("funnel_priority_holds").select("id, course_id, amount, locality, latitude, longitude, has_four_wheeler_dl, gateway_payment_id, created_at, paid_at").eq("phone_normalized", phone10).in("status", PAID_PRIORITY_STATUSES);
   if (shortageError || priorityError) throw shortageError || priorityError;
   const priorityPayments = await Promise.all((priorityHolds ?? []).map(async (hold: { id: string; course_id: string; amount: number; locality?: string; latitude?: number; longitude?: number; has_four_wheeler_dl?: boolean; gateway_payment_id?: string; created_at: string; paid_at?: string }) => {
@@ -166,7 +167,10 @@ export async function loadSources(client: Db, lead: Record<string, unknown>, now
     (typeof ce?.properties?.course_id === "string" ? ce.properties.course_id : "");
   if (courseId) {
     const { data: c } = await client.from("Courses").select("name, total_lessons, price").eq("id", courseId).maybeSingle();
-    if (c) eventCourse = { id: courseId, name: c.name ?? null, price: c.price == null ? null : Number(c.price), lessons: c.total_lessons ?? null };
+    if (c) {
+      const price = websiteCoursePrice(await loadWebsiteCataloguePricing(client), { id: courseId, price: c.price });
+      eventCourse = { id: courseId, name: c.name ?? null, price: price || null, lessons: c.total_lessons ?? null };
+    }
   }
   return {
     lead: {

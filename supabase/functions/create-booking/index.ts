@@ -31,6 +31,7 @@ import { readBookingFlowConfig } from "../_shared/config.ts";
 import { resolveServiceability } from "../_shared/serviceability.ts";
 import { whiteZoneVerdict } from "../_shared/whiteZone.ts";
 import { loadRtoCatalogue } from "../_shared/rtoCatalogue.ts";
+import { loadWebsiteCataloguePricing, websiteCoursePrice, websiteAddonPrice } from "../_shared/websiteCataloguePricing.ts";
 import { normalizeLearnerPrefs, type LearnerPrefs } from "../_shared/learnerWindows.ts";
 import { LEARNER_HORIZON_DAYS } from "../_shared/learnerWindowScheduler.ts";
 import { caseTypeFor, includesClasses, legacyLicenceFields, normalizeQualification, resolveRto, schedulesClassesNow, validateSelection, type Line as RtoLine, type Qualification } from "../_shared/rtoEngine.ts";
@@ -260,6 +261,7 @@ serve(async (req) => {
     // SERVER decides the licence facts, the case type, the mandatory services and every price; whatever the browser
     // sent for those is overwritten. Requests without one take the original path unchanged.
     // ---------------------------------------------------------------------------
+    const websitePricing = await loadWebsiteCataloguePricing(client);
     let rtoPlan: { q: Qualification; lines: RtoLine[]; caseType: string } | null = null;
     const twoWheelerAnswer = normalizeTwoWheelerAnswer(body.twoWheelerAnswer);
     if (!twoWheelerAnswer.ok) throw new BookingError(422, "validation_error", twoWheelerAnswer.message);
@@ -270,7 +272,7 @@ serve(async (req) => {
           twoWheelerAnswer.value.has && twoWheelerAnswer.value.sameState !== true) {
         throw new BookingError(422, "callback_required", "Please request a Sales callback to continue.");
       }
-      const { rows, rules } = await loadRtoCatalogue(client);
+      const { rows, rules } = await loadRtoCatalogue(client, websitePricing);
       const picks = Array.isArray(body.rtoSelected) ? body.rtoSelected.filter((x): x is string => typeof x === "string").slice(0, 20) : [];
       const resolved = resolveRto(q.value, picks, rows, rules);
       const ok = validateSelection(resolved);
@@ -676,7 +678,7 @@ serve(async (req) => {
       }
       courseId = String(course.id);
       courseName = String(course.name);
-      coursePrice = Number(course.price);
+      coursePrice = websiteCoursePrice(websitePricing, course);
       courseDuration = Number(course.duration);
       courseTotalLessons = Number(course.total_lessons);
       if (!Number.isFinite(coursePrice) || coursePrice < 0) {
@@ -731,7 +733,7 @@ serve(async (req) => {
         id,
         code: String(addonById.get(id)!.code),
         name: String(addonById.get(id)!.name),
-        price: Number(addonById.get(id)!.price) || 0,
+        price: websiteAddonPrice(websitePricing, addonById.get(id)!) || 0,
       }));
     }
 

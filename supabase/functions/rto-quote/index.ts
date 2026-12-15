@@ -9,6 +9,7 @@ import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { BookingError, errorResponse, isBookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { loadRtoCatalogue } from "../_shared/rtoCatalogue.ts";
+import { loadWebsiteCataloguePricing, websiteCoursePrice } from "../_shared/websiteCataloguePricing.ts";
 import { caseTypeFor, includesClasses, legacyLicenceFields, normalizeQualification, resolveRto } from "../_shared/rtoEngine.ts";
 
 serve(async (req: Request) => {
@@ -28,14 +29,15 @@ serve(async (req: Request) => {
     const selected = Array.isArray(body.selected) ? body.selected.filter((s): s is string => typeof s === "string").slice(0, 20) : [];
 
     const client = serviceClient();
-    const { rows, rules } = await loadRtoCatalogue(client);
+    const websitePricing = await loadWebsiteCataloguePricing(client);
+    const { rows, rules } = await loadRtoCatalogue(client, websitePricing);
     const res = resolveRto(q.value, selected, rows, rules);
 
-    // The course price comes from the Courses table, never from the request.
+    // Price comes from server catalogue settings, never from the request.
     let course: { id: string; name: string; price: number; totalLessons: number } | null = null;
     if (includesClasses(q.value) && typeof body.courseId === "string" && body.courseId) {
       const { data } = await client.from("Courses").select("id, name, price, total_lessons").eq("id", body.courseId).maybeSingle();
-      if (data) course = { id: String(data.id), name: String(data.name), price: Number(data.price) || 0, totalLessons: Number(data.total_lessons) || 0 };
+      if (data) course = { id: String(data.id), name: String(data.name), price: websiteCoursePrice(websitePricing, data) || 0, totalLessons: Number(data.total_lessons) || 0 };
     }
     const courseFee = course?.price ?? 0;
     return jsonResponse({

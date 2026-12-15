@@ -8,6 +8,7 @@
 // (dates/times only) so the customer can preview the whole schedule.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { loadWebsiteCataloguePricing, websiteCoursePrice } from "../_shared/websiteCataloguePricing.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse, isBookingError, BookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
@@ -780,7 +781,7 @@ serve(async (req) => {
             course: {
               id: String(course.id),
               name: course.name == null ? null : String(course.name),
-              price: course.price == null ? null : Number(course.price),
+              price: websiteCoursePrice(await loadWebsiteCataloguePricing(client), course) || null,
               lessons: courseTotalLessons,
             },
             availability: {

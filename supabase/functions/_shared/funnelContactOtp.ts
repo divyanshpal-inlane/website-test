@@ -8,6 +8,10 @@ type Db = any;
 
 export function contactOtpEnabled(raw: unknown, origin?: string | null, pilotOrigins?: string): boolean {
   if ((raw as { contact_otp_enabled?: unknown } | null)?.contact_otp_enabled === true) return true;
+  return originInPilot(origin, pilotOrigins);
+}
+
+export function originInPilot(origin?: string | null, pilotOrigins?: string): boolean {
   if (!origin || origin === "null") return false;
   return (pilotOrigins ?? "").split(",").some(value => {
     try { return new URL(value.trim()).origin === origin; } catch { return false; }

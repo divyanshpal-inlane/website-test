@@ -600,7 +600,6 @@ test("after a CRM failure, several callbacks arriving together create the lead e
 for (const [serviceCode, expected] of [
   ["rto_4w_ll_dl", "4W DL+LL +Classes"],
   ["rto_4w_ll", "4W LL+Classes"],
-  ["invalid", undefined],
 ]) test(`paid licence-first reservation keeps only the selected service: ${serviceCode}`, async () => {
   const { w, id } = await started({ dp: { enabled: true, amount: 1000, cratio_enabled: true }, cratioUrl: "https://crm.example/hook" });
   await w.call(save(id, { service: "CLASSES_ONLY", licence_type: "DL" }));
@@ -617,6 +616,27 @@ for (const [serviceCode, expected] of [
   assert.equal(payload.leadStage, "DP Paid - LL/DL");
   assert.equal(payload.serviceType, expected);
   assert.equal(payload.amountPaid, "2500");
+});
+
+test("licence-first DP refuses an invalid licence option instead of taking a base-price deposit", async () => {
+  const { w, id } = await started();
+  await rejects(w.call(save(id, {
+    service: "CLASSES_AND_RTO",
+    licence: { hasFourWheelerDl: false, serviceCode: "invalid" },
+  })), "reservation_quote_required");
+  assert.equal(w.db.tables.funnel_dp_payments.length, 0);
+});
+
+test("legacy base-only licence-first reservations cannot open a new payment order", async () => {
+  const { w, id } = await started();
+  await w.call(save(id));
+  const row = shortages(w)[0];
+  Object.assign(row, { service: "CLASSES_AND_RTO", licence_type: null, licence: { hasFourWheelerDl: false, serviceCode: "rto_4w_ll_dl" }, quoted_total: null });
+  const summary = await w.call(base(id, { action: "get" }));
+  assert.equal(summary.breakdown.balance, null);
+  await rejects(w.call(base(id, { action: "create_order" })), "reservation_quote_required");
+  assert.equal(w.db.tables.funnel_dp_payments.length, 0);
+  assert.equal(w.fetchFns.length, 0);
 });
 
 test("licence-first DP uses ₹2,500 and preserves the saved LL+DL quote on retries", async () => {
@@ -648,6 +668,22 @@ test("licence-first DP uses ₹2,500 and preserves the saved LL+DL quote on retr
   assert.equal(paid.breakdown.balance, 11500);
 });
 
+test("the new Website catalogue sets the licence-first DP balance without mutating shared prices", async () => {
+  const w = world();
+  const course = w.db.tables.Courses[0];
+  const oldPrice = course.price;
+  w.db.tables.app_settings.push({ key: "website_catalogue_pricing", value: {
+    courses: { [COURSE]: 7000 }, addons: { rto_4w_ll_dl: 4000 },
+  } });
+  const { dp } = await detectLocationShortage(loc(w, IN_ZONE));
+  const id = dp.shortageId;
+  await w.call(save(id, { course_id: COURSE, service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false, serviceCode: "rto_4w_ll_dl" } }));
+  assert.deepEqual((await w.call(base(id, { action: "get" }))).breakdown, {
+    downPayment: 2500, courseFee: 11000, balance: 8500,
+  });
+  assert.equal(course.price, oldPrice);
+});
+
 for (const licence_type of ["LL", "DL"]) {
   test(`existing ${licence_type} keeps the ordinary configured deposit`, async () => {
     const { w, id } = await started();
@@ -656,7 +692,24 @@ for (const licence_type of ["LL", "DL"]) {
     assert.equal((await w.call(base(id, { action: "create_order", amount: 1 }))).amount, 1000);
   });
 }
-test("licence-first without a configured deposit cannot fall back to the licence-holder rate", async () => {
+test("the testing-origin pilot uses ₹2,500 on gateway-test orders and leaves other origins at ₹1,000", async () => {
+  for (const [origin, amount] of [["https://testing.example", 2500], ["https://www.example", 1000]]) {
+    const { w, id } = await started({ flow: { payment_mode: "test", deposit_gateway_test: true }, razorpay: {
+      env: { FUNNEL_RAZORPAY_TEST_KEY_ID: "rzp_test_dp", FUNNEL_RAZORPAY_TEST_KEY_SECRET: "gt_sec", FUNNEL_LICENCE_DEPOSIT_PILOT_ORIGINS: "https://testing.example" },
+    } });
+    w.deps.origin = origin;
+    const row = shortages(w)[0];
+    row.course_price = 10000;
+    await w.call(save(id, { service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false, serviceCode: "rto_4w_ll_dl" } }));
+    assert.equal((await w.call({ action: "config" })).noLicenceAmount, amount);
+    assert.deepEqual((await w.call(base(id, { action: "get" }))).breakdown, { downPayment: amount, courseFee: 14000, balance: 14000 - amount });
+    assert.equal((await w.call(base(id, { action: "create_order", amount: 1 }))).amount, amount);
+    const request = w.fetchFns.find((call) => call.url.endsWith('/orders') && call.init.method === 'POST');
+    assert.equal(JSON.parse(request.init.body).amount, amount * 100);
+  }
+});
+
+ test("licence-first without a configured deposit cannot fall back to the licence-holder rate", async () => {
   const { w, id } = await started({ dp: { enabled: true, amount: 1000, no_licence_amount: null } });
   await rejects(w.call(save(id, { service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false, serviceCode: "rto_4w_ll" } })), "deposit_not_configured");
   assert.equal(w.db.tables.funnel_dp_payments.length, 0);

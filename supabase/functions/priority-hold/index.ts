@@ -24,6 +24,7 @@ serve(async (req) => {
       fetchFn: fetch,
       env: (name) => Deno.env.get(name) ?? "",
       userAgent: req.headers.get("user-agent"),
+      origin: req.headers.get("origin"),
     });
     return jsonResponse(result);
   } catch (error) {

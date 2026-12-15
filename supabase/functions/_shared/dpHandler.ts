@@ -45,6 +45,8 @@ import { assertNoFunnelPurchase, findFunnelPurchase } from "./funnelPurchase.ts"
 import { isUuid, resolveSessionLead } from "./slotHolds.ts";
 import { istTodayISO } from "./validation.ts";
 import { loadRtoCatalogue } from "./rtoCatalogue.ts";
+import { originInPilot } from "./funnelContactOtp.ts";
+import { loadWebsiteCataloguePricing, websiteCoursePrice, type WebsiteCataloguePricing } from "./websiteCataloguePricing.ts";
 import { resolveRto, validateSelection } from "./rtoEngine.ts";
 import { computeBookingAmounts } from "./pricing.ts";
 import {
@@ -89,6 +91,7 @@ export interface DpDeps {
   fetchFn: typeof fetch;
   env: (name: string) => string;
   userAgent: string | null;
+  origin?: string | null;
   now?: () => Date;
 }
 
@@ -252,14 +255,21 @@ const razorpayAuth = (id: string, secret: string) => `Basic ${btoa(`${id}:${secr
 
 // ───────────────────────── CRM lead ─────────────────────────
 
+function licenceFirstReservation(service: unknown, licenceType: unknown, hasFourWheelerDl: unknown) {
+  return service === "CLASSES_AND_RTO" && !isLicenceType(licenceType) && hasFourWheelerDl !== true;
+}
+
+function reservationQuoteRequired() {
+  return new BookingError(409, "reservation_quote_required", "Please return to your course, select your licence option and review the total before paying.");
+}
+
 function reservationDeposit(
   settings: ReturnType<typeof readDpSettings>,
   service: unknown,
   licenceType: unknown,
   hasFourWheelerDl: unknown,
 ) {
-  const licenceFirst = service === "CLASSES_AND_RTO" && !isLicenceType(licenceType) && hasFourWheelerDl === false;
-  if (!licenceFirst) return settings.amount;
+  if (!licenceFirstReservation(service, licenceType, hasFourWheelerDl)) return settings.amount;
   if (settings.noLicenceAmount == null) {
     throw new BookingError(503, "deposit_not_configured", "The deposit for classes with licence assistance is unavailable right now.");
   }
@@ -342,6 +352,7 @@ async function sendCratioLead(deps: DpDeps, s: Shortage, pay: { paymentId: strin
         longitude: point.longitude,
         course: row.course_name ? { name: row.course_name, price: row.course_price == null ? null : Number(row.course_price), totalLessons: row.course_lessons } : null,
         fourWheelerDl: four,
+        quotedTotal: row.quoted_total == null ? null : Number(row.quoted_total),
         licenceFirst: noLicenceReservation,
         licenceServiceCode: row.licence?.serviceCode,
         twoWheelerDl: twoState === null ? null : twoState === "active_dl",
@@ -503,7 +514,10 @@ export async function completeDpWebhookPayment(
 export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<string, unknown>> {
   const client = deps.client;
   const flow = await loadFlow(client);
-  const settings = await loadSettings(client);
+  const configured = await loadSettings(client);
+  const pilot = (deps.env("FUNNEL_LICENCE_DEPOSIT_PILOT_ORIGINS") ?? "").trim();
+  const useLicenceRate = !pilot || (flow.payment_mode === "gateway_test" && originInPilot(deps.origin, pilot));
+  const settings = useLicenceRate ? configured : { ...configured, noLicenceAmount: configured.amount };
 
   if (body.action === "config") {
     return { enabled: settings.enabled, amount: settings.amount, noLicenceAmount: settings.noLicenceAmount, paymentMode: flow.payment_mode };
@@ -520,9 +534,10 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
 
   // ───────────── get ─────────────
   if (body.action === "get") {
-    const deposit = s.payment_status === "paid" || s.payment_status === "refunded"
-      ? Number(s.dp_amount)
+    const settled = s.payment_status === "paid" || s.payment_status === "refunded";
+    const deposit = settled ? Number(s.dp_amount)
       : reservationDeposit(settings, s.service, s.licence_type, s.licence?.hasFourWheelerDl);
+    const total = s.quoted_total ?? (settled || !licenceFirstReservation(s.service, s.licence_type, s.licence?.hasFourWheelerDl) ? s.course_price : null);
     return {
       shortageId: s.id,
       reason: s.shortage_reason,
@@ -534,7 +549,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       preferencesSummary: s.preferences ? summariseWindows(s.preferences) : null,
       course: s.course_id ? { id: s.course_id, name: s.course_name, price: s.course_price == null ? null : Number(s.course_price), lessons: s.course_lessons } : null,
       // The numbers on the payment page come from here, never from the browser.
-      breakdown: dpBreakdown(deposit, s.course_id && (s.quoted_total ?? s.course_price) != null ? Number(s.quoted_total ?? s.course_price) : null),
+      breakdown: dpBreakdown(deposit, s.course_id && total != null ? Number(total) : null),
     };
   }
 
@@ -576,13 +591,16 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
     if (place && !s.location_label) patch.location_label = place;
     else if (!s.location_label && lead.locality) patch.location_label = lead.locality;
 
-    // The course (name, price, lessons) always comes from the courses table, never from the browser.
+    // Snapshot server catalogue pricing; the browser only selects a course ID.
+    let websitePricing: WebsiteCataloguePricing | undefined;
     if (!s.course_id && isUuid(body.course_id)) {
       const { data: course } = await client.from("Courses").select("id, name, price, total_lessons, duration").eq("id", body.course_id).or("enabled.is.null,enabled.eq.true").maybeSingle();
       if (course) {
         patch.course_id = course.id;
         patch.course_name = course.name ?? null;
-        patch.course_price = course.price == null ? null : Number(course.price);
+        websitePricing = await loadWebsiteCataloguePricing(client);
+        const price = websiteCoursePrice(websitePricing, course);
+        patch.course_price = price > 0 ? price : null;
         patch.course_lessons = Number(course.total_lessons) || Number(course.duration) || null;
       }
     }
@@ -597,7 +615,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       if (typeof courseId !== "string" || !Number.isFinite(basePrice) || basePrice <= 0) {
         throw new BookingError(422, "course_required", "Select a course before reserving classes and licence services.");
       }
-      const { rows, rules } = await loadRtoCatalogue(client);
+      const { rows, rules } = await loadRtoCatalogue(client, websitePricing);
       const plan = resolveRto({ service: "CLASSES_AND_RTO", vehicles: ["4W"], licences: { "4W": { status: "none", state: null } } }, [licence.serviceCode], rows, rules);
       const valid = validateSelection(plan);
       if (!valid.ok || !plan.lines.some((line) => line.code === licence.serviceCode && !line.includedIn)) {
@@ -610,7 +628,12 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       const includedIds = new Set((included ?? []).map((item: { addon_id: string }) => item.addon_id));
       patch.quoted_total = computeBookingAmounts(basePrice, lines.filter((line) => !includedIds.has(line.addonId)).map((line) => line.price)).total;
     }
-    const deposit = reservationDeposit(settings, patch.service ?? s.service, patch.licence_type ?? licenceType, facts.hasFourWheelerDl);
+    const selectedService = patch.service ?? s.service;
+    const selectedLicenceType = "licence_type" in patch ? patch.licence_type : s.licence_type;
+    if (licenceFirstReservation(selectedService, selectedLicenceType, facts.hasFourWheelerDl) && (!licence.serviceCode || (patch.quoted_total ?? s.quoted_total) == null)) {
+      throw reservationQuoteRequired();
+    }
+    const deposit = reservationDeposit(settings, selectedService, selectedLicenceType, facts.hasFourWheelerDl);
     const quotedTotal = Number(patch.quoted_total ?? s.quoted_total ?? patch.course_price ?? s.course_price);
     if (quotedTotal > 0 && deposit > quotedTotal) throw new BookingError(422, "deposit_exceeds_total", "The deposit exceeds this reservation total. Please choose another course.");
     patch.dp_amount = deposit;
@@ -678,6 +701,18 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       if (result.items?.some((p: any) => p.status === "authorized")) throw dpRecoveryError();
       return false;
     };
+
+    // Older sessions may have preferences and a base price but no complete
+    // LL/DL quote. Recover a captured order if possible, but never offer a
+    // fresh charge (including reuse of an unpaid order) on a base-only total.
+    if (licenceFirstReservation(s.service, s.licence_type, s.licence?.hasFourWheelerDl) &&
+        (!(Number(s.quoted_total) > 0) || !["rto_4w_ll", "rto_4w_ll_dl"].includes(s.licence?.serviceCode ?? ""))) {
+      for (const prior of rows) {
+        if (["live", "gateway_test"].includes(prior.mode) && ["created", "failed", "cancelled", "authorized"].includes(prior.status) &&
+            prior.mode === flow.payment_mode && await recoverDpOrder(prior)) return { status: "paid", shortageId: s.id };
+      }
+      throw reservationQuoteRequired();
+    }
 
     // A retry re-uses the same order (same amount, same mode): the customer can never be charged twice for one record.
     let order = rows.find(

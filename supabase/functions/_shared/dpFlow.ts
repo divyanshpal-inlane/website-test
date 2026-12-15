@@ -404,6 +404,7 @@ export interface CratioLeadInput {
   latitude?: number | string | null;
   longitude?: number | string | null;
   course: { name: string; price: number | null; totalLessons: number | null } | null;
+  quotedTotal?: number | null;
   licenceFirst?: boolean;
   licenceServiceCode?: string | null;
   fourWheelerDl: boolean | null;
@@ -431,6 +432,7 @@ const yesNo = (v: boolean | null): string => (v === null ? "" : v ? "Yes" : "No"
 export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, string | null> = {}): Record<string, string> {
   const { source, campaign } = dpCratioAttribution(i.attribution.utmSource, i.attribution.utmCampaign);
   const price = i.course?.price != null && Number.isFinite(i.course.price) ? String(Math.round(i.course.price)) : "";
+  const quote = i.quotedTotal != null && Number.isFinite(i.quotedTotal) ? String(Math.round(i.quotedTotal)) : price;
   const vehicle = i.preferences.transmission === "manual" ? "Manual Vehicle" : i.preferences.transmission === "automatic" ? "Automatic Vehicle" : "";
   const selection = i.licenceFirst ? licenceServiceForCodes([i.licenceServiceCode]) : null;
   const selectedNote = selection === "LL_DL" ? "Licence selection: learner's + driving licence." :
@@ -457,8 +459,8 @@ export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, st
     courseApplicable: cratioCourseOption(i.course?.name, i.fourWheelerDl == null ? null : i.fourWheelerDl ? "dl" : "none"),
     courseTenure: i.course?.totalLessons != null ? `${i.course.totalLessons} Hours` : "",
     courseFee: price,
-    priceOffered: price,
-    expectedRevenue: price,
+    priceOffered: quote,
+    expectedRevenue: quote,
     vehicleType: vehicle,
     hasCar: yesNo(i.preferences.hasCar),
     source: CUSTOMER_FUNNEL_SOURCE,

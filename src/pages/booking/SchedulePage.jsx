@@ -176,7 +176,7 @@ export default function SchedulePage() {
   // "Continue to Review" (see goToReview). `shortfallDp` holds the offer when a schedule search could not fill the whole course.
   const [shortfallDp, setShortfallDp] = useState(null);
   const activeDpOffer = shortageOnly ? form.dpOffer : direct ? shortfallDp : null;
-  const shortageDeposit = licenceFirst ? form.dpOffer?.noLicenceAmount : form.dpOffer?.amount;
+  const shortageDeposit = licenceFirst ? null : form.dpOffer?.amount;
 
 
   const femalePreferenceAvailable =

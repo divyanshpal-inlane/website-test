@@ -12,6 +12,7 @@
 // pre-Phase-2 behaviour, including its public cache header.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { loadWebsiteCataloguePricing, websiteCoursePrice, websiteAddonPrice } from "../_shared/websiteCataloguePricing.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
@@ -82,7 +83,7 @@ serve(async (req) => {
       .maybeSingle();
     const experiment = readPricingExperimentConfig(experimentRow?.value);
 
-    const [areas, courses, addons, courseAddons] = await Promise.all([
+    const [areas, courses, addons, courseAddons, websitePricing] = await Promise.all([
       client
         .from("Serviceable_Areas")
         .select("id, name")
@@ -99,6 +100,7 @@ serve(async (req) => {
         .eq("active", true)
         .order("sort_order"),
       client.from("course_addons").select("course_id, addon_id, included"),
+      loadWebsiteCataloguePricing(client),
     ]);
 
     const courseRows = (courses.data || []).map((c) => ({
@@ -109,14 +111,14 @@ serve(async (req) => {
       isRecommended: Boolean(c.is_recommended),
       duration: Number(c.duration) || 0,
       totalLessons: Number(c.total_lessons) || 0,
-      price: Number(c.price) || 0,
+      price: websiteCoursePrice(websitePricing, c) || 0,
     }));
     const addonRows = (addons.data || []).map((a) => ({
       id: a.id,
       code: a.code,
       name: a.name,
       description: a.description,
-      price: Number(a.price) || 0,
+      price: websiteAddonPrice(websitePricing, a) || 0,
     }));
 
     // Phase 2: decide per session, server-side, before any price leaves here.

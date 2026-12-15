@@ -4,7 +4,7 @@ import { CalendarClock, Loader2, X } from "lucide-react";
 import MiniCalendar from "./MiniCalendar";
 import { DP_EARLIEST_START_DAYS, earliestStartISO } from "../../config/journey";
 import { DAYS_SHORT, TIME_SLOTS, TIME_SLOT_SHORT_LABELS, slotKey } from "../../utils/priorityHoldPreferences";
-import { checkLocationServiceability, formatINR, isLeadRequired, saveDpPreferences } from "../../services/bookingApi";
+import { checkLocationServiceability, formatINR, getDpConfig, isLeadRequired, saveDpPreferences } from "../../services/bookingApi";
 import { useBooking } from "../../context/BookingContext";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
 import {
@@ -33,6 +33,7 @@ export default function DpDialog({ offer, courseId, courseName, locality, hasDl,
   const navigate = useNavigate();
 
   const [step, setStep] = useState("intro");
+  const [licenceDeposit, setLicenceDeposit] = useState(null);
   const [prefs, setPrefs] = useState(emptyDpPreferences);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -43,14 +44,20 @@ export default function DpDialog({ offer, courseId, courseName, locality, hasDl,
   };
 
   const shortageId = offer?.shortageId;
-  const deposit = licenceFirst ? offer?.noLicenceAmount : offer?.amount;
+  const deposit = licenceFirst ? licenceDeposit : offer?.amount;
+  useEffect(() => {
+    if (!shortageId || !licenceFirst) return;
+    let active = true;
+    getDpConfig().then((config) => { if (active) setLicenceDeposit(config?.noLicenceAmount ?? null); });
+    return () => { active = false; setLicenceDeposit(null); };
+  }, [shortageId, licenceFirst]);
   useEffect(() => {
     if (!shortageId) return;
     setStep("intro");
     setPrefs(emptyDpPreferences());
     setError("");
     setBusyBoth(false);
-    void trackFunnelEvent("priority_hold_offer_viewed", { reason: offer.reason, ...(deposit == null ? {} : { amount: deposit }) }, { target: `${shortageId}` });
+    void trackFunnelEvent("priority_hold_offer_viewed", { reason: offer.reason, ...(licenceFirst || deposit == null ? {} : { amount: deposit }) }, { target: `${shortageId}` });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shortageId]);
 

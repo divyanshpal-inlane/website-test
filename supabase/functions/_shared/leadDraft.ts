@@ -233,6 +233,7 @@ export interface ShortageRow {
   course_name?: string | null;
   dp_amount?: number | string | null;
   course_price?: number | string | null;
+  quoted_total?: number | string | null;
   payment_id?: string | null;
   created_at?: string;
 }
@@ -459,7 +460,7 @@ export function buildDraft(src: DraftSources): Draft {
   }
 
   const amount = paidBooking ? (paidBooking.installment_mode === "first_half" ? num(paidBooking.installment1_amount) : num(paidBooking.total_amount)) : paidDp ? num(paidDp.dp_amount) : null;
-  const total = paidBooking ? num(paidBooking.total_amount) : null;
+  const total = paidBooking ? num(paidBooking.total_amount) : num(paidDp?.quoted_total);
   const mode: Draft["payment"]["mode"] = paidBooking ? (paidBooking.installment_mode === "first_half" ? "first_half" : "full") : null;
 
   const prefs = booking?.learner_preferences ?? null;
