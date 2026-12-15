@@ -1,3 +1,4 @@
+import { assertVerifiedFunnelContact, contactOtpEnabled } from "../_shared/funnelContactOtp.ts";
 import { hasCallbackLock, CALLBACK_REQUESTED_MESSAGE } from "../_shared/callbackLock.ts";
 import { resolveSessionLead } from "../_shared/slotHolds.ts";
 import { errorResponse } from "../_shared/errors.ts";
@@ -108,13 +109,25 @@ serve(async (req: Request) => {
     if (!durableIp.allowed) return TOO_MANY();
   }
 
+  let verifyPhone = false;
+  try {
+    const { data: setting, error } = await client.from("app_settings").select("value").eq("key", "booking_flow").maybeSingle();
+    if (error) throw error;
+    verifyPhone = contactOtpEnabled(setting?.value, req.headers.get("origin"), Deno.env.get("FUNNEL_CONTACT_OTP_PILOT_ORIGINS"));
+    if (verifyPhone) {
+      await assertVerifiedFunnelContact(client, key => Deno.env.get(key), body.client_session_id, "phone", body.phone);
+    }
+  } catch (error) {
+    return errorResponse(error);
+  }
+
   const outcome = await capturePriceLead(client as never, {
     entry: true,
     config: readPricingExperimentConfig(null),
     secret: null,
     clientSessionId: body.client_session_id,
     name: body.name,
-    email: body.email,
+    email: verifyPhone ? undefined : body.email,
     phone: body.phone,
     courseId: body.course_id,
     courseCode: body.course_code,

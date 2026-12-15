@@ -77,13 +77,14 @@ export function getBookingConfig() {
  * The visitor's name and phone, given as they enter the funnel. Creates or matches the lead; sends nothing to any CRM
  * (a visitor who does not pay is sent later by the server).
  */
-export async function captureFunnelEntry({ name, phone, pickup }, { rotateOnConflict = false } = {}) {
+export async function captureFunnelEntry({ name, phone, email, pickup }, { rotateOnConflict = false } = {}) {
   const call = () =>
     invoke(
       "funnel-entry-capture",
       withSession({
         name,
         phone,
+        ...(email ? { email } : {}),
         ...(pickup?.locationName && Number.isFinite(pickup.latitude) && Number.isFinite(pickup.longitude)
           ? { location_label: pickup.locationName, latitude: pickup.latitude, longitude: pickup.longitude, selected_at_ms: Date.now() } : {}),
         page_path: typeof window !== "undefined" ? window.location.pathname : "/",
@@ -101,6 +102,14 @@ export async function captureFunnelEntry({ name, phone, pickup }, { rotateOnConf
     }
     throw error;
   }
+}
+
+export function requestFunnelContactCode(channel, destination) {
+  return invoke("funnel-contact-otp", withSession({ action: "send", channel, destination }));
+}
+
+export function verifyFunnelContactCode(channel, destination, challengeId, code) {
+  return invoke("funnel-contact-otp", withSession({ action: "verify", channel, destination, challengeId, code }));
 }
 
 /**

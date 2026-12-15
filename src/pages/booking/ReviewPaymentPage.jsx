@@ -36,7 +36,8 @@ import SelectionsSummary from "../../components/booking/SelectionsSummary";
 import { trackBack } from "../../utils/journeyEvents";
 import { displayLocation } from "../../utils/locationLabel";
 import HoldTimer from "../../components/booking/HoldTimer";
-import { trackFunnelEvent } from "../../utils/funnelTracking";
+import { getFunnelSessionId, trackFunnelEvent } from "../../utils/funnelTracking";
+import { checkoutEmailVerified } from "../../utils/entryValidation";
 import { bookingPaymentAmounts, bookingPriceQuote, paymentAmounts, paymentAmountsChanged, toPaise } from "../../utils/reviewPricing";
 
 const PHONE_RE = /^\d{10}$/;
@@ -184,6 +185,8 @@ export default function ReviewPaymentPage() {
   const isDirect = direct;
   const booking = bookingResult?.booking || null;
   const heldSlots = booking?.heldSlots || null;
+  const emailOtpRequired = getBookingRules(config).contactOtpEnabled === true && !booking;
+  const emailOtpVerified = checkoutEmailVerified(form, getFunnelSessionId());
 
   // Compute effective installment mode early so it can be used in handlers
   const modes = journeyState.rtoOnly ? ["full"] : getBookingRules(config).installmentModes || [];
@@ -206,6 +209,7 @@ export default function ReviewPaymentPage() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       return "Please enter a valid email address";
     }
+    if (emailOtpRequired && !emailOtpVerified) return "Verify your email before paying.";
     if (!(form.customer.address || "").trim()) {
       return "Please enter your pickup address";
     }
@@ -262,6 +266,15 @@ export default function ReviewPaymentPage() {
   };
 
   const redirectOnConflict = (e) => {
+    if (e?.code === "email_otp_required") {
+      setForm({ checkoutEmailVerification: null });
+      return false;
+    }
+    if (e?.code === "phone_otp_required" || e?.code === "contact_otp_required") {
+      setForm({ contactVerifiedSession: null });
+      navigate("/book", { replace: true, state: { notice: e.message } });
+      return true;
+    }
     if (isSlotConflict(e)) {
       resetKey();
       navigate("/book", { replace: true, state: { notice: e.message } });
@@ -576,6 +589,9 @@ export default function ReviewPaymentPage() {
     });
   };
 
+  if (getBookingRules(config).contactOtpEnabled && !booking && form.contactVerifiedSession !== getFunnelSessionId()) {
+    return <Navigate to="/book" replace />;
+  }
   if (form.licences?.["4W"]?.status === "none" && !bookingResult?.booking && (!journeyState.licenceFirst || !noLicenceReady(form))) {
     return <Navigate to="/book" replace />;
   }
@@ -644,12 +660,13 @@ export default function ReviewPaymentPage() {
               customer={form.customer}
               onChange={setCustomer}
               locationName={displayLocation(form)}
+              requireEmailVerification={emailOtpRequired}
             />
           }
           summary={summaryNode}
           totalAmount={totalAmount}
           amounts={reviewAmounts}
-          disabled={!priceReady}
+          disabled={!priceReady || (emailOtpRequired && !emailOtpVerified)}
           installmentMode={effectiveInstallmentMode}
           modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
           installmentLocked={Boolean(booking)}
@@ -676,7 +693,7 @@ export default function ReviewPaymentPage() {
           summary={summaryNode}
           totalAmount={totalAmount}
           amounts={reviewAmounts}
-          disabled={!priceReady}
+          disabled={!priceReady || (emailOtpRequired && !emailOtpVerified)}
           installmentMode={effectiveInstallmentMode}
           modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
           installmentLocked={Boolean(booking)}
@@ -693,12 +710,13 @@ export default function ReviewPaymentPage() {
               customer={form.customer}
               onChange={setCustomer}
               locationName={displayLocation(form)}
+              requireEmailVerification={emailOtpRequired}
             />
           }
           summary={summaryNode}
           totalAmount={totalAmount}
           amounts={reviewAmounts}
-          disabled={!priceReady}
+          disabled={!priceReady || (emailOtpRequired && !emailOtpVerified)}
           installmentMode={effectiveInstallmentMode}
           modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
           installmentLocked={Boolean(booking)}

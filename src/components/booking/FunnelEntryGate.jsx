@@ -1,7 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Loader2, UserRound, X } from "lucide-react";
+import { CheckCircle2, Loader2, UserRound, X } from "lucide-react";
 import { BookingApiError, captureFunnelEntry } from "../../services/bookingApi";
 import LegalConsent from "./LegalConsent";
+import FunnelOtpStep from "./FunnelOtpStep";
+
+import { resetFunnelSession } from "../../utils/funnelTracking";
 
 import { cleanPhone, phoneError, validateEntry } from "../../utils/entryValidation";
 
@@ -24,11 +27,13 @@ function messageFor(error) {
  *
  * UI-only restyle: same state, validation and submit behaviour.
  */
-export default function FunnelEntryGate({open, pickup, onCaptured, onClose }) {
+export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, verifyContacts = false, initialValues }) {
   const titleId = useId();
   const nameRef = useRef(null);
   const inFlight = useRef(false);
-  const [values, setValues] = useState({ name: "", phone: "" });
+  const [values, setValues] = useState(() => ({ name: initialValues?.name ?? "", phone: initialValues?.phone ?? "" }));
+  const [step, setStep] = useState("details");
+  const edit = () => { setStep("details"); setSubmitError(""); };
   const [errors, setErrors] = useState({});
   const [agreed, setAgreed] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -50,21 +55,30 @@ export default function FunnelEntryGate({open, pickup, onCaptured, onClose }) {
   const submit = async (e) => {
     e.preventDefault();
     if (inFlight.current) return;
+    if (step === "phone") return;
     const found = validateEntry(values);
     // The visitor agrees to the Terms and Privacy Policy before their details are taken.
     if (!agreed) found.consent = "Please tick the box to continue";
     setErrors(found);
     setSubmitError("");
     if (Object.values(found).some(Boolean)) return;
+    if (verifyContacts && step === "details") { setStep("phone"); return; }
     inFlight.current = true;
     setSubmitting(true);
     try {
       const name = values.name.trim().replace(/\s+/g, " ");
       const phone = cleanPhone(values.phone);
-      await captureFunnelEntry({ name, phone, pickup }, { rotateOnConflict: true });
-      onCaptured({ name, phone });
+      await captureFunnelEntry({ name, phone, pickup }, { rotateOnConflict: !verifyContacts });
+      await onCaptured({ name, phone });
     } catch (error) {
-      setSubmitError(messageFor(error));
+      if (verifyContacts && error?.code === "session_identity_conflict") {
+        resetFunnelSession();
+        setStep("details");
+        setSubmitError("Please verify your details again to start a new booking session.");
+      } else {
+        if (error?.code === "phone_otp_required") setStep("details");
+        setSubmitError(messageFor(error));
+      }
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -81,8 +95,16 @@ export default function FunnelEntryGate({open, pickup, onCaptured, onClose }) {
         aria-modal="true"
         aria-labelledby={titleId}
         onSubmit={submit}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !submitting) onClose?.();
+          if (event.key !== "Tab") return;
+          const controls = [...event.currentTarget.querySelectorAll("button:not(:disabled), input:not(:disabled), a[href]")];
+          if (!controls.length) return;
+          if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
+          else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
+        }}
         noValidate
-        className="relative w-full rounded-t-[28px] border-[1.5px] border-lane-ink bg-white p-6 shadow-xl sm:max-w-md sm:rounded-[28px]"
+        className="relative max-h-[92dvh] w-full overflow-y-auto rounded-t-[28px] border-[1.5px] border-lane-ink bg-white p-6 shadow-xl sm:max-w-md sm:rounded-[28px]"
       >
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-lane-hairline" aria-hidden="true" />
         {onClose ? (
@@ -104,10 +126,12 @@ export default function FunnelEntryGate({open, pickup, onCaptured, onClose }) {
           </span>
           <div className="min-w-0">
             <p className="lane-eyebrow">Book driving lessons</p>
-            <h2 id={titleId} className="lane-h2 mt-1">Let's get you on the road</h2>
+            <h2 id={titleId} className="lane-h2 mt-1">{step === "details" ? "Let's get you on the road" : step === "ready" ? "You’re verified" : "Verify your details"}</h2>
           </div>
         </div>
-        <p className="lane-meta mt-3">Just your name and number. We'll only use them for your booking.</p>
+        {verifyContacts && <p className="lane-meta mt-3">{step === "details" ? "Step 1 of 2 · Contact details" : "Step 2 of 2 · WhatsApp verification"}</p>}
+        {step === "details" && <>
+        <p className="lane-meta mt-3">{verifyContacts ? "We’ll send a WhatsApp code to verify your number. You can add your email at checkout." : "Just your name and number. We'll only use them for your booking."}</p>
 
         <label htmlFor={`${titleId}-name`} className="mt-5 block text-[13px] font-bold text-lane-ink">Full name</label>
         <input
@@ -150,16 +174,21 @@ export default function FunnelEntryGate({open, pickup, onCaptured, onClose }) {
           }}
         />
 
+        </>}
+        {step === "phone" && <FunnelOtpStep id={titleId} channel="phone"
+          destination={cleanPhone(values.phone)}
+          onEdit={edit} onVerified={() => setStep("ready")} />}
+        {step === "ready" && <p className="mt-5 flex items-center gap-2 text-sm font-semibold text-lane-ink" role="status"><CheckCircle2 className="h-4 w-4 text-lane-green" aria-hidden="true" /> Mobile number verified</p>}
         {submitError ? <p role="alert" className="lane-note-error mt-4">{submitError}</p> : null}
 
-        <button
+        {(step === "details" || step === "ready") && <button
           type="submit"
           disabled={submitting}
           className="lane-btn-primary lane-btn-lg lane-btn-block mt-6"
         >
           {submitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-          {submitting ? "Saving..." : "Continue"}
-        </button>
+          {submitting ? "Saving…" : verifyContacts && step === "details" ? "Continue to verification" : "Continue"}
+        </button>}
       </form>
     </div>
   );

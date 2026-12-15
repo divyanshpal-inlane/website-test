@@ -480,6 +480,9 @@ verify_jwt = false
 [functions.funnel-entry-capture]
 verify_jwt = false
 
+[functions.funnel-contact-otp]
+verify_jwt = false
+
 [functions.funnel-abandoned-leads]
 verify_jwt = false
 

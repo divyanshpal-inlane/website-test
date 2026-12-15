@@ -65,6 +65,12 @@ export default function CallbackRequestButton({ origin, reason = "no_preferred_s
       setForm({ entrySession: getFunnelSessionId() });
       navigate("/book/callback-thanks", { replace: true, state: { reason: origin === "expert" ? "expert" : reason, name, phone } });
     } catch (error) {
+      if (error?.code === "phone_otp_required" || error?.code === "contact_otp_required") {
+        setOpen(false);
+        setForm({ contactVerifiedSession: null });
+        navigate("/book");
+        return;
+      }
       setErrors({ request: error?.message || "We couldn't request a callback. Please try again." });
     } finally {
       inFlight.current = false;

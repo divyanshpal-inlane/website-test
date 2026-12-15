@@ -5,7 +5,15 @@ import { trackFunnelEvent } from "../../utils/funnelTracking";
 // UI-only restyle: same effects, values and onChange handlers.
 import { isPlaceName } from "../../utils/locationLabel";
 
-export default function CustomerDetails({ areaName, customer, onChange, locationName }) {
+import { useBooking } from "../../context/BookingContext";
+import { getFunnelSessionId } from "../../utils/funnelTracking";
+import { checkoutEmailVerified } from "../../utils/entryValidation";
+import CheckoutEmailField from "./CheckoutEmailField";
+
+export default function CustomerDetails({ areaName, customer, onChange, locationName, requireEmailVerification = false }) {
+  const { form, setForm } = useBooking();
+  const session = getFunnelSessionId();
+  const phoneVerified = form.contactVerifiedSession === session;
   // The customer-details form has been reached. Once per session per form: the
   // deterministic client_event_id absorbs a re-render, a back-navigation or a
   // StrictMode double-invoke.
@@ -66,6 +74,7 @@ export default function CustomerDetails({ areaName, customer, onChange, location
             type="tel"
             inputMode="numeric"
             autoComplete="tel"
+            readOnly={phoneVerified}
             value={customer.phone}
             onChange={(e) => onChange({ phone: e.target.value })}
             className={`lane-input mt-1 ${phoneInvalid ? "lane-input-error" : ""}`}
@@ -76,18 +85,18 @@ export default function CustomerDetails({ areaName, customer, onChange, location
           ) : null}
         </label>
 
-        <label className="block">
-          <span className="block text-[13px] font-bold text-lane-ink">Email</span>
-          <input
-            type="email"
-            autoComplete="email"
-            value={customer.email}
-            onChange={(e) => onChange({ email: e.target.value })}
-            className="lane-input mt-1"
-          />
-        </label>
+        <div className="sm:col-span-2">
+          <CheckoutEmailField value={customer.email} requireVerification={requireEmailVerification}
+            verified={checkoutEmailVerified(form, session)}
+            onChange={(email) => {
+              onChange({ email });
+              if (form.checkoutEmailVerification) setForm({ checkoutEmailVerification: null });
+            }}
+            onVerified={(email) => setForm({ checkoutEmailVerification: { session, email } })} />
+        </div>
       </div>
 
+      {phoneVerified && <p className="lane-meta mt-2">Your mobile number is verified.</p>}
       <label className="mt-4 block">
         <span className="block text-[13px] font-bold text-lane-ink">Pickup address</span>
         <textarea

@@ -64,6 +64,7 @@ import {
 } from "../_shared/webRecords.ts";
 import { captureLead } from "../_shared/funnelEvents.ts";
 import { licenceTypeFromQualification } from "../_shared/licenceFlow.ts";
+import { assertVerifiedFunnelContacts, contactOtpEnabled } from "../_shared/funnelContactOtp.ts";
 import { assertNoCallbackLock, hasCallbackLock, CALLBACK_REQUESTED_MESSAGE } from "../_shared/callbackLock.ts";
 import { assertLeadHasNoFunnelPurchase, assertNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
 import { normalizeTwoWheelerAnswer } from "../_shared/twoWheelerAnswer.ts";
@@ -527,6 +528,9 @@ serve(async (req) => {
     }
 
     const email = typeof customer.email === "string" ? customer.email.trim() : "";
+    if (contactOtpEnabled(settingRow?.value, req.headers.get("origin"), Deno.env.get("FUNNEL_CONTACT_OTP_PILOT_ORIGINS"))) {
+      await assertVerifiedFunnelContacts(client, key => Deno.env.get(key), body.client_session_id, phone, email);
+    }
     if (!email) {
       throw new BookingError(
         422,

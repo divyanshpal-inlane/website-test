@@ -16,7 +16,9 @@ export default function BookingFlowPage() {
   const { config, loading: configLoading, error: configError, refetch } = useBookingConfig();
   const { form, setForm, setCustomer } = useBooking();
   // Every visitor gives their name and phone as they enter the funnel (no prices are hidden any more).
-  const needsEntry = form.entrySession !== getFunnelSessionId();
+  const verifyContacts = config?.rules?.contactOtpEnabled === true;
+  const sessionId = getFunnelSessionId();
+  const needsEntry = form.entrySession !== sessionId || (verifyContacts && form.contactVerifiedSession !== sessionId);
   const navigate = useNavigate();
   const location = useLocation();
   const notice = location.state?.notice;
@@ -149,7 +151,9 @@ export default function BookingFlowPage() {
 
         <FunnelEntryGate
           pickup={form}
-          open={needsEntry}
+          open={!configLoading && Boolean(config) && needsEntry}
+          verifyContacts={verifyContacts}
+          initialValues={form.customer}
           onClose={() => navigate("/", { state: { keepLocation: true } })}
           onCaptured={(customer) => {
             setCustomer(customer);
@@ -157,6 +161,7 @@ export default function BookingFlowPage() {
             // pin and let BookingLocationSelector check it for the new session.
             setForm({
               entrySession: getFunnelSessionId(),
+              contactVerifiedSession: verifyContacts ? getFunnelSessionId() : null,
               ...(form.dpOffer ? { dpOffer: null, dpShortageId: null, inActivationZone: false } : {}),
             });
           }}

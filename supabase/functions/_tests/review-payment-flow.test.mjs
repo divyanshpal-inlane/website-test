@@ -18,14 +18,14 @@ const mocks = {
   useRtoQuote: `export const useRtoQuote=()=>({quote:globalThis.reviewWorld.quote,loading:globalThis.reviewWorld.quoteLoading,error:null});`,
   bookingApi: `export const checkFunnelPurchase=async()=>{},extendBookingHold=async()=>({}),getBookingHoldStatus=async()=>({}),confirmBooking=async()=>({success:true}),verifyRazorpayPayment=async()=>{},approveBookingPayment=async()=>{globalThis.reviewWorld.approvals++;return {};},sendBookingOnboardingEmail=async()=>{},getSoftHoldStatus=async()=>{},isSlotConflict=()=>false,isHoldExpired=()=>false,isHoldInvalid=()=>false;
     export const createRazorpayOrder=async()=>{globalThis.reviewWorld.orders++;return globalThis.reviewWorld.order;};`,
-  bookingRules: `export const getBookingRules=()=>({installmentModes:['full','first_half'],paymentMode:globalThis.reviewWorld.mode,paymentModuleEnabled:globalThis.reviewWorld.mode!=='test'});`,
+  bookingRules: `export const getBookingRules=()=>({installmentModes:['full','first_half'],paymentMode:globalThis.reviewWorld.mode,contactOtpEnabled:globalThis.reviewWorld.contactOtpEnabled,paymentModuleEnabled:globalThis.reviewWorld.mode!=='test'});`,
   bookingSteps: `export const bookingStep2Label=()=>'';`,
   serviceSelection: `export const includesClasses=()=>true,buildQualification=()=>({}),needsLicenceFirst=()=>Boolean(globalThis.reviewWorld.licenceFirst),usesSlots=()=>globalThis.reviewWorld.direct;`,
   licenceJourney: `export const noLicenceReady=()=>Boolean(globalThis.reviewWorld.licenceFirst),twoWheelerAnswerFor=()=>null;`,
   learnerPreferences: `export const toLearnerPayload=x=>x;`,
   journeyEvents: `export const trackBack=()=>{};`,
   locationLabel: `export const displayLocation=()=> 'Pickup';`,
-  funnelTracking: `export const trackFunnelEvent=()=>{};`,
+  funnelTracking: `export const trackFunnelEvent=()=>{}; export const getFunnelSessionId=()=>"session";`,
 };
 const bundle = await build({
   entryPoints: [fileURLToPath(new URL("../../../src/pages/booking/ReviewPaymentPage.jsx", import.meta.url))],
@@ -65,6 +65,19 @@ beforeEach(() => {
     mode: "gateway_test", direct: false, creates: 0, orders: 0, approvals: 0,
     messages: [], checkouts: [], navigation: [],
   };
+});
+
+test("the verified phone reaches review; only a verified checkout email allows booking", async () => {
+  const w = globalThis.reviewWorld;
+  w.contactOtpEnabled = true;
+  w.form.contactVerifiedSession = "session";
+  assert.equal(section(Page()).disabled, true);
+  await section(Page()).onPay();
+  assert.equal(w.creates, 0);
+  w.form.checkoutEmailVerification = { session: "session", email: w.form.customer.email };
+  assert.equal(section(Page()).disabled, false);
+  w.form.customer.email = "changed@example.com";
+  assert.equal(section(Page()).disabled, true);
 });
 
 test("a changed price pauses checkout, then a second click charges the saved amount", async () => {

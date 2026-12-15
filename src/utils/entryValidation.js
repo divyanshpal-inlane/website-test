@@ -19,6 +19,14 @@ export function phoneError(input) {
   return "Enter a valid 10-digit mobile number";
 }
 
+export const normalizeCheckoutEmail = (value) => String(value ?? "").trim().toLowerCase();
+
+export function checkoutEmailVerified(form, session) {
+  const email = normalizeCheckoutEmail(form?.customer?.email);
+  return Boolean(email && form?.checkoutEmailVerification?.session === session &&
+    form.checkoutEmailVerification.email === email);
+}
+
 export function validateEntry({ name, phone }) {
   const errors = {};
   const n = String(name || "").trim().replace(/\s+/g, " ");

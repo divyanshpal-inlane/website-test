@@ -14,6 +14,7 @@ export function getBookingRules(config) {
   const r = (config && typeof config === "object" && config.rules) || {};
 
   const rules = {};
+  if (r.contactOtpEnabled === true) rules.contactOtpEnabled = true;
   if (isPosInt(r.holdMinutes)) rules.holdMinutes = r.holdMinutes;
   if (isPosInt(r.bookingDaysAhead)) rules.bookingDaysAhead = r.bookingDaysAhead;
   if (isNonNegInt(r.slotGridMinutes)) rules.slotGridMinutes = r.slotGridMinutes;

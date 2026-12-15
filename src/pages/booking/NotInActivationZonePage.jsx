@@ -5,6 +5,7 @@ import { CheckCircle2, Loader2, MapPinOff } from "lucide-react";
 import { useBooking } from "../../context/BookingContext";
 import { useBookingConfig } from "../../hooks/useBookingConfig";
 import { BookingApiError, captureFunnelEntry, formatINR } from "../../services/bookingApi";
+import FunnelEntryGate from "../../components/booking/FunnelEntryGate";
 import { displayLocation } from "../../utils/locationLabel";
 import { cityAndArea } from "../../utils/placeParts";
 import { cleanPhone, validateEntry } from "../../utils/entryValidation";
@@ -28,6 +29,7 @@ export default function NotInActivationZonePage() {
   const [errors, setErrors] = useState({});
   const [state, setState] = useState("idle"); // idle | sending | done
   const [submitError, setSubmitError] = useState("");
+  const [showVerification, setShowVerification] = useState(false);
 
   // Nobody gets here without a location that was checked.
   useEffect(() => {
@@ -52,6 +54,11 @@ export default function NotInActivationZonePage() {
     try {
       const name = values.name.trim().replace(/\s+/g, " ");
       const phone = cleanPhone(values.phone);
+      if (config?.rules?.contactOtpEnabled && (form.contactVerifiedSession !== getFunnelSessionId() || cleanPhone(form.customer?.phone ?? "") !== phone)) {
+        setShowVerification(true);
+        setState("idle");
+        return;
+      }
       // No sign-up yet when they came straight from the home page: this is their sign-up (one lead per number).
       if (form.entrySession !== getFunnelSessionId()) {
         await captureFunnelEntry({ name, phone }, { rotateOnConflict: true });
@@ -69,6 +76,15 @@ export default function NotInActivationZonePage() {
   const field = "lane-input mt-1";
   return (
     <div className="lane-shell min-h-[70vh] pb-8" data-testid="not-in-zone">
+      {showVerification && <FunnelEntryGate open verifyContacts initialValues={values}
+        onClose={() => setShowVerification(false)}
+        onCaptured={(customer) => {
+          setCustomer(customer);
+          setForm({ entrySession: getFunnelSessionId(), contactVerifiedSession: getFunnelSessionId() });
+          void trackFunnelEvent("waitlist_joined", { city: city || null, area: area || null }, { target: `${city || place}` });
+          setShowVerification(false);
+          setState("done");
+        }} />}
       <Helmet>
         <title>Lane is coming to your city</title>
         <meta name="description" content="Lane driving lessons are coming to your area. Get notified the day we launch." />

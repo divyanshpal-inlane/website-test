@@ -16,6 +16,7 @@ import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { bookingCheckoutMode, readBookingFlowConfig } from "../_shared/config.ts";
+import { contactOtpEnabled } from "../_shared/funnelContactOtp.ts";
 import {
   PRICING_EXPERIMENT_SETTING_KEY,
   buildPriceGatedCatalogue,
@@ -53,7 +54,9 @@ serve(async (req) => {
       .maybeSingle();
 
     const config = readBookingFlowConfig(settingRow?.value);
+    const otpPilotOrigins = Deno.env.get("FUNNEL_CONTACT_OTP_PILOT_ORIGINS");
     const rules = {
+      contactOtpEnabled: contactOtpEnabled(settingRow?.value, req.headers.get("origin"), otpPilotOrigins),
       holdMinutes: config.hold_minutes,
       bookingDaysAhead: config.booking_days_ahead,
       slotGridMinutes: config.gridMinutes,
@@ -150,7 +153,7 @@ serve(async (req) => {
         included: Boolean(row.included),
       })),
       pricing: catalogue.pricing,
-    }, 200, catalogueCachePolicy(gateApplies));
+    }, 200, catalogueCachePolicy(gateApplies || Boolean(otpPilotOrigins)));
   } catch (error) {
     return errorResponse(error);
   }

@@ -96,7 +96,8 @@ export default function SchedulePage() {
   const rules = getBookingRules(config);
 
   // Sign-up comes first: without the entry details (name + phone) there is no zone check, so back to page 1.
-  const signedUp = form.entrySession === getFunnelSessionId();
+  const signedUp = form.entrySession === getFunnelSessionId() &&
+    (!rules.contactOtpEnabled || form.contactVerifiedSession === getFunnelSessionId());
   useEffect(() => {
     if (!configLoading && config && (!hasInputs || !signedUp)) {
       navigate("/book", { replace: true });
@@ -237,6 +238,12 @@ export default function SchedulePage() {
   // Safety net: the entry gate on page 1 normally captures the lead. If the server still has no lead for this
   // session, capture it now (name + phone), then place the hold again.
   const handleHoldLeadSubmit = async (values) => {
+    if (rules.contactOtpEnabled) {
+      setHoldSheetOpen(false);
+      setForm({ contactVerifiedSession: null });
+      navigate("/book", { replace: true });
+      return;
+    }
     await captureFunnelEntry({ name: values.name, phone: values.phone });
     setCustomer({ name: values.name, phone: values.phone });
     setHoldSheetOpen(false);
@@ -386,7 +393,7 @@ export default function SchedulePage() {
         if (known.name && known.phone && !silentRecapture.current) {
           silentRecapture.current = true;
           try {
-            await captureFunnelEntry({ name: known.name, phone: known.phone });
+            await captureFunnelEntry({ name: known.name, phone: known.phone, email: known.email });
             setPlanLoading(false);
             await buildSchedule();
             return;
