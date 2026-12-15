@@ -1,6 +1,6 @@
 import { LL_SELF_ARRANGE_ENABLED, visibleInstructorName } from "../config/journey.js";
 import { formatLongDate } from "./formatDate.js";
-import { displayLocation, isPlaceName } from "./locationLabel.js";
+import { displayLocation } from "./locationLabel.js";
 import { DAYS_OF_WEEK, TIME_SLOT_LABELS } from "./priorityHoldPreferences.js";
 
 const LICENCE_4W = { dl: "Car driving licence", ll: "Car learner's licence", none: "Not yet" };
@@ -29,7 +29,7 @@ export function selectionRows(form, { rtoNames = [] } = {}) {
     if (two.has === false) add("licence2w", "Two-wheeler licence", "No");
     if (two.has === true) add("licence2w", "Two-wheeler licence", two.sameState === true ? "Yes, issued in Karnataka" : "Yes");
   }
-  add("location", "Pickup", isPlaceName(form?.areaName) ? form.areaName : displayLocation(form));
+  add("location", "Pickup", displayLocation(form));
 
   const prefs = form?.learnerPrefs;
   if (prefs?.startDate) add("start", "Starts", formatLongDate(prefs.startDate));

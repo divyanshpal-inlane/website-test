@@ -76,7 +76,7 @@ export default function BookingLocationSelector({
   }, []);
 
   const checkAndUpdate = useCallback(async (latitude, longitude, rawName, inputSource = "unknown") => {
-    // Always text: a coordinates label becomes the clicked place's name, or nothing (the area name fills in below).
+    // Never fill a missing pickup with the instructor coverage label.
     const version = ++selection.current;
     const locationName = readableLocation(rawName);
     onChangeRef.current({ serviceable: false, inActivationZone: false, dpOffer: null, dpShortageId: null,
@@ -117,7 +117,7 @@ export default function BookingLocationSelector({
           placeName: placeNameRef.current || null,
           latitude,
           longitude,
-          locationName: locationName || textOnly(result.areaName) || textOnly(result.areaLabel) || null,
+          locationName: locationName || null,
           serviceable: true,
           inActivationZone: false,
           dpOffer: null,
@@ -382,14 +382,14 @@ export default function BookingLocationSelector({
       )}
 
       {/* Status messages */}
-      {form.serviceable && displayLocation(form) && (
+      {form.serviceable && (
         <div className="mt-3 flex items-start gap-3 rounded-[16px] border-[1.5px] border-lane-ink bg-lane-palelime p-4">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-lane-green text-white">
             <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <p className="text-[15px] font-bold text-lane-ink">Good news! Lane drives in {isPlaceName(form.areaName) ? form.areaName : displayLocation(form)}.</p>
-            <p className="lane-meta mt-0.5 break-words">Pickup: {displayLocation(form)}</p>
+            <p className="text-[15px] font-bold text-lane-ink">Good news! Lane can pick you up here.</p>
+            {displayLocation(form) && <p className="lane-meta mt-0.5 break-words">Pickup: {displayLocation(form)}</p>}
           </div>
         </div>
       )}
@@ -400,7 +400,7 @@ export default function BookingLocationSelector({
             <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <p className="text-[15px] font-bold text-lane-ink">Lane is starting in {isPlaceName(form.areaName) ? form.areaName : displayLocation(form)} soon.</p>
+            <p className="text-[15px] font-bold text-lane-ink">Lane is starting in {displayLocation(form) || "your area"} soon.</p>
             <p className="lane-meta mt-0.5 break-words">Instructors are joining now. Reserve your place today and be first in line.</p>
           </div>
         </div>

@@ -10,7 +10,7 @@ import { getFunnelSessionId } from "../../utils/funnelTracking";
 import { checkoutEmailVerified } from "../../utils/entryValidation";
 import CheckoutEmailField from "./CheckoutEmailField";
 
-export default function CustomerDetails({ areaName, customer, onChange, locationName, requireEmailVerification = false }) {
+export default function CustomerDetails({ customer, onChange, locationName, requireEmailVerification = false }) {
   const { form, setForm } = useBooking();
   const session = getFunnelSessionId();
   const phoneVerified = form.contactVerifiedSession === session;
@@ -51,8 +51,8 @@ export default function CustomerDetails({ areaName, customer, onChange, location
 
       <div className="mt-4 flex items-center gap-2 rounded-[14px] border border-lane-hairline bg-lane-inset px-4 py-3 text-[13px] text-lane-slate">
         <MapPin className="h-4 w-4 shrink-0 text-lane-warm" aria-hidden="true" />
-        <span>
-          <span className="font-bold text-lane-ink">Area:</span> {isPlaceName(areaName) ? areaName : (locationName && isPlaceName(locationName) ? locationName : "—")}
+        <span className="min-w-0 break-words" data-testid="customer-pickup-label">
+          <span className="font-bold text-lane-ink">Pickup location:</span> {isPlaceName(locationName) ? locationName : "—"}
         </span>
       </div>
 

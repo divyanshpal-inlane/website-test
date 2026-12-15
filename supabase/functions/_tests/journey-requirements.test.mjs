@@ -132,6 +132,20 @@ test("the summary shows exactly what was chosen", () => {
   assert.equal(rows.times, "6–9 AM, 6–9 PM");
   assert.equal(rows.instructor, "Mohammed Imran");
 });
+test("review shows the selected Indiranagar pickup, not the Hoodi instructor coverage label", () => {
+  const selected = "Indiranagar, Bengaluru, Karnataka, India";
+  const pickup = selectionRows({ ...FORM, areaName: "hoodi", locationName: selected }).find(row => row.key === "location");
+  assert.deepEqual(pickup, { key: "location", label: "Pickup", value: selected });
+  assert.equal(selectionRows({ areaName: "hoodi", locationName: "Current location (GPS)" }).some(row => row.key === "location"), false);
+  const locationSelector = read("src/components/booking/BookingLocationSelector.jsx");
+  assert.match(locationSelector, /locationName: locationName \|\| null,/);
+  assert.doesNotMatch(locationSelector, /locationName: locationName \|\| textOnly\(result\.area/);
+  const details = read("src/components/booking/CustomerDetails.jsx");
+  assert.match(details, /Pickup location:/);
+  assert.doesNotMatch(details, /\bareaName\b/, "customer details must not receive the coverage label");
+  assert.match(read("src/pages/booking/ReviewPaymentPage.jsx"), /locationName=\{displayLocation\(form\)\}/);
+});
+
 test("missing information is left out, never invented", () => {
   assert.deepEqual(selectionRows({}), []);
   assert.deepEqual(selectionRows({ service: "RTO_ONLY" }).map((r) => r.key), [], "the old \"You chose\" row is gone");

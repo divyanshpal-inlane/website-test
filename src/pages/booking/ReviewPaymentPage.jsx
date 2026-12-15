@@ -656,7 +656,6 @@ export default function ReviewPaymentPage() {
         <PaymentSection
           leading={
             <CustomerDetails
-              areaName={form.areaName}
               customer={form.customer}
               onChange={setCustomer}
               locationName={displayLocation(form)}
@@ -706,7 +705,6 @@ export default function ReviewPaymentPage() {
         <PaymentSection
           leading={
             <CustomerDetails
-              areaName={form.areaName}
               customer={form.customer}
               onChange={setCustomer}
               locationName={displayLocation(form)}

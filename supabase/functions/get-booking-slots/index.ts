@@ -772,7 +772,7 @@ serve(async (req) => {
             sessionId,
             userAgent: req.headers.get("user-agent"),
             location: {
-              label: (typeof body.locationName === "string" && body.locationName.trim().slice(0, 500)) || area?.name || null,
+              label: (typeof body.locationName === "string" && body.locationName.trim().slice(0, 500)) || null,
               areaId: area?.id ?? null,
               areaName: area?.name ?? null,
               latitude: location?.lat ?? null,
