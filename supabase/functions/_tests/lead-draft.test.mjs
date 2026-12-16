@@ -210,7 +210,7 @@ test("store: Cratio gets the current course and licence quote the customer saw, 
   const d = drafts(db)[0].draft;
   assert.deepEqual([d.selections.course.price, d.selections.quotedTotal], [7000, 11000], "the shared catalogue price (10000) must not win");
   const rec = funnelRestRecord(d, drafts(db)[0].end_reason);
-  assert.deepEqual([rec["Course Fee"], rec["Expected Revenue"], rec["Price Offered"]], [7000, 11000, 11000]);
+  assert.deepEqual([rec["Course Fee"], rec["Expected Revenue"], rec["Price Offered"]], [11000, 11000, 11000], "one combined price everywhere");
 });
 
 test("store: a legacy quote event with no breakdown keeps the previous fallback, never a wrong total", async () => {

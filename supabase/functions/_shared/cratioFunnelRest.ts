@@ -20,6 +20,7 @@ export const STAGE = {
   CLOSED_WON: "CLOSED WON",
   DP_CLASSES: "DP Paid - Classes",
   DP_LL_DL: "DP Paid - LL/DL",
+  HALF_PAID: "50% PAYMENT DONE", // any course booking paid in two installments, once the first 50% is paid
   CALL_BACK: "CALL BACK",
   AGREED_TO_PAY: "Agreed to pay",
   HOT_LEAD: "Hot Lead- Close to conversion",
@@ -33,6 +34,8 @@ const PAID_STAGES: string[] = [STAGE.CLOSED_WON, STAGE.DP_CLASSES, STAGE.DP_LL_D
 export function funnelStage(draft: Draft, reason: EndReason): string | undefined {
   // payment first (a confirmed payment is the highest priority and locks the stage)
   if (reason === "booking_paid" && draft.payment.status === "paid" && draft.payment.mode === "full") return STAGE.CLOSED_WON;
+  // the first 50% of a course booking (every licence case): not Closed Won until the balance is paid
+  if (reason === "booking_paid" && draft.payment.status === "paid" && draft.payment.mode === "first_half") return STAGE.HALF_PAID;
   if (reason === "dp_paid" && draft.payment.status === "dp_paid") {
     return draft.journey.licence4W === "none" ? STAGE.DP_LL_DL : STAGE.DP_CLASSES;
   }
@@ -41,8 +44,8 @@ export function funnelStage(draft: Draft, reason: EndReason): string | undefined
   if (reason === "callback_requested" && draft.callback.requested) return STAGE.CALL_BACK;
   if (reason === "expert_requested") return STAGE.CALL_BACK; // asked to talk to someone: they want a call
   // Everything else (left on a page, payment failed, no slot, declined the down payment, outside our area) has NO stage: Cratio's default
-  // (NEW) applies, and the note + Drop Off Stage say where and how the customer left. Only 4 stages are ever sent:
-  // Closed Won, DP Paid - Classes, DP Paid - LL/DL, CALL BACK.
+  // (NEW) applies, and the note + Drop Off Stage say where and how the customer left. Only these stages are ever sent:
+  // Closed Won, 50% PAYMENT DONE, DP Paid - Classes, DP Paid - LL/DL, CALL BACK.
 }
 
 /** "Customer Funnel Path": every recorded step in order, one line each (time | action | step | selected values). */
@@ -88,7 +91,8 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
     latitude: draft.journey.coords?.lat ?? null,
     longitude: draft.journey.coords?.lng ?? null,
     email: draft.email, location: draft.journey.location, course: draft.selections.course?.name,
-    courseFee: draft.selections.course?.price,
+    // One combined number in every price field (course + licence/RTO); itemised amounts stay in the notes.
+    courseFee: draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price,
     expectedRevenue: draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price,
     priceOffered: draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price,
     licence4W: draft.journey.licence4W === "dl" ? "yes" : draft.journey.licence4W ? "no" : null,
@@ -96,7 +100,7 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
       Boolean(draft.selections.course) || ["ll", "dl"].includes(draft.journey.licence4W ?? ""), draft.journey.licence4W === "none"),
     licenceService: draft.selections.licenceService, serviceable: String(draft.journey.serviceable ?? ""),
     status2W: draft.journey.twoWheeler.has == null ? null : draft.journey.twoWheeler.has ? "yes" : "no",
-    paidAmount: draft.payment.amount, paymentType: draft.payment.status === "dp_paid" ? "DP" : draft.payment.mode,
+    paidAmount: draft.payment.amount,
     paymentStatus: draft.payment.status, bookingId: draft.payment.bookingId, callbackTime: draft.callback.preferredTime,
     paymentId: String(paymentEvent?.details.paymentId ?? paymentEvent?.details.payment_id ?? ""),
     schedule: draft.selections.schedule ? JSON.stringify(draft.selections.schedule) : null,

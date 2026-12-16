@@ -458,7 +458,7 @@ export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, st
     twoWheelerDl: yesNo(i.twoWheelerDl).toLowerCase(),
     courseApplicable: cratioCourseOption(i.course?.name, i.fourWheelerDl == null ? null : i.fourWheelerDl ? "dl" : "none"),
     courseTenure: i.course?.totalLessons != null ? `${i.course.totalLessons} Hours` : "",
-    courseFee: price,
+    courseFee: quote,
     priceOffered: quote,
     expectedRevenue: quote,
     vehicleType: vehicle,

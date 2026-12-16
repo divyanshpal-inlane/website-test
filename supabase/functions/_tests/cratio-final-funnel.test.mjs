@@ -27,7 +27,10 @@ for (const [label, overrides, expected] of [
   ["No Licence callback", { callbacks: callback, events: [evt("dl_status_selected", 1, { dl_status: "4W_none" })] }, "CALL BACK"],
   ["No Licence full payment", { bookings: booking("none") }, "CLOSED WON"],
   ["No Licence LL/DL deposit", { shortages: deposit("none") }, "DP Paid - LL/DL"],
-  ["first installment with no configured stage", { bookings: [{ ...booking("dl")[0], installment_mode: "first_half", installment1_amount: 5000 }] }, undefined],
+  ["first installment, 4W DL holder", { bookings: [{ ...booking("dl")[0], installment_mode: "first_half", installment1_amount: 5000 }] }, "50% PAYMENT DONE"],
+  ["first installment, 4W LL holder", { bookings: [{ ...booking("ll")[0], installment_mode: "first_half", installment1_amount: 5000 }] }, "50% PAYMENT DONE"],
+  ["first installment, No Licence", { bookings: [{ ...booking("none")[0], installment_mode: "first_half", installment1_amount: 5000 }] }, "50% PAYMENT DONE"],
+  ["first installment after a callback", { callbacks: callback, bookings: [{ ...booking("dl")[0], installment_mode: "first_half", installment1_amount: 5000 }] }, "50% PAYMENT DONE"],
   ["failed payment", { events: [evt("payment_failed", 2, {})] }, undefined],
 ]) {
   test(label, () => {
@@ -74,13 +77,13 @@ test("LL-only and LL+DL survive full payment and deposit in both CRM payloads", 
   }
 });
 
-test("LL-only purchase separates base course fee from total revenue and quoted price", () => {
+test("LL-only purchase sends ONE combined price in every Cratio price field", () => {
   const draft = buildDraft(make({ bookings: [{ ...booking("none")[0], total_amount: 11000,
     course_price: 10000, rto_lines: [{ code: "rto_4w_ll" }] }] }));
   const rest = funnelRestRecord(draft, "booking_paid");
   const payload = buildLeadFromRules(draft, "booking_paid", { stage: rest["Lead Stage"], nowIso: iso(12) });
-  assert.deepEqual([payload.courseFee, payload.expectedRevenue, payload.priceOffered], ["10000", "11000", "11000"]);
-  assert.deepEqual([rest["Course Fee"], rest["Expected Revenue"], rest["Price Offered"]], [10000, 11000, 11000]);
+  assert.deepEqual([payload.courseFee, payload.expectedRevenue, payload.priceOffered], ["11000", "11000", "11000"]);
+  assert.deepEqual([rest["Course Fee"], rest["Expected Revenue"], rest["Price Offered"]], [11000, 11000, 11000]);
   assert.equal(payload.serviceType, "4W LL+Classes");
   assert.match(payload.nextFollowUpNotes, /4W classes \+ learner’s licence only.*Booking total: Rs 11000 \(course fee Rs 10000\)/);
 });
@@ -157,4 +160,26 @@ test("REST creates once, updates the same ID, and preserves the paid stage on re
   assert.equal(writes[1]["Lead Stage"], "CLOSED WON");
   assert.equal(writes[2]["Lead Stage"], undefined);
   assert.match(existing["Customer Path"], /Callback requested[\s\S]+Booking payment completed/);
+});
+
+test("Cratio price fields: one combined number; unknown total falls back to the course price; no discount or refund is sent", () => {
+  const paid = buildDraft(make({ bookings: [{ ...booking("none")[0], total_amount: 11000, course_price: 7000, rto_lines: [{ code: "rto_4w_ll_dl" }] }] }));
+  const webhook = buildLeadFromRules(paid, "booking_paid", { stage: "CLOSED WON", nowIso: iso(12) });
+  assert.deepEqual([webhook.courseFee, webhook.expectedRevenue, webhook.priceOffered], ["11000", "11000", "11000"]);
+  const rest = funnelRestRecord(paid, "booking_paid");
+  for (const key of Object.keys({ ...webhook, ...rest })) assert.doesNotMatch(key, /discount|refund/i, key);
+  assert.match(String(webhook.additionalNotes), /Rs 7000/, "the itemised course amount stays in Additional Notes");
+  const browsing = buildDraft(make({ events: [evt("course_selected", 2, { course_id: "c1", course_price: 7000 })] }));
+  const early = buildLeadFromRules(browsing, "abandoned", { stage: "", nowIso: iso(12) });
+  assert.deepEqual([early.courseFee, early.expectedRevenue, early.priceOffered], [early.courseFee, early.courseFee, early.courseFee]);
+});
+
+test("50% payment: every price field holds the FULL total, amountPaid the first half, amountDue the balance; full payment sends no due", () => {
+  const half = buildDraft(make({ bookings: [{ ...booking("dl")[0], total_amount: 6500, installment_mode: "first_half", installment1_amount: 3250 }] }));
+  const lead = buildLeadFromRules(half, "booking_paid", { stage: "50% PAYMENT DONE", nowIso: iso(12) });
+  assert.deepEqual([lead.courseFee, lead.expectedRevenue, lead.priceOffered], ["6500", "6500", "6500"]);
+  assert.deepEqual([lead.amountPaid, lead.amountDue, lead.leadStage], ["3250", "3250", "50% PAYMENT DONE"]);
+  const full = buildDraft(make({ bookings: [{ ...booking("dl")[0], total_amount: 6500 }] }));
+  const paid = buildLeadFromRules(full, "booking_paid", { stage: "CLOSED WON", nowIso: iso(12) });
+  assert.deepEqual([paid.courseFee, paid.amountPaid, paid.amountDue ?? ""], ["6500", "6500", ""]);
 });

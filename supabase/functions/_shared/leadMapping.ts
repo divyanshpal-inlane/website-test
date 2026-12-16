@@ -61,10 +61,13 @@ export const DEFAULT_RULES: Rule[] = [
   { key: K.fourWheelerDl, value: "{ctx.fourWheelerDl}" },
   { key: K.courseApplicable, value: "{ctx.courseOption}" },
   { key: K.courseTenure, value: "{ctx.courseTenure}" },
-  { key: K.courseFee, value: "{selections.course.price|round}" },
+  // Price fields are ONE number everywhere: course + licence/RTO combined (the notes keep the itemised breakdown).
+  { key: K.courseFee, value: "{ctx.expectedRevenue}" },
   { key: K.priceOffered, value: "{ctx.expectedRevenue}" },
   // money
   { key: K.paymentAmount, value: "{payment.amount|round}" },
+  // 50% payments: the price fields hold the full total, so the balance goes here (Cratio "Amount Due")
+  { key: "amountDue", value: "{ctx.amountDue}" },
   { key: K.paymentStatus, value: "{ctx.paymentStatusText}" },
   { key: K.paymentId, value: "{payment.bookingId}" },
   // the story for Sales
@@ -127,8 +130,8 @@ export const COVERAGE: Array<{ path: string; to: string }> = [
   { path: "journey.path", to: "internal: which branch of the funnel (decides the case, not a field)" },
   { path: "selections.course.id", to: "internal: our course id" },
   { path: "selections.course.name", to: `${K.courseApplicable}, note` },
-  { path: "selections.course.price", to: `${K.courseFee}, note` },
-  { path: "selections.quotedTotal", to: `${K.expectedRevenue}, ${K.priceOffered}: the full course + licence quote the customer saw` },
+  { path: "selections.course.price", to: "note (itemised) and the combined price when no total is known" },
+  { path: "selections.quotedTotal", to: `${K.courseFee}, ${K.expectedRevenue}, ${K.priceOffered}: ONE combined course + licence/RTO number` },
   { path: "selections.course.lessons", to: K.courseTenure },
   { path: "selections.licenceService", to: "note (the licence service of a customer with no 4W licence)" },
   { path: "selections.schedule.instructor", to: "instructorName (Cratio Instructor Name), note" },
@@ -146,7 +149,7 @@ export const COVERAGE: Array<{ path: string; to: string }> = [
   { path: "payment.amount", to: `${K.paymentAmount}, note` },
   { path: "payment.mode", to: `${K.paymentStatus}, note (full / first half)` },
   { path: "payment.total", to: "note (through the amount due after the first class)" },
-  { path: "payment.dueLater", to: "note (\"due after the first class\")" },
+  { path: "payment.dueLater", to: "amountDue (Cratio Amount Due, 50% payments only), note (\"due after the first class\")" },
   { path: "ops.decision", to: "note (\"Ops: approved / rejected\")" },
   { path: "ops.reason", to: "note (Ops' reason for a rejection)" },
   { path: "ops.decidedAt", to: "internal: when Ops decided" },
@@ -209,6 +212,8 @@ export interface LeadContext {
   customerPath: string;
   dropOffStage: string;
   expectedRevenue: string;
+  /** the balance still owed after a first-50% payment (empty otherwise) */
+  amountDue: string;
   /** the course as Cratio's "Course Applicable" dropdown spells it (empty when it has no such option) */
   courseOption: string;
   instructorName: string;
@@ -340,6 +345,7 @@ export function leadContext(draft: Draft, reason: EndReason, stage: string, nowI
     paymentStatusText,
     customerPath: funnelPath(draft),
     dropOffStage: funnelDropOff(draft, reason),
+    amountDue: draft.payment.mode === "first_half" && draft.payment.dueLater ? String(Math.round(draft.payment.dueLater)) : "",
     expectedRevenue: (draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price) != null ? String(Math.round(Number(draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price))) : "",
     note: (previousReason ? `UPDATE: this customer was sent earlier as "${previousReason}"; they have since moved on. ` : "") + buildNote(draft, reason),
     followUp: followUpFor(draft, reason),

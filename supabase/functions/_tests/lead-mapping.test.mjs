@@ -101,7 +101,8 @@ test("a fully populated customer: the lead carries it all, in the right fields",
   const lead = buildLeadFromRules(FULL, "booking_paid", { stage: "S", nowIso: iso(10) });
   assert.equal(lead.leadStage, "S");
   assert.equal(lead.courseTenure, "2 Hours");
-  assert.equal(lead.courseFee, "2000");
+  assert.equal(lead.courseFee, lead.expectedRevenue, "every Cratio price field carries the same combined number");
+  assert.equal(lead.courseFee, lead.priceOffered);
   assert.equal(lead.amountPaid, "2000");
   assert.equal(lead.paymentStatus, "Paid (first half)");
   assert.equal(lead.campaignContent, "ad1");
