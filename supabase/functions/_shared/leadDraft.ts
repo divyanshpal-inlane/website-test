@@ -246,6 +246,8 @@ export interface CallbackRow {
 }
 
 export interface DraftSources {
+  /** The latest server quote the customer saw (course + licence services). */
+  quotedOffer?: number | null;
   pickup?: Pickup | null;
   lead: LeadRow;
   events: EventRow[];
@@ -304,6 +306,8 @@ export interface Draft {
     course: { id: string | null; name: string | null; price: number | null; lessons: number | null } | null;
     licenceService: "LL_DL" | "LL" | "OWN_LL" | null;
     startDate: string | null;
+    /** The full course + licence quote the customer was shown (null when unknown). */
+    quotedTotal: number | null;
     /** The days and times the customer said they are free (from the booking). */
     preferences: { startDate: string | null; flexible: boolean; days: string[]; times: string[] } | null;
     /** The classes the scheduler proposed / Ops approved. */
@@ -538,7 +542,7 @@ export function buildDraft(src: DraftSources): Draft {
       segment: licence4W ?? (wentOutOfZone(events) ? "outside" : "unknown"),
     },
     customer: { existing: src.existingCustomer === true, otherNumbers: [...new Set(src.otherNumbers ?? [])].slice(0, 5) },
-    selections: { course, licenceService, startDate: booking?.learner_preferences?.startDate ?? src.callbacks[0]?.answers?.booking_context?.startDate ?? null, preferences, schedule },
+    selections: { course, licenceService, quotedTotal: src.quotedOffer ?? null, startDate: booking?.learner_preferences?.startDate ?? src.callbacks[0]?.answers?.booking_context?.startDate ?? null, preferences, schedule },
     payment: { status: paidBooking ? "paid" : paidDp ? "dp_paid" : "none", bookingId: paidBooking?.id ?? null, ...(paidDp ? { shortageId: paidDp.id } : {}), amount, mode, total, dueLater: total != null && amount != null && mode === "first_half" ? Math.max(0, total - amount) : mode === "full" ? 0 : null },
     ops,
     signals: {

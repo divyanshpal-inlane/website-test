@@ -161,6 +161,26 @@ export default function SchedulePage() {
 
   // The quote is the truth: stale ticks are dropped, and the add-on ids the review step sends follow its lines.
   const quoteLineIds = (quote?.lines || []).filter((l) => !l.includedIn).map((l) => l.addonId).join(",");
+  // Record the server quote the customer actually saw (course + licence services) so
+  // Cratio gets the current pricing even for a lead that never pays. Deduped by signature.
+  const rtoQuoteSignature = useRef("");
+  useEffect(() => {
+    if (!quote) return;
+    const selectedKey = (form.rtoSelected || []).slice().sort().join(",") || (form.arrangesOwnLL ? "own_ll" : "none");
+    const signature = `${selectedKey}|${quote.summary?.courseFee ?? ""}|${quote.summary?.rtoTotal ?? ""}|${quote.summary?.total ?? ""}`;
+    if (rtoQuoteSignature.current === signature) return;
+    rtoQuoteSignature.current = signature;
+    void trackFunnelEvent("rto_services_changed", {
+      service: form.service,
+      rto_count: (form.rtoSelected || []).length,
+      mandatory_count: (quote.lines || []).filter((l) => l.mandatory).length,
+      course_price: Number(quote.summary?.courseFee) || 0,
+      rto_total: Number(quote.summary?.rtoTotal) || 0,
+      total: Number(quote.summary?.total) || 0,
+    }, { target: selectedKey });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quote, form.rtoSelected, form.arrangesOwnLL, form.service]);
+
   useEffect(() => {
     if (!quote) return;
     const ids = quoteLineIds ? quoteLineIds.split(",") : [];
@@ -423,20 +443,18 @@ export default function SchedulePage() {
   // so ticking both would silently keep only the bundle, which is what made the LL impossible to select.)
   const chooseRto = (code) => {
     // picking an RTO service means the customer is not arranging their own LL
+    // (the recorded quote event follows from the refreshed server quote)
     setForm({ rtoSelected: [code], arrangesOwnLL: false });
-    void trackFunnelEvent("rto_services_changed", { service: form.service, rto_count: 1, mandatory_count: 0, total: 0 }, { target: code });
   };
   // "Bring my own LL": no licence service in the price; the customer pays for the course and our team contacts them.
   const chooseOwnLl = () => {
     if (!LL_SELF_ARRANGE_ENABLED) return;
     setForm({ rtoSelected: [], arrangesOwnLL: true });
-    void trackFunnelEvent("rto_services_changed", { service: form.service, rto_count: 0, mandatory_count: 0, total: 0 }, { target: "own_ll" });
   };
   const toggleRto = (code) => {
     const cur = form.rtoSelected || [];
     const next = cur.includes(code) ? cur.filter((c) => c !== code) : [...cur, code];
     setForm({ rtoSelected: next });
-    void trackFunnelEvent("rto_services_changed", { service: form.service, rto_count: next.length, mandatory_count: (quote?.lines || []).filter((l) => l.mandatory).length, total: Number(quote?.summary?.total) || 0 }, { target: next.slice().sort().join(",") || "none" });
   };
 
   const step2Label = bookingStep2Label(form);

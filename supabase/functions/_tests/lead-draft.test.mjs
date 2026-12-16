@@ -14,6 +14,7 @@ import {
   wentOutOfZone,
 } from "../_shared/leadDraft.ts";
 import { loadSettings, syncDraftAfterBooking, syncDraftForLeadId, syncDrafts, syncLead } from "../_shared/leadDraftStore.ts";
+import { funnelRestRecord } from "../_shared/cratioFunnelRest.ts";
 import { createFakeFunnelDb } from "./support/fakeFunnelDb.mjs";
 
 const T0 = new Date("2026-12-04T10:00:00Z");
@@ -197,6 +198,34 @@ test("store: quiet for the wait -> ready (abandoned) with the record that would 
   assert.equal(d.cratio_form_id ?? null, null);
   assert.equal(d.history.length, 2);
 });
+test("store: Cratio gets the current course and licence quote the customer saw, not the old catalogue price", async () => {
+  const db = world({ extra: { lead_events: [
+    { id: "e1", lead_id: "lead1", event_name: "course_selected", occurred_at: iso(2), properties: { course_id: "c1", course_price: 7000 } },
+    { id: "e2", lead_id: "lead1", event_name: "rto_services_changed", occurred_at: iso(3), properties: { service: "CLASSES_AND_RTO", course_price: 7000, rto_total: 4000, total: 11000 } },
+    { id: "e3", lead_id: "lead1", event_name: "page_viewed", occurred_at: iso(4), properties: { page_key: "booking_review" } },
+  ] } });
+  await run(db, 10);
+  const s = await run(db, 5 + 61);
+  assert.equal(s.ready, 1);
+  const d = drafts(db)[0].draft;
+  assert.deepEqual([d.selections.course.price, d.selections.quotedTotal], [7000, 11000], "the shared catalogue price (10000) must not win");
+  const rec = funnelRestRecord(d, drafts(db)[0].end_reason);
+  assert.deepEqual([rec["Course Fee"], rec["Expected Revenue"], rec["Price Offered"]], [7000, 11000, 11000]);
+});
+
+test("store: a legacy quote event with no breakdown keeps the previous fallback, never a wrong total", async () => {
+  const db = world({ extra: { lead_events: [
+    { id: "e1", lead_id: "lead1", event_name: "course_selected", occurred_at: iso(2), properties: { course_id: "c1", course_price: 10000 } },
+    { id: "e2", lead_id: "lead1", event_name: "rto_services_changed", occurred_at: iso(3), properties: { service: "CLASSES_AND_RTO", rto_count: 1, total: 0 } },
+    { id: "e3", lead_id: "lead1", event_name: "page_viewed", occurred_at: iso(4), properties: { page_key: "booking_review" } },
+  ] } });
+  await run(db, 10);
+  await run(db, 5 + 61);
+  const d = drafts(db)[0].draft;
+  assert.equal(d.selections.quotedTotal, null);
+  assert.equal(funnelRestRecord(d, drafts(db)[0].end_reason)["Expected Revenue"], 10000);
+});
+
 test("store: he comes back and pays -> the SAME draft becomes ready for the new end, with its history", async () => {
   const db = world();
   await run(db, 10);

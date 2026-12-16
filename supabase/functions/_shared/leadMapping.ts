@@ -127,7 +127,8 @@ export const COVERAGE: Array<{ path: string; to: string }> = [
   { path: "journey.path", to: "internal: which branch of the funnel (decides the case, not a field)" },
   { path: "selections.course.id", to: "internal: our course id" },
   { path: "selections.course.name", to: `${K.courseApplicable}, note` },
-  { path: "selections.course.price", to: `${K.courseFee}, ${K.priceOffered}, note` },
+  { path: "selections.course.price", to: `${K.courseFee}, note` },
+  { path: "selections.quotedTotal", to: `${K.expectedRevenue}, ${K.priceOffered}: the full course + licence quote the customer saw` },
   { path: "selections.course.lessons", to: K.courseTenure },
   { path: "selections.licenceService", to: "note (the licence service of a customer with no 4W licence)" },
   { path: "selections.schedule.instructor", to: "instructorName (Cratio Instructor Name), note" },
@@ -339,7 +340,7 @@ export function leadContext(draft: Draft, reason: EndReason, stage: string, nowI
     paymentStatusText,
     customerPath: funnelPath(draft),
     dropOffStage: funnelDropOff(draft, reason),
-    expectedRevenue: (draft.payment.total ?? draft.selections.course?.price) != null ? String(Math.round(Number(draft.payment.total ?? draft.selections.course?.price))) : "",
+    expectedRevenue: (draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price) != null ? String(Math.round(Number(draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price))) : "",
     note: (previousReason ? `UPDATE: this customer was sent earlier as "${previousReason}"; they have since moved on. ` : "") + buildNote(draft, reason),
     followUp: followUpFor(draft, reason),
   };

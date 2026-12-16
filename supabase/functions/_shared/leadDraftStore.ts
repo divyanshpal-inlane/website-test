@@ -161,6 +161,13 @@ export async function loadSources(client: Db, lead: Record<string, unknown>, now
   const evs = events;
   let eventCourse: DraftSources["eventCourse"] = null;
   const ce = [...evs].reverse().find((e) => e.event_name === "course_selected");
+  // The latest quote the customer saw (course + licence services), recorded on the
+  // RTO selection event. Used only when no paid booking/deposit owns the amount.
+  const rtoEvent = [...evs].reverse().find((e) => e.event_name === "rto_services_changed");
+  const rtoTotal = Number(rtoEvent?.properties?.total);
+  const rtoParts = Number(rtoEvent?.properties?.course_price) + Number(rtoEvent?.properties?.rto_total);
+  const quotedOffer = Number.isFinite(rtoTotal) && rtoTotal > 0 ? rtoTotal
+    : Number.isFinite(rtoParts) && rtoParts > 0 ? rtoParts : null;
   const callbackCourse = callbacks?.[0]?.answers?.booking_context?.courseId;
   const courseId = typeof callbackCourse === "string" ? callbackCourse :
     (typeof ce?.properties?.course_id === "string" ? ce.properties.course_id : "");
@@ -205,6 +212,7 @@ export async function loadSources(client: Db, lead: Record<string, unknown>, now
     dpLessons,
     decisions: (decisions ?? []) as DraftSources["decisions"],
     eventCourse,
+    quotedOffer,
     existingCustomer,
     otherNumbers,
   };

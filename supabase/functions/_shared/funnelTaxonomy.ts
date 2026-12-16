@@ -298,7 +298,7 @@ export const EVENT_PROPERTY_KEYS: Record<FunnelEventName, readonly string[]> = {
   slot_preferences_form_viewed: ["course_id"],
   priority_hold_offer_viewed: ["course_id", "amount"],
   service_selected: ["service"],
-  rto_services_changed: ["service", "rto_count", "mandatory_count", "total"],
+  rto_services_changed: ["service", "rto_count", "mandatory_count", "total", "course_price", "rto_total"],
   licence_answers_selected: ["has_2w_licence", "same_state"],
   callback_preference_saved: ["reason", "preferred_time"],
   // `page_key` is the journey step the customer was on (a stable name, never the raw path).
