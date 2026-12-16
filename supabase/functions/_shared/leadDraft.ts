@@ -72,6 +72,12 @@ export interface SendSettings {
   cases: Segment[];
   /** Send a lead again when a customer already sent as "left" later pays or asks for help (the webhook can only create, so Sales sees an UPDATE lead). */
   upgradeResend: boolean;
+  /**
+   * true = the Cratio webhook UPDATES the existing lead when the same Mobile Number is posted again (confirmed with Cratio).
+   * Then a customer already sent as a callback who later pays is sent again with the new stage and prices. false (default) = the
+   * webhook only creates, so a second post would be a duplicate lead and the update is held until the REST API is configured.
+   */
+  webhookUpdatesExisting: boolean;
   phonePrefixes: string[];
   /** true = every customer in `cases` (the go-live switch). Without it only `phonePrefixes` are in scope. */
   allPhones: boolean;
@@ -83,7 +89,7 @@ export interface SendSettings {
   mapping: Record<string, string | null>;
 }
 
-export const DEFAULT_SEND_SETTINGS: SendSettings = { enabled: false, dryRun: false, cases: [], upgradeResend: true, phonePrefixes: [], allPhones: false, stage: null, webhookEnv: null, maxAttempts: 4, mapping: {} };
+export const DEFAULT_SEND_SETTINGS: SendSettings = { enabled: false, dryRun: false, cases: [], upgradeResend: true, webhookUpdatesExisting: false, phonePrefixes: [], allPhones: false, stage: null, webhookEnv: null, maxAttempts: 4, mapping: {} };
 
 function readMappingOverrides(raw: unknown): Record<string, string | null> {
   const out: Record<string, string | null> = {};
@@ -107,6 +113,7 @@ export function readSendSettings(raw: unknown): SendSettings {
     dryRun: v.dry_run === true,
     cases: [...new Set(cases)],
     upgradeResend: v.upgrade_resend !== false,
+    webhookUpdatesExisting: v.webhook_updates_existing === true,
     phonePrefixes: [...new Set(prefixes)],
     allPhones: v.all_phones === true,
     stage: text(v.stage),
@@ -683,7 +690,9 @@ export function niceTime(t: string): string {
 
 /** The readable note for Sales: only what is actually in the draft. */
 export function buildNote(draft: Draft, reason: EndReason): string {
-  const lines = [`Website funnel: ${REASON_TEXT[reason]}.`];
+  // a first-50% booking is not "paid in full": the headline says what actually happened
+  const headline = reason === "booking_paid" && draft.payment.mode === "first_half" ? "Paid the first 50%" : REASON_TEXT[reason];
+  const lines = [`Website funnel: ${headline}.`];
   if (draft.signals?.waitlist) lines.unshift(`Waitlist · ${draft.signals.waitlist}.`);
   const j = draft.journey;
   if (draft.customer?.existing) lines.push("Existing Lane customer (this number already has a Lane account).");

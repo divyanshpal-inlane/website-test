@@ -203,7 +203,7 @@ export async function sendReadyDrafts(deps: SenderDeps): Promise<SendSummary> {
     // The webhook can only create. Park later outcomes rather than creating a
     // second lead or retrying an ambiguous previous delivery. REST can match
     // the existing lead, but must not create one after an earlier attempt.
-    if (mayAlreadyExist && !deps.restOnly && !send.dryRun) {
+    if (mayAlreadyExist && !deps.restOnly && !send.dryRun && !send.webhookUpdatesExisting) {
       const note = "Earlier Cratio delivery exists or is ambiguous; in-place update required";
       let park = client.from("funnel_lead_drafts").update({
         state: "unclear", last_error: note, updated_at: nowIso,

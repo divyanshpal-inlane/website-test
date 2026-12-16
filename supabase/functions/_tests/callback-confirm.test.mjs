@@ -39,3 +39,12 @@ test("the out-of-state callback uses the shared prefilled form, with no request 
   assert.match(shared, /setValues\(\{ name: form\?\.customer\?\.name \|\| "", phone: form\?\.customer\?\.phone \|\| "" \}\)/);
   assert.match(shared, /await requestSalesCallback\(\{ reason, answers, origin, bookingContext:/);
 });
+
+test("expert and slot callbacks confirm in a popup and keep the journey open; licence callbacks still end it", () => {
+  const shared = read("src/components/booking/CallbackRequestButton.jsx");
+  assert.match(shared, /const keepsJourneyOpen = origin === "expert" \|\| origin === "schedule"/);
+  assert.match(shared, /if \(keepsJourneyOpen\) \{\s*setConfirmed\(\{ name, phone \}\);\s*return;\s*\}\s*navigate\("\/book\/callback-thanks"/);
+  assert.match(shared, /You'll get a call shortly/);
+  assert.match(shared, /data-testid="callback-confirmed-continue"/);
+  assert.match(shared, /keep exploring and booking/);
+});

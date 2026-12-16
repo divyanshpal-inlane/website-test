@@ -228,3 +228,24 @@ test("no 4W + no 2W callback is an ordinary purchase path, so it keeps its price
     events: [evt("dl_status_selected", 1, { dl_status: "4W_none" })], eventCourse: { id: "c1", name: "Beginner", price: 7000, lessons: 10 } }));
   assert.equal(buildLeadFromRules(draft, "callback_requested", { stage: "CALL BACK", nowIso: iso(12) }).expectedRevenue, "7000");
 });
+
+test("a first-50% booking never says \"Paid in full\" in Additional Notes; a full payment still does", () => {
+  const half = buildDraft(make({ bookings: [{ ...booking("none")[0], total_amount: 11000, installment_mode: "first_half", installment1_amount: 5500 }] }));
+  const note = String(buildLeadFromRules(half, "booking_paid", { stage: "50% PAYMENT DONE", nowIso: iso(12) }).additionalNotes);
+  assert.match(note, /Paid the first 50%/);
+  assert.doesNotMatch(note, /Paid in full/);
+  assert.ok(note.includes("Paid Rs 5500 now (first half), Rs 5500 due"));
+  const full = buildDraft(make({ bookings: [{ ...booking("none")[0], total_amount: 11000 }] }));
+  assert.match(String(buildLeadFromRules(full, "booking_paid", { stage: "CLOSED WON", nowIso: iso(12) }).additionalNotes), /Paid in full/);
+});
+
+test("every Cratio webhook field we have data for is sent under the key the CRM maps (Campaign Content uses utm_content)", () => {
+  const paid = buildDraft(make({ attribution: undefined, lead: { ...entry, utm_source: "InstagramAds", utm_medium: "paid", utm_campaign: "Feb", utm_content: "MetaToWebsite" }, bookings: [{ ...booking("none")[0], total_amount: 11000, rto_lines: [{ code: "rto_4w_ll_dl" }], installment_mode: "first_half", installment1_amount: 5500 }] }));
+  const lead = buildLeadFromRules(paid, "booking_paid", { stage: "50% PAYMENT DONE", nowIso: iso(12) });
+  const mappedKeys = ["name", "phone", "email", "leadStage", "leadSource", "utm_source", "utm_campaign", "utm_content", "utm_medium", "adName", "leadDate", "customerLocation", "latitude", "longitude", "fourWheelerDl", "twoWheelerDl", "stateOfDlIssued", "courseApplicable", "priceOffered", "courseFee", "additionalNotes", "dropOffStage", "customerPath", "serviceType", "expectedRevenue", "nextFollowUpNotes", "instructorName", "callDate", "amountPaid", "amountDue"];
+  for (const key of ["name", "phone", "leadStage", "leadSource", "adName", "leadDate", "serviceType", "callDate", "amountPaid", "amountDue", "courseFee", "expectedRevenue", "priceOffered", "utm_source", "utm_campaign", "utm_medium", "utm_content"]) {
+    assert.ok(key in lead && lead[key] !== "", key + " must be sent");
+    assert.ok(mappedKeys.includes(key), key + " must be a key the CRM maps");
+  }
+  assert.equal(lead.utm_content, "MetaToWebsite");
+});

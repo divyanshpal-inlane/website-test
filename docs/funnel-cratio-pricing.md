@@ -26,3 +26,7 @@ Cratio must show the price the customer was actually shown. The funnel records t
 - **Outside the service area** sends Lead Stage `OUT OF BANGALORE` and no Course Applicable / Course Tenure; the drop-off text and the remaining Additional Notes are unchanged. The stage name is a constant in `cratioFunnelRest.ts`.
 - **Cratio configuration.** The CRM Lead Stage dropdown needs the exact option `OUT OF BANGALORE` (alongside `50% PAYMENT DONE`); a missing option falls back to NEW. Existing Cratio leads are not rewritten.
 - **Rollout.** Redeploy the same funnel functions as above, then verify one new 2W-another-state callback (stage CALL BACK, no price) and one outside-area visitor (stage OUT OF BANGALORE, no price) in the intended environment.
+
+## Webhook field keys (update)
+
+The Cratio webhook maps Campaign Content from `utm_content` (not `campaignContent`), so both keys are sent. Additional Notes for a first-50% booking now start with "Paid the first 50%" instead of "Paid in full". A callback customer who later pays is re-posted with the new stage and prices when `webhook_updates_existing` is on; see `docs/funnel-soft-callbacks.md`.

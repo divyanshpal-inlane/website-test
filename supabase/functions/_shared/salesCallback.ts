@@ -7,7 +7,7 @@
 //
 // The visitor must already have signed up (a captured lead is required: the sign-up gate runs before the funnel).
 
-import { CALLBACK_REASONS, hasCallbackLock, isConfirmedCallbackReason } from "./callbackLock.ts";
+import { CALLBACK_REASONS, hasCallbackLock, isConfirmedCallbackReason, isLockingCallbackReason } from "./callbackLock.ts";
 export { CALLBACK_REASONS } from "./callbackLock.ts";
 import { BookingError } from "./errors.ts";
 import { cratioSalesCallbackLead, runAnchor } from "./cratioAnchors.ts";
@@ -102,8 +102,9 @@ export async function handleCallbackRequest(body: CallbackBody, deps: { client: 
   const leadId = await resolveSessionLead(client, sessionId);
 
   await assertLeadHasNoFunnelPurchase(client, leadId);
-  if (await hasCallbackLock(client, leadId)) return { ok: true, requested: true, alreadyRequested: true };
-  const storedAnswers = { ...answers.value, booking_locked: true, origin: reason !== "no_preferred_slot" ? "licence" : body.origin === "expert" ? "expert" : "schedule" };
+  // only a licence callback that already ended the journey short-circuits; a soft callback is stored (idempotently) and never blocks
+  if (isLockingCallbackReason(reason) && await hasCallbackLock(client, leadId)) return { ok: true, requested: true, alreadyRequested: true };
+  const storedAnswers = { ...answers.value, booking_locked: isLockingCallbackReason(reason), origin: reason !== "no_preferred_slot" ? "licence" : body.origin === "expert" ? "expert" : "schedule" };
   const bookingContext = body.bookingContext as { courseId?: unknown; startDate?: unknown } | null;
   const savedContext = reason === "no_preferred_slot" && body.origin !== "expert" ? {
     ...(isUuid(bookingContext?.courseId) ? { courseId: bookingContext!.courseId } : {}),

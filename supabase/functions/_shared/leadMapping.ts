@@ -90,6 +90,8 @@ export const DEFAULT_RULES: Rule[] = [
   { key: "latitude", value: "{ctx.latitude}" },
   { key: "longitude", value: "{ctx.longitude}" },
   { key: "utm_medium", value: "{attribution.medium}" },
+  // the Cratio webhook maps Campaign Content from utm_content (not campaignContent)
+  { key: "utm_content", value: "{attribution.content}" },
   { key: "utm_campaign", value: `{attribution.campaign|or:${CUSTOMER_FUNNEL_CAMPAIGN}}` },
 ];
 
@@ -108,7 +110,7 @@ export const COVERAGE: Array<{ path: string; to: string }> = [
   { path: "attribution.source", to: "utm_source" },
   { path: "attribution.medium", to: `utm_medium, ${K.medium}` },
   { path: "attribution.campaign", to: `utm_campaign, ${K.campaignName}` },
-  { path: "attribution.content", to: K.campaignContent },
+  { path: "attribution.content", to: `utm_content, ${K.campaignContent}` },
   { path: "attribution.term", to: "internal: no Cratio field for the search term" },
   { path: "attribution.gclid", to: K.clickId },
   { path: "journey.lastStep", to: "note (\"Last step\", for a visitor who left)" },

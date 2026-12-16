@@ -44,7 +44,7 @@ test("eligibility: a DL or LL holder, a listed phone prefix, the switch on; nobo
 });
 
 test("settings: off by default; junk is dropped; the stage is whatever Sales/we set", () => {
-  assert.deepEqual(readSendSettings(undefined), { enabled: false, dryRun: false, cases: [], phonePrefixes: [], allPhones: false, stage: null, webhookEnv: null, maxAttempts: 4, mapping: {}, upgradeResend: true });
+  assert.deepEqual(readSendSettings(undefined), { enabled: false, dryRun: false, cases: [], phonePrefixes: [], allPhones: false, stage: null, webhookEnv: null, maxAttempts: 4, mapping: {}, upgradeResend: true, webhookUpdatesExisting: false });
   const s = readSendSettings({ enabled: true, dry_run: true, cases: ["dl", "xx", "dl"], phone_prefixes: ["9000000", "ab", 5, "12"], stage: " test-add ", webhook_env: "lower", max_attempts: 99 });
   assert.deepEqual([s.enabled, s.dryRun, s.cases, s.phonePrefixes, s.stage, s.webhookEnv, s.maxAttempts], [true, true, ["dl"], ["9000000"], "test-add", null, 4]);
   assert.equal(readSyncSettings(SETTINGS).send.stage, "test-add");
@@ -332,4 +332,24 @@ test("the sender is its own function; the draft modules stay network-free; the e
   for (const existing of ["licenceActions", "dpHandler", "outbox", "funnel_outbox", "abandonedLead", "cratioAnchors"]) {
     assert.doesNotMatch(sender.replace(/^\s*\/\/.*$/gm, ""), new RegExp(existing), `the sender does not use ${existing}`);
   }
+});
+
+test("a customer who asked for a callback and then paid: held by default, updated when the webhook is confirmed to update by phone", async () => {
+  const history = [{ state: "sent", reason: "callback_requested", http: 200 }];
+  const paidAfterCallback = () => readyRow({ sources: { callbacks: [{ reason: "no_preferred_slot" }], bookings: [PAID] }, row: { history } });
+  // default: the webhook can only create, so no duplicate lead is posted and the update is held
+  const held = world([paidAfterCallback()]);
+  const heldCalls = [];
+  const heldResult = await sendReadyDrafts({ ...deps(held), fetchFn: fetchOk(heldCalls) });
+  assert.deepEqual([heldCalls.length, heldResult.unclear], [0, 1]);
+  // confirmed webhook upsert: the SAME phone is posted again with the paid stage, the full total and the UPDATE note
+  const upsert = world([paidAfterCallback()], { ...SETTINGS, send: { ...SEND, stage: null, webhook_updates_existing: true } });
+  const calls = [];
+  const sent = await sendReadyDrafts({ ...deps(upsert), fetchFn: fetchOk(calls) });
+  assert.equal(sent.sent, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.leadStage, "CLOSED WON");
+  assert.equal(calls[0].body.phone, "+91" + upsert.tables.funnel_lead_drafts[0].phone10);
+  assert.match(calls[0].body.additionalNotes, /UPDATE: this customer was sent earlier as "callback_requested"/);
+  assert.ok(Number(calls[0].body.courseFee) > 0 && calls[0].body.courseFee === calls[0].body.expectedRevenue);
 });
