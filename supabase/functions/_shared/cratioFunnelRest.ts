@@ -1,4 +1,4 @@
-import { buildNote, type Draft, type EndReason } from "./leadDraft.ts";
+import { buildNote, isNoChargeLead, type Draft, type EndReason } from "./leadDraft.ts";
 
 export const hasFunnelRestCredentials = (env: (name: string) => string | undefined) => Boolean(env("CRATIO_REST_BASE_URL") && env("CRATIO_REST_API_KEY"));
 
@@ -27,6 +27,7 @@ export const STAGE = {
   SLOT_NOT_AVAILABLE: "Slot Not Available",
   INSTRUCTOR_NOT_AVAILABLE: "Instructor Not Available",
   AREA_NOT_SERVICEABLE: "Area not servisable",
+  OUT_OF_BANGALORE: "OUT OF BANGALORE", // a visitor outside our service area: nothing can be bought
   RNR: "RNR", // a visitor who simply left: Sales calls them (no answer yet)
 } as const;
 const PAID_STAGES: string[] = [STAGE.CLOSED_WON, STAGE.DP_CLASSES, STAGE.DP_LL_DL];
@@ -42,10 +43,11 @@ export function funnelStage(draft: Draft, reason: EndReason): string | undefined
   // no payment: the latest outcome, from Cratio's own stage list. A visitor who simply left (abandoned, left early) has NO stage:
   // Cratio's default (NEW) applies and the drop-off field says where they stopped.
   if (reason === "callback_requested" && draft.callback.requested) return STAGE.CALL_BACK;
+  if (reason === "outside_area") return STAGE.OUT_OF_BANGALORE;
   if (reason === "expert_requested") return STAGE.CALL_BACK; // asked to talk to someone: they want a call
   // Everything else (left on a page, payment failed, no slot, declined the down payment, outside our area) has NO stage: Cratio's default
   // (NEW) applies, and the note + Drop Off Stage say where and how the customer left. Only these stages are ever sent:
-  // Closed Won, 50% PAYMENT DONE, DP Paid - Classes, DP Paid - LL/DL, CALL BACK.
+  // Closed Won, 50% PAYMENT DONE, DP Paid - Classes, DP Paid - LL/DL, CALL BACK, OUT OF BANGALORE.
 }
 
 /** "Customer Funnel Path": every recorded step in order, one line each (time | action | step | selected values). */
@@ -85,6 +87,7 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
   };
   const stage = funnelStage(draft, reason);
   if (stage) lead["Lead Stage"] = stage;
+  const noCharge = isNoChargeLead(draft, reason);
   const dp = reason === "dp_paid" ? dpCratioAttribution(draft.attribution.source, draft.attribution.campaign) : null;
   const values: Record<string, string | number | null | undefined> = {
     instructorName: draft.selections.schedule?.instructor?.trim(),
@@ -92,9 +95,9 @@ export function funnelRestRecord(draft: Draft, reason: EndReason, fields: Record
     longitude: draft.journey.coords?.lng ?? null,
     email: draft.email, location: draft.journey.location, course: draft.selections.course?.name,
     // One combined number in every price field (course + licence/RTO); itemised amounts stay in the notes.
-    courseFee: draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price,
-    expectedRevenue: draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price,
-    priceOffered: draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price,
+    courseFee: noCharge ? null : draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price,
+    expectedRevenue: noCharge ? null : draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price,
+    priceOffered: noCharge ? null : draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price,
     licence4W: draft.journey.licence4W === "dl" ? "yes" : draft.journey.licence4W ? "no" : null,
     serviceType: cratioServiceType(draft.selections.licenceService,
       Boolean(draft.selections.course) || ["ll", "dl"].includes(draft.journey.licence4W ?? ""), draft.journey.licence4W === "none"),

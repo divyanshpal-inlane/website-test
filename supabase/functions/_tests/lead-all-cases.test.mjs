@@ -217,7 +217,7 @@ test("final stages: full payment = Closed Won; DP = DP Paid - Classes (4W DL/LL)
   assert.equal(stage(none, "no_slot"), "");
   assert.equal(stage(none, "slots_taken"), "");
   assert.equal(stage(none, "dp_not_paid"), "");
-  assert.equal(stage(none, "outside_area"), "");
+  assert.equal(stage(none, "outside_area"), "OUT OF BANGALORE");
   for (const r of ["abandoned", "left_early"]) assert.equal(stage(none, r), "", r);
 });
 

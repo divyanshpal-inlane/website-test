@@ -183,3 +183,48 @@ test("50% payment: every price field holds the FULL total, amountPaid the first 
   const paid = buildLeadFromRules(full, "booking_paid", { stage: "CLOSED WON", nowIso: iso(12) });
   assert.deepEqual([paid.courseFee, paid.amountPaid, paid.amountDue ?? ""], ["6500", "6500", ""]);
 });
+
+for (const reasonCode of ["2w_other_state"]) {
+  test(`${reasonCode} callback (no 4W + 2W licence from another state): no money is taken, so no price field is sent (even if a course was viewed)`, () => {
+    const source = make({ callbacks: [{ reason: reasonCode, preferred_time: "evening", created_at: iso(2), updated_at: iso(3) }],
+      events: [evt("dl_status_selected", 1, { dl_status: "4W_none" }), evt("course_selected", 1, { course_id: "c1", course_price: 3000 }),
+        evt("rto_services_changed", 1, { service: "CLASSES_AND_RTO", course_price: 3000, rto_total: 0, total: 3000 })],
+      eventCourse: { id: "c1", name: "Mini", price: 3000, lessons: 4 }, quotedOffer: 3000 });
+    const draft = buildDraft(source);
+    const webhook = buildLeadFromRules(draft, "callback_requested", { stage: "CALL BACK", nowIso: iso(12) });
+    const rest = funnelRestRecord(draft, "callback_requested");
+    for (const field of ["courseFee", "expectedRevenue", "priceOffered"]) assert.equal(webhook[field] ?? "", "", field);
+    for (const label of ["Course Fee", "Expected Revenue", "Price Offered"]) assert.equal(rest[label], undefined, label);
+    assert.equal(webhook.leadStage, "CALL BACK");
+    assert.doesNotMatch(String(webhook.additionalNotes), /Rs 3000/);
+  });
+}
+
+test("a slot callback keeps its quote; a callback followed by payment keeps the paid total", () => {
+  const slot = buildDraft(make({ callbacks: [{ reason: "no_preferred_slot", preferred_time: "evening", created_at: iso(2), updated_at: iso(3) }],
+    events: [evt("course_selected", 1, { course_id: "c1", course_price: 7000 })], eventCourse: { id: "c1", name: "Beginner", price: 7000, lessons: 10 } }));
+  assert.equal(buildLeadFromRules(slot, "callback_requested", { stage: "CALL BACK", nowIso: iso(12) }).expectedRevenue, "7000");
+  const mixed = buildDraft(make({ callbacks: [
+    { reason: "2w_other_state", created_at: iso(2) }, { reason: "no_preferred_slot", created_at: iso(3) }],
+    events: [evt("course_selected", 1, { course_id: "c1", course_price: 7000 })], eventCourse: { id: "c1", name: "Beginner", price: 7000, lessons: 10 } }));
+  assert.equal(buildLeadFromRules(mixed, "callback_requested", { stage: "CALL BACK", nowIso: iso(12) }).expectedRevenue, "7000", "a customer who can still buy keeps the quote");
+  const paid = buildDraft(make({ callbacks: [{ reason: "2w_other_state", created_at: iso(2) }], bookings: [{ ...booking("dl")[0], total_amount: 11000 }] }));
+  assert.equal(buildLeadFromRules(paid, "booking_paid", { stage: "CLOSED WON", nowIso: iso(12) }).expectedRevenue, "11000");
+});
+
+test("outside our area: nothing can be bought, so no price field is sent", () => {
+  const draft = buildDraft(make({ events: [evt("course_selected", 1, { course_id: "c1", course_price: 7000 }), evt("page_viewed", 2, { page_key: "booking_not_in_area" })],
+    eventCourse: { id: "c1", name: "Beginner", price: 7000, lessons: 10 } }));
+  const stage = funnelRestRecord(draft, "outside_area")["Lead Stage"];
+  assert.equal(stage, "OUT OF BANGALORE");
+  const webhook = buildLeadFromRules(draft, "outside_area", { stage, nowIso: iso(12) });
+  assert.equal(webhook.leadStage, "OUT OF BANGALORE");
+  for (const field of ["courseFee", "expectedRevenue", "priceOffered", "courseApplicable", "courseTenure"]) assert.equal(webhook[field] ?? "", "", field);
+  assert.doesNotMatch(String(webhook.dropOffStage ?? ""), /Not dropped off/, "leaving the area is still a drop-off");
+});
+
+test("no 4W + no 2W callback is an ordinary purchase path, so it keeps its price like no 4W + 2W from this state", () => {
+  const draft = buildDraft(make({ callbacks: [{ reason: "no_4w_no_2w", preferred_time: "evening", created_at: iso(2), updated_at: iso(3) }],
+    events: [evt("dl_status_selected", 1, { dl_status: "4W_none" })], eventCourse: { id: "c1", name: "Beginner", price: 7000, lessons: 10 } }));
+  assert.equal(buildLeadFromRules(draft, "callback_requested", { stage: "CALL BACK", nowIso: iso(12) }).expectedRevenue, "7000");
+});

@@ -20,7 +20,7 @@ import { DEFAULT_CRATIO_KEYS } from "./dpFlow.ts";
 import { DEFAULT_CRATIO_MAPPING } from "./cratioMapping.ts";
 import { CUSTOMER_FUNNEL_CAMPAIGN, CUSTOMER_FUNNEL_SOURCE, dpCratioAttribution, funnelDropOff, funnelPath, funnelStage } from "./cratioFunnelRest.ts";
 import { cratioCourseOption } from "./cratioCourseOption.ts";
-import { buildNote, niceDate, niceTime, REASON_RANK, type Draft, type EndReason, type Segment } from "./leadDraft.ts";
+import { buildNote, isNoChargeLead, niceDate, niceTime, REASON_RANK, type Draft, type EndReason, type Segment } from "./leadDraft.ts";
 
 const K = DEFAULT_CRATIO_KEYS;
 
@@ -333,7 +333,8 @@ export function leadContext(draft: Draft, reason: EndReason, stage: string, nowI
     serviceType: cratioServiceType(draft.selections.licenceService, Boolean(draft.selections.course) || holder, seg === "none"),
     addServices: holder ? "Yes" : "",
     instructorName: draft.selections.schedule?.instructor ?? "",
-    courseOption: cratioCourseOption(draft.selections.course?.name, draft.journey.licence4W),
+    // a visitor outside our area chose nothing we can sell: no course fields
+    courseOption: reason === "outside_area" ? "" : cratioCourseOption(draft.selections.course?.name, draft.journey.licence4W),
     // the CRM's own option values are lower case ("yes")
     fourWheelerDl: seg === "dl" ? "yes" : seg === "ll" || seg === "none" ? "no" : "",
     twoWheelerDl: draft.journey.twoWheeler?.has === true ? "yes" : draft.journey.twoWheeler?.has === false ? "no" : "",
@@ -341,12 +342,12 @@ export function leadContext(draft: Draft, reason: EndReason, stage: string, nowI
     latitude: draft.journey.coords?.lat != null ? String(draft.journey.coords.lat) : "",
     longitude: draft.journey.coords?.lng != null ? String(draft.journey.coords.lng) : "",
     place: draft.journey.location || "Not given",
-    courseTenure: lessons != null ? `${lessons} Hours` : "",
+    courseTenure: lessons != null && reason !== "outside_area" ? `${lessons} Hours` : "",
     paymentStatusText,
     customerPath: funnelPath(draft),
     dropOffStage: funnelDropOff(draft, reason),
     amountDue: draft.payment.mode === "first_half" && draft.payment.dueLater ? String(Math.round(draft.payment.dueLater)) : "",
-    expectedRevenue: (draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price) != null ? String(Math.round(Number(draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price))) : "",
+    expectedRevenue: isNoChargeLead(draft, reason) ? "" : (draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price) != null ? String(Math.round(Number(draft.payment.total ?? draft.selections.quotedTotal ?? draft.selections.course?.price))) : "",
     note: (previousReason ? `UPDATE: this customer was sent earlier as "${previousReason}"; they have since moved on. ` : "") + buildNote(draft, reason),
     followUp: followUpFor(draft, reason),
   };

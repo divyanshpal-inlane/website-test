@@ -572,6 +572,24 @@ export interface Decision {
  * Priority when several apply: a paid booking, then a paid down payment, a callback request, the thank-you page, quiet.
  */
 /** Where a visitor who went quiet stopped. Every one of these is a lead; the reason only tells Sales where to pick up. */
+/**
+ * Callback reasons where no payment can ever be taken. Only "No 4W licence + a 2W licence from another state" qualifies:
+ * a customer with neither licence buys exactly like one with a 2W licence from this state, so that is NOT listed here.
+ */
+const NO_CHARGE_CALLBACK_REASONS = ["2w_other_state"];
+
+/**
+ * True for leads where we take NO money, so they carry no price at all: a callback for a 2W licence from another state, and a
+ * visitor outside our service area. Whatever course they looked at earlier is not a sale. A callback that
+ * can still lead to a purchase (no preferred slot) keeps its quote, and a paid customer always keeps theirs.
+ */
+export function isNoChargeLead(draft: Draft, reason: EndReason): boolean {
+  if (draft.payment.status !== "none") return false;
+  if (reason === "outside_area") return true;
+  const reasons = draft.callback?.reasons ?? [];
+  return reason === "callback_requested" && reasons.length > 0 && reasons.every((r) => NO_CHARGE_CALLBACK_REASONS.includes(r));
+}
+
 export function quietReason(draft: Draft): EndReason {
   if (draft.journey.outOfZone || draft.signals?.waitlist) return "outside_area";
   if (draft.signals.dpNotPaid) return "dp_not_paid";
@@ -674,7 +692,7 @@ export function buildNote(draft: Draft, reason: EndReason): string {
   if (j.twoWheeler.has !== null) lines.push(`2W licence: ${j.twoWheeler.has ? "yes" : "no"}${j.twoWheeler.sameState === false ? " (another state)" : ""}.`);
   if (j.location) lines.push(`Location: ${j.location}.`);
   const c = draft.selections.course;
-  if (c?.name) lines.push(`Course: ${c.name}${c.price != null ? ` (Rs ${Math.round(c.price)})` : ""}.`);
+  if (c?.name) lines.push(`Course: ${c.name}${c.price != null && !isNoChargeLead(draft, reason) ? ` (Rs ${Math.round(c.price)})` : ""}.`);
   if (draft.selections.licenceService) lines.push(`Licence service: ${SERVICE_TEXT[draft.selections.licenceService]}.`);
   if (draft.selections.startDate) lines.push(`Preferred start: ${niceDate(draft.selections.startDate)}.`);
   const pf = draft.selections.preferences;
