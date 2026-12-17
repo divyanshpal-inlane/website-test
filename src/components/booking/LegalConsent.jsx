@@ -8,7 +8,7 @@ export default function LegalConsent({ id, checked, onChange, error = "", disabl
   const link = "font-semibold text-lane-ink underline underline-offset-2";
   return (
     <div className="mt-5" data-testid="legal-consent">
-      <label htmlFor={id} className="flex cursor-pointer items-start gap-3 text-[13px] leading-[1.4] text-lane-slate">
+      <label htmlFor={id} className="flex min-h-[44px] cursor-pointer items-start gap-3 py-1 text-[13px] leading-[1.4] text-lane-slate">
         <input
           id={id}
           type="checkbox"

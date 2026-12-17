@@ -174,7 +174,7 @@ const NewCoursePage = () => {
                     onClick={() =>
                       setExpandedHour(expandedHour === index ? null : index)
                     }
-                    className={`w-full flex items-center justify-between transition-colors rounded-[1rem] px-2 md:px-6 py-1 border border-black 
+                    className={`w-full flex items-center justify-between transition-colors rounded-[1rem] px-2 md:px-6 py-1 min-h-[44px] md:min-h-0 border border-black 
                       ${
                         expandedHour === index
                           ? "bg-[#F1FFCF] rounded-b-none border-b-0 "

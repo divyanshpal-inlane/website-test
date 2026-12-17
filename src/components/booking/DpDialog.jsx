@@ -180,7 +180,7 @@ const toggleCell = (day, band) => {
                 {step === "preferences" && "When would you like to learn?"}
               </h2>
             </div>
-            <button type="button" onClick={close} disabled={busy} aria-label="Close" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-[1.5px] border-lane-ink bg-white text-lane-ink transition hover:bg-lane-lime/40 disabled:opacity-40">
+            <button type="button" onClick={close} disabled={busy} aria-label="Close" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border-[1.5px] border-lane-ink bg-white text-lane-ink transition hover:bg-lane-lime/40 disabled:opacity-40">
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>

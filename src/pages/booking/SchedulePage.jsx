@@ -37,6 +37,7 @@ import { trackBack } from "../../utils/journeyEvents";
 import { displayLocation } from "../../utils/locationLabel";
 import { noLicenceReady } from "../../utils/licenceJourney";
 import { LL_SELF_ARRANGE_ENABLED } from "../../config/journey";
+import SalesCallbackCard from "../../components/booking/SalesCallbackCard";
 import DpDialog from "../../components/booking/DpDialog";
 import { formatINR } from "../../services/bookingApi";
 import PreferredSlotCallback from "../../components/booking/PreferredSlotCallback";
@@ -77,7 +78,9 @@ export default function SchedulePage() {
   const licenceFirst = needsLicenceFirst(form);
   const rtoPicked = (form.rtoSelected || []).some((c) => c === LL_CODE || c === BUNDLE_CODE);
   // RTO + Class: the licence step is done by picking an RTO service, or by saying the customer will arrange their own LL.
-  const rtoChoiceMade = rtoPicked || (LL_SELF_ARRANGE_ENABLED && licenceFirst && form.arrangesOwnLL === true);
+  // "I'll get my own LL" is a callback, not a purchase: it never counts as a licence choice that unlocks Review & pay.
+  const ownLlCallback = LL_SELF_ARRANGE_ENABLED && licenceFirst && form.arrangesOwnLL === true;
+  const rtoChoiceMade = rtoPicked;
   // Inside the activation zone but no instructor covers the point: this page is the down payment, not the slots.
   // ("RTO + Class" for a learner with no licence has no slots either, but outside the instructor polygon it takes the same down payment.)
   const shortageOnly = form.inActivationZone === true && form.serviceable !== true && (direct || (licenceFirst && !(form.rtoSelected || []).includes(LL_CODE)));
@@ -479,6 +482,7 @@ export default function SchedulePage() {
     !quoteReady ||
     // RTO + Class: one of the two licence services must be picked (the RTO does not allow classes without an LL)
     (licenceFirst && !rtoChoiceMade) ||
+    ownLlCallback ||
     (shortageOnly
       ? !form.courseId || !form.dpOffer
       : direct
@@ -490,6 +494,8 @@ export default function SchedulePage() {
     ? null
     : !quoteReady
       ? "Working out your price. This takes a moment."
+      : ownLlCallback
+        ? "Confirm the callback above, or choose our licence help, to continue."
       : licenceFirst && !rtoChoiceMade
         ? "Choose your licence help to continue."
       : direct
@@ -546,7 +552,7 @@ export default function SchedulePage() {
             void trackBack("/book");
             navigate("/book");
           }}
-          className="mb-5 inline-flex items-center gap-1.5 rounded-full px-1 py-1 text-[13px] font-semibold text-lane-grey transition hover:text-lane-ink"
+          className="-ml-2 mb-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-2 py-1 text-[13px] font-semibold text-lane-grey transition hover:text-lane-ink"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
         </button>
@@ -669,6 +675,15 @@ export default function SchedulePage() {
         ) : (
           <RtoServicesSection quote={quote} loading={quoteLoading} selected={form.rtoSelected || []} onToggle={toggleRto} onChoose={chooseRto} service={form.service} singleChoice={licenceFirst || form.service === "RTO_ONLY"} licenceFirst={licenceFirst} />
         )}
+
+        {ownLlCallback ? (
+          <SalesCallbackCard
+            key="own_ll"
+            reason="own_ll"
+            answers={{ licence4W: "none", ownLl: true }}
+            phone={form.customer?.phone}
+          />
+        ) : null}
 
       </div>
 

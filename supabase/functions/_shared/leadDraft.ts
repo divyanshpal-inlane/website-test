@@ -445,7 +445,7 @@ export function buildDraft(src: DraftSources): Draft {
   const bookingLicence = booking?.licence_type === "DL" ? "dl" : booking?.licence_type === "LL" ? "ll" : null;
   const licence4W = (["dl", "ll", "none"].includes(str(qualStatus)) ? str(qualStatus) : bookingLicence ?? dpLicence ?? dlFromEvent?.[1] ?? null) as Draft["journey"]["licence4W"];
 
-  const ownLl = booking?.qualification?.ownLicence === true;
+  const ownLl = booking?.qualification?.ownLicence === true || src.callbacks.some((c) => c.reason === "own_ll");
   const codes = purchasedRtoCodes(booking?.rto_lines) ?? [];
   const licenceService = ownLl ? "OWN_LL" : licenceServiceForCodes(paidDp?.service === "CLASSES_AND_RTO" ? [paidDp.licence?.serviceCode] : codes);
 
@@ -580,10 +580,10 @@ export interface Decision {
  */
 /** Where a visitor who went quiet stopped. Every one of these is a lead; the reason only tells Sales where to pick up. */
 /**
- * Callback reasons where no payment can ever be taken. Only "No 4W licence + a 2W licence from another state" qualifies:
+ * Callback reasons where no payment can be taken. "No 4W licence + a 2W licence from another state" and "I'll get my own LL" qualify:
  * a customer with neither licence buys exactly like one with a 2W licence from this state, so that is NOT listed here.
  */
-const NO_CHARGE_CALLBACK_REASONS = ["2w_other_state"];
+const NO_CHARGE_CALLBACK_REASONS = ["2w_other_state", "own_ll"];
 
 /**
  * True for leads where we take NO money, so they carry no price at all: a callback for a 2W licence from another state, and a
@@ -717,8 +717,9 @@ export function buildNote(draft: Draft, reason: EndReason): string {
   if (draft.signals?.availabilityProblem === "none") lines.push("No slot for the chosen days and times.");
   if (draft.signals?.availabilityProblem === "slots_no_date") lines.push("Slots exist, but not from the chosen start date.");
   if (draft.callback.reasons.includes("2w_other_state")) lines.push("Asked for a call back (2W licence from another state).");
+  if (draft.callback.reasons.includes("own_ll")) lines.push("Asked for a call back: will arrange their own learner's licence (LL); call to plan the lessons.");
   if (draft.callback.reasons.includes("no_preferred_slot")) lines.push("Asked for a call back: not getting the preferred slot.");
-  if (draft.callback.requested && !draft.callback.reasons.some((r) => r === "2w_other_state" || r === "no_preferred_slot")) lines.push("Asked for a call back.");
+  if (draft.callback.requested && !draft.callback.reasons.some((r) => r === "2w_other_state" || r === "no_preferred_slot" || r === "own_ll")) lines.push("Asked for a call back.");
   if (draft.callback.preferredTime) lines.push(`Preferred time to call: ${callbackTimeLabel(draft.callback.preferredTime) ?? draft.callback.preferredTime}.`);
   if (draft.signals?.slotsTaken && reason === "slots_taken") lines.push("The slots they picked were taken while they were booking.");
   if (draft.journey.licence4W === "dl") lines.push("This customer already has a 4W driving licence: we can offer him our 2W RTO services (two-wheeler licence work).");

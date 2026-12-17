@@ -214,7 +214,7 @@ export default function HomepageLocationSearch() {
                 type="button"
                 onClick={useCurrentLocation}
                 disabled={busy}
-                className="absolute left-[11px] top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full text-[#00CE84] transition hover:bg-[#00CE84]/10 disabled:opacity-50 lg:-left-[9px]"
+                className="absolute left-[8px] top-1/2 z-10 grid h-11 w-11 lg:h-9 lg:w-9 -translate-y-1/2 place-items-center rounded-full text-[#00CE84] transition hover:bg-[#00CE84]/10 disabled:opacity-50 lg:-left-[9px]"
                 aria-label="Use my location"
                 title="Use my location"
               >

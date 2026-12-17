@@ -121,10 +121,10 @@ const FORM = {
 test("the summary shows exactly what was chosen", () => {
   const rows = Object.fromEntries(selectionRows(FORM, { rtoNames: ["4W Learner's Licence"] }).map((r) => [r.key, r.value]));
   assert.equal(rows.course, "Mini Course - Flyover");
-  assert.equal(rows.rto, "4W Learner's Licence", "bring-my-own-LL is coming soon: a saved choice of it is ignored and the licence help shows");
+  assert.equal(rows.rto, undefined, "bring-my-own-LL is a callback: no licence help is bought");
   assert.equal(rows.location, "HSR Layout, Bengaluru");
   assert.equal(rows.licence, "Not yet");
-  assert.equal(rows["ll-own"], undefined, "bring-my-own-LL is coming soon");
+  assert.equal(rows["ll-own"], "Getting my own", "the saved choice is shown");
   const withHelp = Object.fromEntries(selectionRows({ ...FORM, arrangesOwnLL: false }, { rtoNames: ["Learner's + driving licence"] }).map((r) => [r.key, r.value]));
   assert.equal(withHelp.rto, "Learner's + driving licence");
   assert.equal(rows.start, formatLongDate("2026-12-14"));
@@ -155,7 +155,7 @@ test("missing information is left out, never invented", () => {
 
 // ---- the Learner's Licence requirement
 test("page 2 for a customer with no 4W licence: 4W LL+DL selected by default, a popup when it is removed", () => {
-  assert.equal(LL_SELF_ARRANGE_ENABLED, false, "bring-my-own-LL is coming soon (built last)");
+  assert.equal(LL_SELF_ARRANGE_ENABLED, true, "bring-my-own-LL is available (a callback)");
   const sec = read("src/components/booking/LicenceServiceSection.jsx");
   assert.match(sec, /How do you want to handle your licence\?/);
   for (const id of ["licence-opt-bundle", "licence-opt-ll", "licence-opt-own", "licence-save"]) assert.ok(sec.includes(id), id);

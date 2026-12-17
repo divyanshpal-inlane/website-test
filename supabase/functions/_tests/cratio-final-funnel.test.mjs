@@ -249,3 +249,20 @@ test("every Cratio webhook field we have data for is sent under the key the CRM 
   }
   assert.equal(lead.utm_content, "MetaToWebsite");
 });
+
+test("I'll get my own LL: a CALL BACK lead with the course and licence info, no price, service type 4W learning, and a clear note", () => {
+  const draft = buildDraft(make({
+    callbacks: [{ reason: "own_ll", preferred_time: null, created_at: iso(2), updated_at: iso(3) }],
+    events: [evt("dl_status_selected", 1, { dl_status: "4W_none" }), evt("course_selected", 1, { course_id: "c1", course_price: 7000 })],
+    eventCourse: { id: "c1", name: "Comprehensive/Beginner's course", price: 7000, lessons: 10 }, quotedOffer: 7000 }));
+  const rest = funnelRestRecord(draft, "callback_requested");
+  const webhook = buildLeadFromRules(draft, "callback_requested", { stage: rest["Lead Stage"], nowIso: iso(12) });
+  assert.equal(webhook.leadStage, "CALL BACK");
+  assert.equal(webhook.fourWheelerDl, "no");
+  assert.equal(webhook.courseApplicable, "Beginner course- License Yes");
+  assert.equal(webhook.serviceType, "4W learning");
+  for (const field of ["courseFee", "expectedRevenue", "priceOffered"]) assert.equal(webhook[field] ?? "", "", field + ": no money is taken at this step");
+  assert.match(String(webhook.additionalNotes), /own learner's licence/);
+  assert.match(String(webhook.nextFollowUpNotes), /arrange their own learner's licence/);
+  assert.doesNotMatch(String(webhook.additionalNotes), /Rs 7000/);
+});

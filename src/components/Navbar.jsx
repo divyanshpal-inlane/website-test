@@ -784,7 +784,7 @@ const Navbar2 = ({
                 fontFamily: "Bricolage Grotesque",
                 fontWeight: 600,
                 color: "#000000",
-                fontSize: "0.7rem",
+                fontSize: "0.75rem",
                 textAlign: "center",
               }}
             >
@@ -829,7 +829,7 @@ const Navbar2 = ({
                     fontFamily: "Bricolage Grotesque",
                     fontWeight: 600,
                     color: "#000000",
-                    fontSize: "0.7rem",
+                    fontSize: "0.75rem",
                     textAlign: "center",
                   }}
                 >

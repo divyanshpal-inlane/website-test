@@ -32,20 +32,17 @@ test("prior confirmed requests lock the phone even when an old client omitted bo
   await assert.doesNotReject(assertNoCallbackLock(clientFor("unrelated", {}), phone));
 });
 
-test("talk to an expert and 'Times don't work?' never block booking or payment, even on old rows that carry booking_locked", async () => {
-  for (const [answers, origin] of [[{ booking_locked: true, origin: "expert" }, "expert"], [{ booking_locked: true, origin: "schedule" }, "schedule"], [{ origin: "expert" }, "expert"], [{}, "schedule"]]) {
-    const client = clientFor("no_preferred_slot", answers);
-    assert.equal(await hasCallbackLock(client, "lead"), false, origin);
-    await assert.doesNotReject(assertNoCallbackLock(client, `+91 ${phone}`));
-    await assert.doesNotReject(assertLearnerHasNoCallbackLock(client, "learner"));
-  }
+test("talk to an expert and 'Times don't work?' lock booking and payment like every other callback", async () => {
+  const client = clientFor("no_preferred_slot", { origin: "expert" });
+  assert.equal(await hasCallbackLock(client, "lead"), true);
+  await assert.rejects(assertNoCallbackLock(client, `+91 ${phone}`), { code: "callback_already_requested" });
 });
 
 import { handleCallbackRequest } from "../_shared/salesCallback.ts";
 
 const LEAD = "11111111-1111-4111-8111-111111111111";
 
-test("requesting an expert or slot callback stores the request without locking, and repeats are harmless", async () => {
+test("requesting an expert or slot callback is stored once and locks the phone", async () => {
   const session = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   for (const origin of ["expert", "schedule"]) {
     const db = createFakeFunnelDb({
@@ -55,14 +52,11 @@ test("requesting an expert or slot callback stores the request without locking, 
     });
     const first = await handleCallbackRequest({ client_session_id: session, reason: "no_preferred_slot", origin }, { client: db.client });
     assert.deepEqual([first.requested, first.alreadyRequested], [true, false], origin);
-    const row = db.tables.funnel_callback_requests[0];
-    assert.equal(row.answers.booking_locked, false);
-    assert.equal(row.answers.origin, origin);
-    assert.equal(await hasCallbackLock(db.client, LEAD), false);
-    await assert.doesNotReject(assertNoCallbackLock(db.client, phone), "the customer can still book and pay");
-    const again = await handleCallbackRequest({ client_session_id: session, reason: "no_preferred_slot", origin }, { client: db.client });
-    assert.equal(again.alreadyRequested, true);
-    assert.equal(db.tables.funnel_callback_requests.length, 1, "no duplicate request");
+    assert.equal(db.tables.funnel_callback_requests[0].answers.booking_locked, true);
+    assert.equal(await hasCallbackLock(db.client, LEAD), true);
+    await assert.rejects(assertNoCallbackLock(db.client, phone), { code: "callback_already_requested" });
+    assert.equal((await handleCallbackRequest({ client_session_id: session, reason: "no_preferred_slot", origin }, { client: db.client })).alreadyRequested, true);
+    assert.equal(db.tables.funnel_callback_requests.length, 1);
   }
 });
 
@@ -78,4 +72,21 @@ test("a licence callback still locks the lead and answers with alreadyRequested"
   assert.equal(db.tables.funnel_callback_requests[0].answers.booking_locked, true);
   assert.equal(await hasCallbackLock(db.client, LEAD), true);
   await assert.rejects(assertNoCallbackLock(db.client, phone), { code: "callback_already_requested" });
+});
+
+test("I'll get my own LL is a locking licence callback: stored once, answers kept, booking and payment closed", async () => {
+  const session = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const db = createFakeFunnelDb({
+    funnel_leads: [{ id: LEAD, phone_normalized: phone }],
+    lead_sessions: [{ id: "s", client_session_id: session, lead_id: LEAD }],
+    Learner: [], booking: [], funnel_callback_requests: [],
+  });
+  const body = { client_session_id: session, reason: "own_ll", answers: { licence4W: "none", ownLl: true, junk: 1 }, origin: "licence" };
+  const first = await handleCallbackRequest(body, { client: db.client });
+  assert.deepEqual([first.requested, first.alreadyRequested], [true, false]);
+  assert.deepEqual(db.tables.funnel_callback_requests[0].answers, { licence4W: "none", ownLl: true, booking_locked: true, origin: "licence" });
+  assert.equal((await handleCallbackRequest(body, { client: db.client })).alreadyRequested, true);
+  assert.equal(db.tables.funnel_callback_requests.length, 1);
+  await assert.rejects(assertNoCallbackLock(db.client, phone), { code: "callback_already_requested" });
+  await assert.rejects(handleCallbackRequest({ ...body, answers: { licence4W: "none" }, client_session_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }, { client: db.client }), { code: "validation_error" });
 });

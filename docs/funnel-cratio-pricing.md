@@ -29,4 +29,4 @@ Cratio must show the price the customer was actually shown. The funnel records t
 
 ## Webhook field keys (update)
 
-The Cratio webhook maps Campaign Content from `utm_content` (not `campaignContent`), so both keys are sent. Additional Notes for a first-50% booking now start with "Paid the first 50%" instead of "Paid in full". A callback customer who later pays is re-posted with the new stage and prices when `webhook_updates_existing` is on; see `docs/funnel-soft-callbacks.md`.
+The Cratio webhook maps Campaign Content from `utm_content` (not `campaignContent`), so both keys are sent. Additional Notes for a first-50% booking now start with "Paid the first 50%" instead of "Paid in full". Every callback (expert, slot, licence) ends the journey at the thank-you page and locks booking for that phone.

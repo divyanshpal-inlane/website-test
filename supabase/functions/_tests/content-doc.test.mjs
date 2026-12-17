@@ -167,7 +167,7 @@ test("review and pay: Step 3 of 3, 'Your plan', the payment card and the pay but
 
 test("licence help (no car licence): the document's section, popup and own-LL card", () => {
   const sec = read("src/components/booking/LicenceServiceSection.jsx");
-  for (const t of ["We've added licence help for you", "You need a learner's licence before your first lesson. We handle the forms, documents and RTO visits.", "How do you want to handle your licence?", "We do it all, LL now and DL test later.", "We get your LL made; you handle the DL test.", "I'll get my own LL", "You arrange it; we schedule lessons once it's ready.", "You're getting your own learner's licence", "Changed your mind? Add"]) assert.ok(sec.includes(t), t);
+  for (const t of ["We've added licence help for you", "You need a learner's licence before your first lesson. We handle the forms, documents and RTO visits.", "How do you want to handle your licence?", "We do it all, LL now and DL test later.", "We get your LL made; you handle the DL test.", "I'll get my own LL", "You arrange it; our team will call you to plan your lessons.", "You're getting your own learner's licence", "Changed your mind? Add"]) assert.ok(sec.includes(t), t);
   assert.doesNotMatch(sec, /Your course stays valid for X days|change or cancel/);
 });
 

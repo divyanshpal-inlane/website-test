@@ -304,6 +304,7 @@ export function followUpFor(draft: Draft, reason: EndReason): string {
     case "dp_paid":
       return `Paid the down payment. ${upsell} Customer is ${who}.`;
     case "callback_requested":
+      if (draft.callback.reasons.includes("own_ll")) return `Asked for a call back: will arrange their own learner's licence (LL). Call to confirm when the LL will be ready and plan the classes${draft.selections.course?.name ? ` for ${draft.selections.course.name}` : ""}. Customer is ${who}.`;
       return `Asked for a call back${draft.callback.preferredTime ? ` (${draft.callback.preferredTime})` : ""}. Help them book${draft.selections.course?.name ? ` ${draft.selections.course.name}` : " classes"}${draft.selections.startDate ? ` starting ${draft.selections.startDate}` : ""}. ${tail} Customer is ${who}.`;
     case "no_slot":
       return `We could not offer a schedule. Call with other times or dates, then ${tail} Customer is ${who}.`;

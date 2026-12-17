@@ -55,12 +55,14 @@ test("polygon: outside = the 1,000 reservation (Cratio anchor for 'DP paid - LL/
   assert.match(read("supabase/functions/_shared/cratioAnchors.ts"), /RTO_AND_CLASS_DP_PAID/);
 });
 
-test("opting out of LL+DL opens the popup: '4W LL only' uses the regular course checkout; 'Bring my own LL' is COMING SOON (built last) and cannot be chosen", () => {
-  assert.equal(LL_SELF_ARRANGE_ENABLED, false);
+test("opting out of LL+DL opens the popup: '4W LL only' uses the regular course checkout; \"I'll get my own LL\" is a callback and can be chosen", () => {
+  assert.equal(LL_SELF_ARRANGE_ENABLED, true);
   const sec = read("src/components/booking/LicenceServiceSection.jsx");
-  assert.match(sec, /comingSoon: !LL_SELF_ARRANGE_ENABLED/);
-  assert.match(sec, /disabled=\{o\.comingSoon\}/);
-  assert.match(sec, /Coming soon/);
+  assert.doesNotMatch(sec, /Coming soon|comingSoon/);
   assert.match(sec, /testId: "licence-opt-ll"/);
-  assert.match(read("src/pages/booking/SchedulePage.jsx"), /if \(!LL_SELF_ARRANGE_ENABLED\) return;/);
+  const page = read("src/pages/booking/SchedulePage.jsx");
+  assert.match(page, /if \(!LL_SELF_ARRANGE_ENABLED\) return;/);
+  assert.match(page, /const ownLlCallback = LL_SELF_ARRANGE_ENABLED && licenceFirst && form\.arrangesOwnLL === true;/);
+  assert.match(page, /reason="own_ll"/);
+  assert.match(page, /ownLlCallback \|\|/, "Review & pay stays closed until the call");
 });

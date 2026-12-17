@@ -38,7 +38,10 @@ test("2W answer: anything else is refused", () => {
 
 // ───────── the Sales callback ─────────
 test("callback: the ONE reason needs exactly the answers that lead to it", () => {
-  assert.deepEqual([...CALLBACK_REASONS], ["2w_other_state", "no_4w_no_2w", "no_preferred_slot"]);
+  assert.deepEqual([...CALLBACK_REASONS], ["2w_other_state", "no_4w_no_2w", "own_ll", "no_preferred_slot"]);
+  // "I'll get my own LL": needs the no-4W answer AND the own-LL statement, nothing else
+  assert.deepEqual(answersFor("own_ll", { licence4W: "none", ownLl: true, junk: 1 }), { ok: true, value: { licence4W: "none", ownLl: true } });
+  for (const a of [{ licence4W: "none" }, { licence4W: "none", ownLl: false }, { licence4W: "dl", ownLl: true }, null]) assert.equal(answersFor("own_ll", a).ok, false, JSON.stringify(a));
   assert.deepEqual(answersFor("2w_other_state", { licence4W: "none", has2W: true, sameState: false, junk: 1 }), { ok: true, value: { licence4W: "none", has2W: true, sameState: false } });
   // a visitor cannot ask for a callback they were not owed
   for (const a of [

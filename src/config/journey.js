@@ -22,9 +22,10 @@ const wholeNumber = (value, fallback) => {
 export const DP_EARLIEST_START_DAYS = wholeNumber(ENV.VITE_DP_EARLIEST_START_DAYS, 10);
 export const OPERATIONAL_WINDOW_DAYS = wholeNumber(ENV.VITE_OPERATIONAL_WINDOW_DAYS, 10);
 export const SHOW_INSTRUCTOR_NAMES = String(ENV.VITE_SHOW_INSTRUCTOR_NAMES ?? "true").toLowerCase() !== "false";
-// "Bring my own LL": COMING SOON. It is built last, so for now the option is shown in the licence popup as "Coming soon" and cannot be
-// chosen (Ops handle it comes later). Set VITE_LL_SELF_ARRANGE=on to switch the whole path on (it is already built and tested).
-export const LL_SELF_ARRANGE_ENABLED = String(ENV.VITE_LL_SELF_ARRANGE ?? "off").toLowerCase() === "on";
+// "I'll get my own LL": available. Choosing it is a callback, exactly like "no 4W licence + a 2W licence from another state": the
+// customer is told our team will call, a CALL BACK lead is created, and booking stays closed until that call. Set
+// VITE_LL_SELF_ARRANGE=off to hide the option again (a kill switch, not a rollout flag).
+export const LL_SELF_ARRANGE_ENABLED = String(ENV.VITE_LL_SELF_ARRANGE ?? "on").toLowerCase() !== "off";
 // Where "Refer & Earn" (navbar, confirmation page) goes. No referral page exists on the website yet, so by default it opens the Lane
 // app sign-in (where learners have their referral code). Override with VITE_REFER_URL once a real page exists.
 export const REFER_AND_EARN_URL = ENV.VITE_REFER_URL || "https://inlane.in/signup";

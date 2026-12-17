@@ -2,12 +2,13 @@
 //   - 2w_other_state  a 2W LL/DL, but not from the home state
 //   - no_preferred_slot  on the schedule page: "I'm not getting my preferred slot", call me back (no answers needed)
 //   - no_4w_no_2w  neither a 4W nor a 2W licence
+//   - own_ll  "I'll get my own LL": no 4W licence, the customer will arrange their own learner's licence
 // No booking is made. The request is stored (one row per session and reason; asking again is harmless) so Sales has
 // something to work from, and the Cratio anchor is called (a labelled placeholder today: see cratioAnchors.ts).
 //
 // The visitor must already have signed up (a captured lead is required: the sign-up gate runs before the funnel).
 
-import { CALLBACK_REASONS, hasCallbackLock, isConfirmedCallbackReason, isLockingCallbackReason } from "./callbackLock.ts";
+import { CALLBACK_REASONS, hasCallbackLock, isConfirmedCallbackReason } from "./callbackLock.ts";
 export { CALLBACK_REASONS } from "./callbackLock.ts";
 import { BookingError } from "./errors.ts";
 import { cratioSalesCallbackLead, runAnchor } from "./cratioAnchors.ts";
@@ -37,6 +38,8 @@ export function answersFor(reason: CallbackReason, raw: unknown): { ok: true; va
   if (reason === "no_preferred_slot") return { ok: true, value: {} };
   const a = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   if (a.licence4W !== "none") return { ok: false };
+  // "I'll get my own LL": no 4W licence and the customer will arrange their own learner's licence
+  if (reason === "own_ll") return a.ownLl === true ? { ok: true, value: { licence4W: "none", ownLl: true } } : { ok: false };
   if (reason === "no_4w_no_2w") {
     if (a.has2W !== false || a.sameState != null) return { ok: false };
     return { ok: true, value: { licence4W: "none", has2W: false, sameState: null } };
@@ -102,9 +105,9 @@ export async function handleCallbackRequest(body: CallbackBody, deps: { client: 
   const leadId = await resolveSessionLead(client, sessionId);
 
   await assertLeadHasNoFunnelPurchase(client, leadId);
-  // only a licence callback that already ended the journey short-circuits; a soft callback is stored (idempotently) and never blocks
-  if (isLockingCallbackReason(reason) && await hasCallbackLock(client, leadId)) return { ok: true, requested: true, alreadyRequested: true };
-  const storedAnswers = { ...answers.value, booking_locked: isLockingCallbackReason(reason), origin: reason !== "no_preferred_slot" ? "licence" : body.origin === "expert" ? "expert" : "schedule" };
+  // a lead that already asked for a callback needs no second request
+  if (await hasCallbackLock(client, leadId)) return { ok: true, requested: true, alreadyRequested: true };
+  const storedAnswers = { ...answers.value, booking_locked: true, origin: reason !== "no_preferred_slot" ? "licence" : body.origin === "expert" ? "expert" : "schedule" };
   const bookingContext = body.bookingContext as { courseId?: unknown; startDate?: unknown } | null;
   const savedContext = reason === "no_preferred_slot" && body.origin !== "expert" ? {
     ...(isUuid(bookingContext?.courseId) ? { courseId: bookingContext!.courseId } : {}),

@@ -210,7 +210,7 @@ const Footer = () => {
       fontFamily: "Bricolage Grotesque",
       mb: 0.5,
       display: "block",
-      lineHeight: { xs: "26px", sm: "26px", md: "26px" },
+      lineHeight: { xs: "34px", sm: "26px", md: "26px" },
       "&:hover": { color: "#00CE84" },
     },
     footerIcons: {
@@ -230,7 +230,7 @@ const Footer = () => {
       mb: 1,
       fontSize: { xs: "14px", sm: "15px", md: "15px" },
       fontFamily: "Bricolage Grotesque",
-      lineHeight: { xs: "26px", sm: "26px", md: "26px" },
+      lineHeight: { xs: "34px", sm: "26px", md: "26px" },
     },
     footerContactSubHeading: {
       fontWeight: 600,

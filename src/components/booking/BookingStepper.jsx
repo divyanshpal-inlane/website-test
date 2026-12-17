@@ -40,7 +40,7 @@ export default function BookingStepper({ step, step2Label = 'Schedule' }) {
           />
         </div>
 
-        <ol className='mt-2 flex list-none items-start gap-1 text-center text-[11px] leading-[1.35] sm:text-[13px]'>
+        <ol className='mt-2 flex list-none items-start gap-1 text-center text-[12px] leading-[1.35] sm:text-[13px]'>
           {steps.map((s, i) => {
             const done = i < index;
             const active = i === index;

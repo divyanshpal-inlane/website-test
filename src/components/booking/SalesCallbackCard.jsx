@@ -6,6 +6,7 @@ import CallbackRequestButton from "./CallbackRequestButton";
 export default function SalesCallbackCard({ reason, answers, phone }) {
   const [declined, setDeclined] = useState(false);
   const shown = formatPhone(phone);
+  const ownLl = reason === "own_ll";
 
   return (
     <section className="lane-card" data-testid="sales-callback" data-reason={reason}>
@@ -16,7 +17,9 @@ export default function SalesCallbackCard({ reason, answers, phone }) {
         <div className="min-w-0">
           <h2 className="lane-h3">Let's sort this on a quick call</h2>
           <p className="lane-body mt-2">
-            Licences from other states need a few extra checks. We'll call you{shown ? ` on ${shown}` : ""} and plan your next steps together.
+            {ownLl
+              ? "Since you'll arrange your own learner's licence, we'll call you"
+              : "Licences from other states need a few extra checks. We'll call you"}{shown ? ` on ${shown}` : ""} and plan your next steps together.
           </p>
           <div className="mt-4" data-testid="callback-ask">
             <p className="text-[14px] font-bold text-lane-ink">Please confirm that you want us to call you.</p>
@@ -36,7 +39,7 @@ export default function SalesCallbackCard({ reason, answers, phone }) {
             </div>
             {declined && (
               <p className="lane-meta mt-3" role="status" data-testid="callback-declined">
-                No problem, we won't call you. You can change your answers above, or tap "Call me back" whenever you'd like us to.
+                No problem, we won't call you. {ownLl ? "You can pick our licence help instead, or " : "You can change your answers above, or "}tap "Call me back" whenever you'd like us to.
               </p>
             )}
           </div>
