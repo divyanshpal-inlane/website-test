@@ -8,16 +8,17 @@ import { beforeEach, test } from "node:test";
 const require = createRequire(import.meta.url);
 const { build } = createRequire(require.resolve("vite"))("esbuild");
 const mocks = {
-  react: `export const useEffect=()=>{}, useRef=()=>({current:false}), useState=(x)=>[x,v=>globalThis.reviewWorld.messages.push(v)];`,
+  react: `export const useEffect=(fn,deps)=>globalThis.reviewWorld.effects.push({fn,deps}), useRef=()=>({current:false}), useState=(x)=>[x,v=>globalThis.reviewWorld.messages.push(v)];`,
   "react-router-dom": `export const Navigate='Navigate',useNavigate=()=> (...args)=>globalThis.reviewWorld.navigation.push(args);`,
   "lucide-react": `export const ArrowLeft='ArrowLeft';`,
-  BookingContext: `export const useBooking=()=>({...globalThis.reviewWorld, setForm:patch=>{Object.assign(globalThis.reviewWorld.form,patch);},setCustomer:()=>{},setBookingResult:r=>{globalThis.reviewWorld.bookingResult=r;}});`,
+  BookingContext: `export const useBooking=()=>({...globalThis.reviewWorld, setForm:patch=>{Object.assign(globalThis.reviewWorld.form,patch);},setCustomer:()=>{},setBookingResult:r=>{const w=globalThis.reviewWorld;w.bookingResult=typeof r==='function'?r(w.bookingResult):r;}});`,
   useBookingConfig: `export const useBookingConfig=()=>({config:globalThis.reviewWorld.config,loading:false});`,
   useCreateBooking: `export const useCreateBooking=()=>({creating:false,resetKey:()=>{},create:async payload=>{globalThis.reviewWorld.creates++;globalThis.reviewWorld.lastCreate=payload;return globalThis.reviewWorld.created;}});`,
   useRazorpayCheckout: `export const useRazorpayCheckout=()=>({openCheckout:async options=>{globalThis.reviewWorld.checkouts.push(options);if(globalThis.reviewWorld.checkoutError)throw globalThis.reviewWorld.checkoutError;return {};}});`,
   useRtoQuote: `export const useRtoQuote=()=>({quote:globalThis.reviewWorld.quote,loading:globalThis.reviewWorld.quoteLoading,error:null});`,
-  bookingApi: `export const checkFunnelPurchase=async()=>{},extendBookingHold=async()=>({}),getBookingHoldStatus=async()=>({}),confirmBooking=async()=>({success:true}),verifyRazorpayPayment=async()=>{},approveBookingPayment=async()=>{globalThis.reviewWorld.approvals++;return {};},sendBookingOnboardingEmail=async()=>{},getSoftHoldStatus=async()=>{},isSlotConflict=()=>false,isHoldExpired=()=>false,isHoldInvalid=()=>false;
-    export const createRazorpayOrder=async()=>{globalThis.reviewWorld.orders++;return globalThis.reviewWorld.order;};`,
+  bookingApi: `export const checkFunnelPurchase=async()=>{},extendBookingHold=async()=>({}),getBookingHoldStatus=async (...args)=>{const w=globalThis.reviewWorld;w.holdStatusCalls.push(args);return w.holdStatus;},confirmBooking=async()=>({success:true}),verifyRazorpayPayment=async()=>{},approveBookingPayment=async()=>{globalThis.reviewWorld.approvals++;return {};},sendBookingOnboardingEmail=async()=>{},getSoftHoldStatus=async()=>{},isSlotConflict=()=>false,isHoldExpired=()=>false,isHoldInvalid=()=>false;
+    export const createRazorpayOrder=async (payload)=>{const w=globalThis.reviewWorld; w.orders++;w.lastOrder=payload;if(w.orderError)throw w.orderError;return w.order;};
+    export const changeHeldBookingPaymentPlan=async (...args)=>{const w=globalThis.reviewWorld;w.planChanges.push(args);if(w.planError)throw w.planError;return w.savedPlan;};`,
   bookingRules: `export const getBookingRules=()=>({installmentModes:['full','first_half'],paymentMode:globalThis.reviewWorld.mode,contactOtpEnabled:globalThis.reviewWorld.contactOtpEnabled,paymentModuleEnabled:globalThis.reviewWorld.mode!=='test'});`,
   bookingSteps: `export const bookingStep2Label=()=>'';`,
   serviceSelection: `export const includesClasses=()=>true,buildQualification=()=>({}),needsLicenceFirst=()=>Boolean(globalThis.reviewWorld.licenceFirst),usesSlots=()=>globalThis.reviewWorld.direct;`,
@@ -63,7 +64,7 @@ beforeEach(() => {
     quote: { summary: { total: 10500 } }, created: saved(), bookingResult: null,
     order: { amount: 525000, orderId: "order_test", keyId: "rzp_test_example", currency: "INR" },
     mode: "gateway_test", direct: false, creates: 0, orders: 0, approvals: 0,
-    messages: [], checkouts: [], navigation: [],
+    messages: [], checkouts: [], navigation: [], planChanges: [], effects: [], holdStatusCalls: [],
   };
 });
 
@@ -194,6 +195,102 @@ test("paid confirmation retries use the saved price without creating an order", 
   assert.equal(w.navigation[0][1].state.summary.paidToday, 5250);
 });
 
+test("a held booking can switch both ways after returning to review, without releasing slots or creating another booking", async () => {
+  const w = globalThis.reviewWorld;
+  w.direct = true;
+  w.form.installmentMode = "full";
+  const heldSlots = [{ lesson: 1, date: "2027-01-01", start_time: "17:00", end_time: "18:00" }];
+  w.created = { ...saved(7000, "full"), heldSlots };
+  await section(Page()).onPay();
+  assert.equal(w.form.softHold, null);
+  assert.equal(section(Page()).installmentLocked, false);
+
+  w.savedPlan = { installment: saved(7000).installment, locked: false };
+  await section(Page()).onInstallmentChange("first_half");
+  assert.equal(section(Page()).amounts.payNow, 3500);
+  assert.equal(section(Page()).amounts.dueLater, 3500);
+  w.savedPlan = { installment: saved(7000, "full").installment, locked: false };
+  await section(Page()).onInstallmentChange("full");
+  assert.equal(section(Page()).amounts.payNow, 7000);
+  assert.deepEqual(w.planChanges, [["booking", "first_half"], ["booking", "full"]]);
+  assert.equal(w.bookingResult.booking.heldSlots, heldSlots);
+  assert.equal(w.creates, 1);
+  w.order.amount = 700000;
+  await section(Page()).onPay();
+  assert.equal(w.lastOrder.installmentMode, "full");
+  assert.equal(w.checkouts[0].amount, 7000);
+});
+
+test("a legacy hold response or invalid split cannot overwrite the last confirmed price", async () => {
+  const w = globalThis.reviewWorld;
+  w.direct = true;
+  w.form.installmentMode = "full";
+  w.bookingResult = { booking: saved(7000, "full"), customer: w.form.customer, status: "awaiting_payment" };
+  const original = w.bookingResult;
+  for (const response of [
+    { held: true, expiresAt: "2027-01-01T00:00:00Z", extended: true },
+    { installment: { mode: "first_half", installment1: 0, installment2: 7000 }, locked: false },
+  ]) {
+    w.savedPlan = response;
+    assert.equal(await section(Page()).onInstallmentChange("first_half"), false);
+    assert.equal(w.bookingResult, original);
+    assert.equal(w.form.installmentMode, "full");
+    assert.equal(section(Page()).amounts.payNow, 7000);
+    assert.ok(w.messages.some(m => m?.message?.includes("couldn't confirm the new payment option")));
+  }
+  assert.equal(w.orders, 0);
+});
+
+test("reopening review recovers a missing installment from the live hold without rebuilding the booking", async () => {
+  const w = globalThis.reviewWorld;
+  w.direct = true;
+  const booking = saved(7000);
+  const { installment, ...missingInstallment } = booking;
+  w.bookingResult = { booking: missingInstallment, customer: w.form.customer, status: "awaiting_payment" };
+  w.holdStatus = { held: true, paymentPlan: { installment, locked: false } };
+  const beforeRecovery = section(Page());
+  assert.equal(beforeRecovery.disabled, true);
+  assert.equal(beforeRecovery.amounts, null);
+  const holdEffect = w.effects.find(({deps}) => deps?.[0] === booking.bookingId && deps[1] === true);
+  assert.ok(holdEffect);
+  const stop = holdEffect.fn();
+  await Promise.resolve();
+  stop();
+  assert.deepEqual(w.holdStatusCalls, [[booking.bookingId, { includePaymentPlan: true }]]);
+  assert.equal(section(Page()).amounts.payNow, 3500);
+  assert.equal(w.bookingResult.booking.heldSlots, booking.heldSlots);
+  assert.equal(w.creates, 0);
+  assert.equal(w.orders, 0);
+});
+
+test("review updates to a payment plan locked by another checkout", async () => {
+  const w = globalThis.reviewWorld;
+  w.direct = true;
+  w.bookingResult = { booking: saved(7000, "full"), customer: w.form.customer, status: "awaiting_payment" };
+  w.savedPlan = { installment: saved(7000, "full").installment, locked: true };
+  assert.equal(await section(Page()).onInstallmentChange("first_half"), false);
+  assert.equal(section(Page()).installmentLocked, true);
+  assert.equal(section(Page()).amounts.payNow, 7000);
+  assert.equal(w.creates, 0);
+});
+
+test("another tab changing the amount requires a fresh pay click", async () => {
+  const w = globalThis.reviewWorld;
+  w.direct = true;
+  w.bookingResult = { booking: saved(7000, "full"), customer: w.form.customer, status: "awaiting_payment" };
+  w.orderError = Object.assign(new Error("Review the updated amount"), {
+    code: "payment_plan_changed", details: { installment: saved(7000).installment, locked: false },
+  });
+  await section(Page()).onPay();
+  assert.equal(w.checkouts.length, 0);
+  assert.equal(section(Page()).amounts.payNow, 3500);
+  w.orderError = null;
+  w.order.amount = 350000;
+  await section(Page()).onPay();
+  assert.equal(w.lastOrder.installmentMode, "first_half");
+  assert.equal(w.checkouts[0].amount, 3500);
+});
+
 test("closing checkout and requesting 50% preserves the original full-payment booking", async () => {
   const w = globalThis.reviewWorld;
   w.direct = true;
@@ -285,4 +382,9 @@ test("payment options are disabled for a saved booking while payment retry stays
   const unlocked = findButtons(module.exports.default({ ...props, installmentLocked: false }));
   assert.equal(Boolean(unlocked[0].disabled), false);
   assert.equal(Boolean(unlocked[1].disabled), false);
+  const unavailable = module.exports.default({ ...props, totalAmount: 0, amounts: null });
+  const text = (node) => Array.isArray(node) ? node.map(text).join("")
+    : typeof node === "string" ? node : node && typeof node === "object" ? text(node.children || []) : "";
+  assert.doesNotMatch(text(unavailable), /₹0/);
+  assert.equal(findButtons(unavailable)[2].disabled, true);
 });

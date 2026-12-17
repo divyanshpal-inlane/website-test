@@ -15,10 +15,11 @@ import { paymentAmounts } from "../../utils/reviewPricing";
  */
 export default function PaymentSection({
   totalAmount,
-  amounts = null,
+  amounts,
   disabled = false,
   installmentMode,
   installmentLocked = false,
+  savingPaymentPlan = false,
   modes,
   onInstallmentChange,
   onPay,
@@ -30,10 +31,12 @@ export default function PaymentSection({
 }) {
   const [agreed, setAgreed] = useState(false);
 
-  const selected = amounts || paymentAmounts(totalAmount, installmentMode);
-  const half = installmentMode === "first_half" && amounts ? amounts : paymentAmounts(totalAmount, "first_half");
-  const payNow = selected?.payNow ?? 0;
-  const rest = half?.dueLater ?? 0;
+  // Explicit null means Review could not verify the saved payment amounts.
+  const selected = amounts === undefined ? paymentAmounts(totalAmount, installmentMode) : amounts;
+  const half = selected?.mode === "first_half" ? selected : paymentAmounts(selected?.total, "first_half");
+  const payNow = selected?.payNow;
+  const rest = half?.dueLater;
+  const displayAmount = (value) => value == null ? "—" : formatINR(value);
   const isHalfSelected = installmentMode === "first_half";
 
   const options = (
@@ -54,10 +57,10 @@ export default function PaymentSection({
             <button
               key={mode}
               type="button"
-              disabled={paying || installmentLocked}
+              disabled={paying || installmentLocked || savingPaymentPlan}
               aria-pressed={active}
-              onClick={() => {
-                onInstallmentChange(mode);
+              onClick={async () => {
+                if (await onInstallmentChange(mode) === false) return;
                 // Funnel: `payment_option_selected` — the installment plan the
                 // customer picked. The idempotency target is the mode itself,
                 // so a customer who toggles between options produces at most
@@ -75,7 +78,7 @@ export default function PaymentSection({
                 active
                   ? "border-lane-green bg-lane-palelime shadow-sticker"
                   : "border-lane-ink bg-white shadow-sticker-sm hover:-translate-y-0.5 hover:shadow-sticker"
-              } ${paying || installmentLocked ? "cursor-not-allowed opacity-70" : ""}`}
+              } ${paying || installmentLocked || savingPaymentPlan ? "cursor-not-allowed opacity-70" : ""}`}
             >
               <div className="flex items-center gap-2.5">
                 <span
@@ -89,18 +92,20 @@ export default function PaymentSection({
                 <p className="text-[16px] font-extrabold text-lane-ink">{isHalf ? "Pay half now" : "Pay in full"}</p>
               </div>
               <p className="mt-3 text-[26px] font-extrabold leading-none tabular-nums text-lane-ink">
-                {formatINR(isHalf ? half?.payNow : totalAmount)}
+                {displayAmount(isHalf ? half?.payNow : selected?.total)}
                 <span className="ml-1.5 text-[13px] font-normal text-lane-grey">today</span>
               </p>
               <p className="lane-meta mt-2">
-                {isHalf ? `${formatINR(rest)} after your first lesson.` : "Nothing more to pay later."}
+                {isHalf ? `${displayAmount(rest)} after your first lesson.` : "Nothing more to pay later."}
               </p>
             </button>
           );
         })}
       </div>
 
-      <p className="mt-4 text-[12px] text-lane-grey">Secure payment with UPI, cards or netbanking</p>
+      <p className="mt-4 text-[12px] text-lane-grey" aria-live="polite">
+        {savingPaymentPlan ? "Saving your payment choice…" : "Secure payment with UPI, cards or netbanking"}
+      </p>
     </section>
   );
 
@@ -111,12 +116,12 @@ export default function PaymentSection({
       <div className="lane-card-sm" data-testid="pay-today">
         <div className="flex items-center justify-between">
           <span className="text-[16px] font-extrabold text-lane-ink">Pay today</span>
-          <span className="text-[22px] font-extrabold tabular-nums text-lane-ink">{formatINR(payNow)}</span>
+          <span className="text-[22px] font-extrabold tabular-nums text-lane-ink">{displayAmount(payNow)}</span>
         </div>
         {isHalfSelected ? (
           <div className="mt-2 flex items-center justify-between text-[13px] text-lane-grey">
             <span>After your first lesson</span>
-            <span className="font-semibold tabular-nums text-lane-ink">{formatINR(rest)}</span>
+            <span className="font-semibold tabular-nums text-lane-ink">{displayAmount(rest)}</span>
           </div>
         ) : null}
       </div>
@@ -150,7 +155,7 @@ export default function PaymentSection({
 
       <button
         type="button"
-        disabled={!agreed || paying || disabled || !selected}
+        disabled={!agreed || paying || savingPaymentPlan || disabled || !selected}
         onClick={onPay}
         className="lane-btn-primary lane-btn-lg lane-btn-block"
       >
@@ -161,7 +166,7 @@ export default function PaymentSection({
         ) : (
           <>
             <Lock className="h-4 w-4" aria-hidden="true" />
-            {payLabel || <>Pay {formatINR(payNow)} securely</>}
+            {payLabel || (selected ? <>Pay {formatINR(payNow)} securely</> : "Pay securely")}
           </>
         )}
       </button>

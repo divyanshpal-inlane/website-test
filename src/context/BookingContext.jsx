@@ -104,7 +104,10 @@ export function BookingProvider({ children }) {
   };
 
   const value = useMemo(
-    () => ({ form, bookingResult, setForm, setCustomer, setBookingResult: (r) => setState((p) => ({ ...p, bookingResult: r })), reset }),
+    () => ({ form, bookingResult, setForm, setCustomer, setBookingResult: (next) => setState((prev) => ({
+      ...prev,
+      bookingResult: typeof next === "function" ? next(prev.bookingResult) : next,
+    })), reset }),
     [form, bookingResult],
   );
 

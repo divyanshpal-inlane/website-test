@@ -70,6 +70,6 @@ test("the payment page: starts to pay only with a live hold, keeps it while payi
   assert.match(page, /if \(!paying \|\| !holdBookingId\) return undefined;[\s\S]{0,400}setInterval\(beat, 60_000\)/);
   assert.match(page, /const handleReviewHoldExpired = \(\) => \{[\s\S]{0,300}if \(busyRef\.current\) return;/);
   assert.match(page, /const handleBookingHoldExpired = \(\) => \{\s*if \(busyRef\.current\) return;/);
-  assert.match(page, /getBookingHoldStatus\(holdBookingId\)/);
+  assert.match(page, /getBookingHoldStatus\(holdBookingId,/);
   assert.match(page, /isHoldExpired\(e\) \|\| isHoldInvalid\(e\)\) \{\s*resetKey\(\);\s*setBookingResult\(null\);/);
 });

@@ -18,6 +18,7 @@ import {
   getSoftHoldStatus,
   extendBookingHold,
   getBookingHoldStatus,
+  changeHeldBookingPaymentPlan,
 } from "../../services/bookingApi";
 import { getBookingRules } from "../../services/bookingRules";
 import { isFullPaymentOnlyCourse } from "../../utils/fullPaymentOnly";
@@ -39,7 +40,7 @@ import { displayLocation } from "../../utils/locationLabel";
 import HoldTimer from "../../components/booking/HoldTimer";
 import { getFunnelSessionId, trackFunnelEvent } from "../../utils/funnelTracking";
 import { checkoutEmailVerified } from "../../utils/entryValidation";
-import { bookingPaymentAmounts, bookingPriceQuote, paymentAmounts, paymentAmountsChanged, toPaise } from "../../utils/reviewPricing";
+import { bookingPaymentAmounts, bookingPriceQuote, paymentAmounts, paymentAmountsChanged, toPaise, validateBookingPaymentPlan } from "../../utils/reviewPricing";
 
 const PHONE_RE = /^\d{10}$/;
 
@@ -51,6 +52,7 @@ export default function ReviewPaymentPage() {
   const navigate = useNavigate();
   const [paying, setPaying] = useState(false);
   const [reserving, setReserving] = useState(false);
+  const [savingPaymentPlan, setSavingPaymentPlan] = useState(false);
   const [payError, setPayError] = useState(null);
   const [formError, setFormError] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -58,9 +60,11 @@ export default function ReviewPaymentPage() {
   const [bookingHoldEnd, setBookingHoldEnd] = useState(null);
   // True while a booking is being made or paid: nothing may throw the customer out of the page then.
   const busyRef = useRef(false);
-  busyRef.current = paying || reserving || creating;
+  busyRef.current = paying || reserving || creating || savingPaymentPlan;
   const holdBookingId = bookingResult?.booking?.bookingId || null;
   const holdPending = Boolean(holdBookingId) && ["awaiting_payment", "order_created"].includes(bookingResult?.status);
+  const savedPaymentAmounts = bookingPaymentAmounts(bookingResult?.booking);
+  const recoverPaymentPlan = holdPending && usesSlots(form) && !savedPaymentAmounts;
 
   // Service-selection flow: the server's quote (course + RTO lines + total). The server recomputes it again when the
   // booking is created, so this is what the customer sees, never what they are trusted to pay.
@@ -145,10 +149,16 @@ export default function ReviewPaymentPage() {
   useEffect(() => {
     if (!holdPending) return undefined;
     let cancelled = false;
-    getBookingHoldStatus(holdBookingId)
+    getBookingHoldStatus(holdBookingId, { includePaymentPlan: recoverPaymentPlan })
       .then((res) => {
         if (cancelled) return;
         if (res?.held && res.expiresAt) setBookingHoldEnd(res.expiresAt);
+        if (!recoverPaymentPlan || !res?.paymentPlan) return;
+        setBookingResult((current) => {
+          if (current?.booking?.bookingId !== holdBookingId || bookingPaymentAmounts(current.booking)) return current;
+          const plan = validateBookingPaymentPlan(current.booking, res.paymentPlan);
+          return plan ? { ...current, booking: { ...current.booking, installment: plan.installment }, paymentPlanLocked: plan.locked } : current;
+        });
       })
       .catch((e) => {
         if (!cancelled && isHoldExpired(e)) {
@@ -161,7 +171,7 @@ export default function ReviewPaymentPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [holdBookingId, holdPending]);
+  }, [holdBookingId, holdPending, recoverPaymentPlan]);
 
   // While the customer is paying (the payment window is open), keep their times: the server moves the hold forward every minute.
   // If the hold cannot be extended any more the payment is not interrupted: a payment that still goes through is kept safe
@@ -186,6 +196,7 @@ export default function ReviewPaymentPage() {
   const isDirect = direct;
   const booking = bookingResult?.booking || null;
   const heldSlots = booking?.heldSlots || null;
+  const installmentLocked = Boolean(booking) && (!direct || bookingResult.status !== "awaiting_payment" || Boolean(bookingResult.paymentPlanLocked));
   const emailOtpRequired = getBookingRules(config).contactOtpEnabled === true && !booking;
   const emailOtpVerified = checkoutEmailVerified(form, getFunnelSessionId());
 
@@ -220,16 +231,45 @@ export default function ReviewPaymentPage() {
     return null;
   };
 
-  const handleInstallmentChange = (installmentMode) => {
-    if (installmentMode === effectiveInstallmentMode) return;
-    // The booking owns its saved installment amounts and may already have a
-    // gateway order. Clearing only browser state does not cancel either one.
-    if (booking) {
-      setNotice("Your payment plan is saved for this booking. You can retry payment with this plan. Contact our team if you need to change it.");
-      return;
-    }
+  const savePaymentPlanLocally = ({ installment, locked }) => {
+    setBookingResult((current) => current?.booking?.bookingId === booking.bookingId ? {
+      ...current,
+      booking: { ...current.booking, installment },
+      paymentPlanLocked: Boolean(locked),
+    } : current);
+    setForm({ installmentMode: installment.mode });
+  };
+
+  const handleInstallmentChange = async (installmentMode) => {
+    if (installmentLocked || busyRef.current || !modes.includes(installmentMode) ||
+      (installmentMode === effectiveInstallmentMode && (!booking || savedPaymentAmounts))) return false;
     setPayError(null);
-    setForm({ installmentMode });
+    if (!booking) {
+      setForm({ installmentMode });
+      return true;
+    }
+
+    setNotice(null);
+    setSavingPaymentPlan(true);
+    try {
+      const response = await changeHeldBookingPaymentPlan(booking.bookingId, installmentMode);
+      const plan = validateBookingPaymentPlan(booking, response, installmentMode);
+      if (!plan) {
+        setPayError({ message: "We couldn't confirm the new payment option. No payment was taken. Please try again." });
+        return false;
+      }
+      savePaymentPlanLocally(plan);
+      if (plan.locked) {
+        setNotice("Payment has already started for this booking. You can retry with the saved option.");
+        return false;
+      }
+      return true;
+    } catch (e) {
+      if (!redirectOnConflict(e)) setPayError(e);
+      return false;
+    } finally {
+      setSavingPaymentPlan(false);
+    }
   };
 
   const needsFreshHold = () => {
@@ -247,8 +287,8 @@ export default function ReviewPaymentPage() {
     (config?.addons || [])
       .filter((a) => (form.addonIds || []).includes(a.id))
       .reduce((sum, a) => sum + Number(a.price || 0), 0);
-  const reviewAmounts = booking ? bookingPaymentAmounts(booking) : paymentAmounts(quotedTotal, effectiveInstallmentMode);
-  const totalAmount = reviewAmounts?.total ?? 0;
+  const reviewAmounts = booking ? savedPaymentAmounts : paymentAmounts(quotedTotal, effectiveInstallmentMode);
+  const totalAmount = reviewAmounts?.total ?? null;
   const priceReady = Boolean(reviewAmounts) && (Boolean(booking) || !serviceFlow || (!quoteLoading && !quoteError && Boolean(quote)));
   const priceError = booking && !reviewAmounts
     ? { message: "We couldn't load your saved booking price. Please reload before paying." }
@@ -365,7 +405,7 @@ export default function ReviewPaymentPage() {
   };
 
   const handlePay = async () => {
-    if (!priceReady || paying || creating) return;
+    if (!priceReady || busyRef.current) return;
     if (needsFreshHold()) return;
     setPayError(null);
     setFormError(null);
@@ -428,12 +468,9 @@ export default function ReviewPaymentPage() {
         });
       }
 
-      setBookingResult({
-        booking,
-        customer,
-        status: "awaiting_payment",
-        at: Date.now(),
-      });
+      if (!bookingResult?.booking) {
+        setBookingResult({ booking, customer, status: "awaiting_payment", at: Date.now() });
+      }
 
       // A new booking or idempotent replay can differ from the quote the
       // learner accepted. Render its saved amounts and require a fresh click.
@@ -459,7 +496,7 @@ export default function ReviewPaymentPage() {
         throw new Error("Payment configuration isn't available. Please refresh and try again.");
       }
       if (!paymentModuleEnabled) {
-        const approved = await approveBookingPayment(booking.bookingId);
+        const approved = await approveBookingPayment(booking.bookingId, booking.installment.mode);
         setBookingResult({
           booking,
           customer,
@@ -484,6 +521,7 @@ export default function ReviewPaymentPage() {
       const order = await createRazorpayOrder({
         bookingId: booking.bookingId,
         learnerId: booking.learnerId,
+        installmentMode: booking.installment.mode,
       });
       if (order.alreadyCompleted) {
         setBookingResult({ booking, customer, status: "paid", at: Date.now() });
@@ -549,6 +587,12 @@ export default function ReviewPaymentPage() {
       });
     } catch (e) {
       if (redirectOnConflict(e)) return;
+      const plan = booking && e?.code === "payment_plan_changed" && validateBookingPaymentPlan(booking, e.details);
+      if (plan) {
+        savePaymentPlanLocally(plan);
+        setNotice(e.message);
+        return;
+      }
       setPayError(e);
     } finally {
       setPaying(false);
@@ -556,10 +600,10 @@ export default function ReviewPaymentPage() {
   };
 
   const updateHeldSlots = (updated) => {
-    setBookingResult({
-      ...bookingResult,
-      booking: { ...bookingResult.booking, heldSlots: updated },
-    });
+    setBookingResult((current) => booking && current?.booking?.bookingId === booking.bookingId ? {
+      ...current,
+      booking: { ...current.booking, heldSlots: updated },
+    } : current);
   };
 
   const handleReviewHoldExpired = () => {
@@ -624,6 +668,7 @@ export default function ReviewPaymentPage() {
 
       <button
         type="button"
+        disabled={busyRef.current}
         onClick={() => {
           void trackBack("/book/schedule");
           navigate("/book/schedule");
@@ -672,7 +717,7 @@ export default function ReviewPaymentPage() {
           disabled={!priceReady || (emailOtpRequired && !emailOtpVerified)}
           installmentMode={effectiveInstallmentMode}
           modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
-          installmentLocked={Boolean(booking)}
+          installmentLocked={installmentLocked}
           onInstallmentChange={handleInstallmentChange}
           onPay={handlePay}
           paying={paying || creating}
@@ -699,7 +744,8 @@ export default function ReviewPaymentPage() {
           disabled={!priceReady || (emailOtpRequired && !emailOtpVerified)}
           installmentMode={effectiveInstallmentMode}
           modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
-          installmentLocked={Boolean(booking)}
+          installmentLocked={installmentLocked}
+          savingPaymentPlan={savingPaymentPlan}
           onInstallmentChange={handleInstallmentChange}
           onPay={handlePay}
           paying={paying || creating}
@@ -721,7 +767,7 @@ export default function ReviewPaymentPage() {
           disabled={!priceReady || (emailOtpRequired && !emailOtpVerified)}
           installmentMode={effectiveInstallmentMode}
           modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
-          installmentLocked={Boolean(booking)}
+          installmentLocked={installmentLocked}
           onInstallmentChange={handleInstallmentChange}
           onPay={handleReserve}
           payLabel="Hold my lessons"

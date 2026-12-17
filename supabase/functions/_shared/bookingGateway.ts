@@ -1,4 +1,5 @@
 import { BookingError } from "./errors.ts";
+import { assertExpectedPaymentPlan, lockBookingPaymentPlan } from "./bookingPaymentPlan.ts";
 import { assertLearnerHasNoCallbackLock } from "./callbackLock.ts";
 import { assertGatewayKey, bookingCharge, verifyCapturedPayment, verifyGatewaySignature } from "./razorpayValidation.ts";
 import { llServicesFor, purchasedRtoCodes } from "./llServices.ts";
@@ -124,7 +125,7 @@ async function recoverExistingOrderPayments(db: Db, row: any, deps: GatewayDeps)
 
 export async function createBookingGatewayOrder(
   db: Db,
-  body: { bookingId?: string; learnerId?: unknown },
+  body: { bookingId?: string; learnerId?: unknown; installmentMode?: unknown },
   mode: string,
   deps: GatewayDeps,
 ) {
@@ -146,6 +147,7 @@ export async function createBookingGatewayOrder(
   await assertLearnerHasNoCallbackLock(db, String(booking.learner_id));
   const nowMs = (deps.now ? deps.now() : new Date()).getTime();
   let row = await checkoutFor(db, booking.id);
+  assertExpectedPaymentPlan(booking, body.installmentMode, Boolean(row || booking.payment_plan_locked_at));
   let claimed = false;
   if (!row) {
     if (booking.status !== "created") {
@@ -158,6 +160,7 @@ export async function createBookingGatewayOrder(
         "This booking predates the payment setup. Please start a new booking.",
       );
     }
+    await lockBookingPaymentPlan(db, booking.id, booking.installment_mode);
     const { data, error: insertError } = await db
       .from("booking_gateway_orders")
       .insert({

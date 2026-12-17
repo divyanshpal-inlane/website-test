@@ -330,12 +330,16 @@ export function extendBookingHold(bookingId) {
 }
 
 /** Read-only: is the hold of this booking still alive, and until when? */
-export function getBookingHoldStatus(bookingId) {
-  return invoke("booking-hold", withSession({ bookingId, action: "status" }));
+export function getBookingHoldStatus(bookingId, { includePaymentPlan = false } = {}) {
+  return invoke("booking-hold", withSession({ bookingId, action: "status", ...(includePaymentPlan && { includePaymentPlan }) }));
 }
 
-export function approveBookingPayment(bookingId) {
-  return invoke("approve-booking-payment", withSession({ bookingId }));
+export function changeHeldBookingPaymentPlan(bookingId, installmentMode) {
+  return invoke("booking-hold", withSession({ bookingId, installmentMode, action: "change_payment_plan" }));
+}
+
+export function approveBookingPayment(bookingId, installmentMode) {
+  return invoke("approve-booking-payment", withSession({ bookingId, installmentMode }));
 }
 
 export function sendBookingOnboardingEmail(payload) {

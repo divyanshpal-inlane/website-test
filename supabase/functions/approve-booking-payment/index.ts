@@ -28,6 +28,7 @@ import {
 } from "../_shared/webRecords.ts";
 import { bookingCheckoutMode, readBookingFlowConfig } from "../_shared/config.ts";
 import { getHalfPaymentLessons } from "../_shared/pricing.ts";
+import { assertExpectedPaymentPlan, lockBookingPaymentPlan } from "../_shared/bookingPaymentPlan.ts";
 import {
   deriveHashedClientEventId,
   emitServerEvent,
@@ -42,6 +43,7 @@ const UUID_RE =
 
 interface ApproveRequest {
   bookingId?: string;
+  installmentMode?: unknown;
   /** Funnel session id (uuid4) supplied by the website. */
   client_session_id?: string | null;
   /**
@@ -282,6 +284,9 @@ serve(async (req) => {
     if (!learner) {
       throw new BookingError(404, "learner_not_found", "Learner record not found.");
     }
+
+    assertExpectedPaymentPlan(booking, body.installmentMode, Boolean(booking.payment_plan_locked_at));
+    await lockBookingPaymentPlan(client, bookingId, booking.installment_mode);
 
     // --- funnel instrumentation (never fatal) ------------------------------
     // Resolve the funnel lead for this learner so the payment events are
