@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, Loader2, UserRound, X } from "lucide-react";
 import { BookingApiError, captureFunnelEntry } from "../../services/bookingApi";
 import LegalConsent from "./LegalConsent";
+import PhoneInput from "./PhoneInput";
 import FunnelOtpStep from "./FunnelOtpStep";
 
 import { resetFunnelSession } from "../../utils/funnelTracking";
@@ -149,16 +150,12 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
         {errors.name ? <p className="mt-1 text-[13px] text-red-600">{errors.name}</p> : null}
 
         <label htmlFor={`${titleId}-phone`} className="mt-4 block text-[13px] font-bold text-lane-ink">Mobile number</label>
-        <input
+        <PhoneInput
           id={`${titleId}-phone`}
-          type="tel"
-          inputMode="tel"
-          autoComplete="tel"
-          placeholder="10-digit mobile number"
           value={values.phone}
           disabled={submitting}
           aria-invalid={Boolean(errors.phone)}
-          onChange={(e) => setValues((v) => ({ ...v, phone: e.target.value }))}
+          onChange={(phone) => setValues((v) => ({ ...v, phone }))}
           className={`${field} ${errors.phone ? "lane-input-error" : ""}`}
         />
         {errors.phone ? <p className="mt-1 text-[13px] text-red-600">{errors.phone}</p> : null}
