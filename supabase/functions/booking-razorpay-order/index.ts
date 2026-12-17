@@ -36,6 +36,7 @@ serve(async (req) => {
     const body = (await req.json()) as {
       bookingId?: string;
       learnerId?: unknown;
+      installmentMode?: unknown;
       client_session_id?: unknown;
       skipThankYou?: unknown;
     };

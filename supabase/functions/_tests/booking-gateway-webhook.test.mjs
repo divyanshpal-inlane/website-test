@@ -7,6 +7,7 @@ import {
   createBookingGatewayOrder,
   verifyBookingGatewayPayment,
 } from "../_shared/bookingGateway.ts";
+import { readHeldBookingPaymentPlan } from "../_shared/bookingPaymentPlan.ts";
 import { handleBookingWebhook } from "../_shared/bookingWebhook.ts";
 import { createFakeFunnelDb } from "./support/fakeFunnelDb.mjs";
 
@@ -119,6 +120,41 @@ function setupWorld({
     },
   };
 }
+
+test("only the session that converted the hold can read its saved payment split", async () => {
+  const w = setupWorld({ installmentMode: "first_half", totalAmount: 7000 });
+  w.db.tables.booking_slot_holds = [1, 2].map(id => ({
+    id, status: "converted", converted_booking_id: BOOKING_ID, client_session_id: SESSION_ID,
+  }));
+  assert.equal(await readHeldBookingPaymentPlan(w.db.client, BOOKING_ID, LEAD_ID), null);
+  assert.deepEqual(await readHeldBookingPaymentPlan(w.db.client, BOOKING_ID, SESSION_ID), {
+    locked: false, installment: { mode: "first_half", installment1: 3500, installment2: 3500 },
+  });
+  w.db.tables.booking[0].payment_plan_locked_at = new Date().toISOString();
+  assert.equal((await readHeldBookingPaymentPlan(w.db.client, BOOKING_ID, SESSION_ID)).locked, true);
+});
+
+test("checkout rejects a stale payment choice and locks the current split before creating an order", async () => {
+  const w = setupWorld({ installmentMode: "first_half", totalAmount: 7000 });
+  const createOrder = (installmentMode) => createBookingGatewayOrder(w.db.client, {
+    bookingId: BOOKING_ID, learnerId: LEARNER_ID, installmentMode,
+  }, w.mode, w.deps);
+  await assert.rejects(createOrder("full"), error => {
+    assert.equal(error.code, "payment_plan_changed");
+    assert.deepEqual(error.details, {
+      locked: false, installment: { mode: "first_half", installment1: 3500, installment2: 3500 },
+    });
+    return true;
+  });
+  assert.equal(w.calls.length, 0);
+  assert.equal(w.db.tables.booking[0].payment_plan_locked_at, undefined);
+
+  const order = await createOrder("first_half");
+  assert.equal(order.amount, 350000);
+  assert.ok(w.db.tables.booking[0].payment_plan_locked_at);
+  await assert.rejects(createOrder("full"), error => error.code === "payment_plan_changed" && error.details.locked);
+  assert.equal(w.calls.filter(({ init }) => init?.method === "POST").length, 1);
+});
 
 test("licence-first course with no held lessons captures only half and preserves the LL/DL workflow", async () => {
   const w = setupWorld({ caseType: "course_rto", installmentMode: "first_half", totalAmount: 14000, heldSlot: false });

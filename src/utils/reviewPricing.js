@@ -23,6 +23,18 @@ export function bookingPaymentAmounts(booking) {
   return paymentAmounts(booking.amounts.total, booking.installment.mode, booking.installment);
 }
 
+// An older booking-hold function can return a hold status (HTTP 200) instead
+// of a saved split. Only replace the price snapshot with a confirmed plan.
+export function validateBookingPaymentPlan(booking, plan, requestedMode) {
+  const installment = plan?.installment;
+  if (!installment || typeof plan.locked !== "boolean") return null;
+  if (!plan.locked && requestedMode !== undefined && installment.mode !== requestedMode) return null;
+  const amounts = paymentAmounts(booking?.amounts?.total, installment.mode, installment);
+  const expected = paymentAmounts(booking?.amounts?.total, installment.mode);
+  if (paymentAmountsChanged(amounts, expected)) return null;
+  return plan;
+}
+
 export function paymentAmountsChanged(displayed, saved) {
   return !displayed || !saved || displayed.mode !== saved.mode ||
     ["total", "payNow", "dueLater"].some((key) => toPaise(displayed[key]) !== toPaise(saved[key]));
