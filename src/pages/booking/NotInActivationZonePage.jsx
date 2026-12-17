@@ -10,6 +10,7 @@ import { displayLocation } from "../../utils/locationLabel";
 import { cityAndArea } from "../../utils/placeParts";
 import { cleanPhone, validateEntry } from "../../utils/entryValidation";
 import { getFunnelSessionId, trackFunnelEvent } from "../../utils/funnelTracking";
+import PhoneInput from "../../components/booking/PhoneInput";
 
 /**
  * Where a visitor lands when their location is not in our activation zone. Nothing can be booked here: we say so, offer to tell
@@ -125,16 +126,12 @@ export default function NotInActivationZonePage() {
               />
               {errors.name ? <p className="mt-1 text-[13px] text-red-600">{errors.name}</p> : null}
               <label htmlFor="notify-phone" className="mt-4 block text-[13px] font-bold text-lane-ink">Mobile number</label>
-              <input
+              <PhoneInput
                 id="notify-phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder="10-digit mobile number"
                 value={values.phone}
                 disabled={state === "sending"}
                 aria-invalid={Boolean(errors.phone)}
-                onChange={(e) => setValues((v) => ({ ...v, phone: e.target.value }))}
+                onChange={(phone) => setValues((v) => ({ ...v, phone }))}
                 className={`${field} ${errors.phone ? "lane-input-error" : ""}`}
               />
               {errors.phone ? <p className="mt-1 text-[13px] text-red-600">{errors.phone}</p> : null}

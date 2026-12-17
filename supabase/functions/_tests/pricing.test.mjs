@@ -70,3 +70,17 @@ test("getHalfPaymentLessons first installment: longer courses unlock only one cl
   assert.deepEqual(getHalfPaymentLessons(4), [1]);
   assert.deepEqual(getHalfPaymentLessons(6), [1]);
 });
+import { isFullPaymentOnlyCourse as serverFullOnly, bookingInstallment as serverInstallment } from "../_shared/pricing.ts";
+import { isFullPaymentOnlyCourse as clientFullOnly } from "../../../src/utils/fullPaymentOnly.js";
+import { readFileSync as readSrc } from "node:fs";
+
+test("the Demo Lesson can only be paid in full, on the server and in the Review page", () => {
+  for (const name of ["Demo class", "Demo Lesson", "demo class"]) { assert.equal(serverFullOnly(name), true, name); assert.equal(clientFullOnly(name), true, name); }
+  for (const name of ["Comprehensive/Beginner's course", "Parking", null]) { assert.equal(serverFullOnly(name), false, String(name)); assert.equal(clientFullOnly(name), false, String(name)); }
+  // even when the customer (or an old client) asks for half, a full-only course is charged in full
+  const split = serverInstallment(100000, "first_half", ["full", "first_half"], serverFullOnly("Demo class"));
+  assert.deepEqual([split.installmentMode, split.installment1Paise, split.installment2Paise], ["full", 100000, 0]);
+  assert.equal(serverInstallment(100000, "first_half", ["full", "first_half"], false).installmentMode, "first_half");
+  assert.match(readSrc(new URL("../create-booking/index.ts", import.meta.url), "utf8"), /isRtoOnly \|\| isFullPaymentOnlyCourse\(courseName\)/);
+  assert.match(readSrc(new URL("../../../src/pages/booking/ReviewPaymentPage.jsx", import.meta.url), "utf8"), /fullPaymentOnly \? \["full"\]/);
+});

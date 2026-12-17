@@ -5,6 +5,7 @@ import { useBooking } from "../../context/BookingContext";
 import { captureFunnelEntry, requestSalesCallback } from "../../services/bookingApi";
 import { cleanPhone, validateEntry } from "../../utils/entryValidation";
 import { getFunnelSessionId } from "../../utils/funnelTracking";
+import PhoneInput from "./PhoneInput";
 
 export default function CallbackRequestButton({ origin, reason = "no_preferred_slot", answers, label, icon, testId, className }) {
   const { form, setCustomer, setForm } = useBooking();
@@ -104,7 +105,7 @@ export default function CallbackRequestButton({ origin, reason = "no_preferred_s
               <button type="button" aria-label="Close" onClick={close} disabled={busy} className="grid h-11 w-11 place-items-center rounded-full hover:bg-lane-inset"><X className="h-5 w-5" /></button>
             </div>
             <label className="mt-4 block lane-meta">Phone Number
-              <input ref={phoneField} type="tel" autoComplete="tel" className="lane-input mt-1" aria-invalid={Boolean(errors.phone)} value={values.phone} onChange={(e) => setValues({ ...values, phone: e.target.value })} disabled={busy} readOnly={phoneLocked} data-testid="callback-phone" />
+              <PhoneInput ref={phoneField} className="lane-input mt-1" aria-invalid={Boolean(errors.phone)} value={values.phone} onChange={(phone) => setValues({ ...values, phone })} disabled={busy} readOnly={phoneLocked} data-testid="callback-phone" />
               {phoneLocked && <span className="lane-meta block">This is the number you signed up with.</span>}
               {errors.phone && <span role="alert" className="text-red-600">{errors.phone}</span>}
             </label>

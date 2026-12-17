@@ -24,7 +24,7 @@ test("both callback entry points share the same two-field popup and submit flow"
   const shared = read("src/components/booking/CallbackRequestButton.jsx");
   assert.match(schedule, /<CallbackRequestButton origin="schedule"/);
   assert.match(expert, /<CallbackRequestButton origin="expert"/);
-  assert.equal((shared.match(/<input\b/g) ?? []).length, 2);
+  assert.equal((shared.match(/<(?:input|PhoneInput)\b/g) ?? []).length, 2);
   assert.match(shared, /Phone Number/);
   assert.match(shared, />Name\s/);
   assert.match(shared, /await requestSalesCallback[\s\S]*?navigate\("\/book\/callback-thanks"/);

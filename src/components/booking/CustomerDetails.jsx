@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { UserRound, MapPin } from "lucide-react";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
+import PhoneInput from "./PhoneInput";
 
 // UI-only restyle: same effects, values and onChange handlers.
 import { isPlaceName } from "../../utils/locationLabel";
@@ -70,13 +71,10 @@ export default function CustomerDetails({ customer, onChange, locationName, requ
 
         <label className="block">
           <span className="block text-[13px] font-bold text-lane-ink">Mobile number</span>
-          <input
-            type="tel"
-            inputMode="numeric"
-            autoComplete="tel"
+          <PhoneInput
             readOnly={phoneVerified}
             value={customer.phone}
-            onChange={(e) => onChange({ phone: e.target.value })}
+            onChange={(phone) => onChange({ phone })}
             className={`lane-input mt-1 ${phoneInvalid ? "lane-input-error" : ""}`}
             aria-invalid={phoneInvalid}
           />

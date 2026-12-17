@@ -84,6 +84,15 @@ export function splitInstallment(
 /** Course bookings use the configured payment plans, even when the learner
  * needs a licence first. Standalone RTO has no first-lesson milestone.
  */
+/**
+ * Courses that can only be paid in full (no "pay half now" option): the Demo Lesson (one hour, a small fixed price).
+ * Keep in step with `isFullPaymentOnlyCourse` in src/services/bookingRules.js.
+ */
+export const FULL_PAYMENT_ONLY_COURSE_PATTERN = /^demo/i;
+export function isFullPaymentOnlyCourse(courseName: unknown): boolean {
+  return FULL_PAYMENT_ONLY_COURSE_PATTERN.test(String(courseName ?? "").trim());
+}
+
 export function bookingInstallment(
   totalPaise: number,
   requested: unknown,

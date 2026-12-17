@@ -38,6 +38,7 @@ import { caseTypeFor, includesClasses, legacyLicenceFields, normalizeQualificati
 import {
   computeBookingAmounts,
   bookingInstallment,
+  isFullPaymentOnlyCourse,
   getHalfPaymentLessons,
 } from "../_shared/pricing.ts";
 import {
@@ -778,7 +779,7 @@ serve(async (req) => {
       0,
     );
 
-    const installment = bookingInstallment(amounts.totalPaise, body.installmentMode, config.installment_modes, isRtoOnly);
+    const installment = bookingInstallment(amounts.totalPaise, body.installmentMode, config.installment_modes, isRtoOnly || isFullPaymentOnlyCourse(courseName));
 
     // ---------------------------------------------------------------------------
     // 7. Learner upsert (phone is the identity)

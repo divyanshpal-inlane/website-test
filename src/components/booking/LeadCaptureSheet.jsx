@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Lock } from "lucide-react";
 import { validateUnlockForm } from "../../utils/leadCaptureValidation";
+import PhoneInput from "./PhoneInput";
 
 /**
  * "Unlock course pricing" bottom sheet (Phase 2, gated pricing).
@@ -248,15 +249,11 @@ export default function LeadCaptureSheet({
             <label htmlFor={`${titleId}-phone`} className="block text-[13px] font-bold text-lane-ink">
               Mobile number
             </label>
-            <input
+            <PhoneInput
               id={`${titleId}-phone`}
               name="phone"
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel-national"
-              placeholder="10-digit mobile"
               value={values.phone}
-              onChange={setField("phone")}
+              onChange={(phone) => setField("phone")({ target: { value: phone } })}
               disabled={submitting}
               aria-invalid={Boolean(errors.phone)}
               aria-describedby={errors.phone ? `${titleId}-phone-err` : undefined}

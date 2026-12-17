@@ -20,6 +20,7 @@ import {
   getBookingHoldStatus,
 } from "../../services/bookingApi";
 import { getBookingRules } from "../../services/bookingRules";
+import { isFullPaymentOnlyCourse } from "../../utils/fullPaymentOnly";
 import { bookingStep2Label } from "../../services/bookingSteps";
 import BookingStepper from "../../components/booking/BookingStepper";
 import BookingSummary from "../../components/booking/BookingSummary";
@@ -189,7 +190,10 @@ export default function ReviewPaymentPage() {
   const emailOtpVerified = checkoutEmailVerified(form, getFunnelSessionId());
 
   // Compute effective installment mode early so it can be used in handlers
-  const modes = journeyState.rtoOnly ? ["full"] : getBookingRules(config).installmentModes || [];
+  const selectedCourse = form.course || (config?.courses || []).find((c) => c.id === form.courseId) || null;
+  // the Demo Lesson (and an RTO-only order) is always paid in full: no "pay half now"
+  const fullPaymentOnly = journeyState.rtoOnly || isFullPaymentOnlyCourse(selectedCourse?.name);
+  const modes = fullPaymentOnly ? ["full"] : getBookingRules(config).installmentModes || [];
   const effectiveInstallmentMode = booking?.installment?.mode || (modes.includes(form.installmentMode)
     ? form.installmentMode
     : modes[0] || null);
