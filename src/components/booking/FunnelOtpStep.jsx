@@ -94,7 +94,7 @@ export default function FunnelOtpStep({ id, channel, destination, onVerified, on
       ) : <p className="lane-meta">We’ll send a six-digit code to this {phone ? "number on WhatsApp" : "email address"}.</p>}
       <button ref={sendRef} type="button" onClick={send} disabled={Boolean(busy) || seconds > 0} className={challenge ? "lane-btn-secondary lane-btn-block" : "lane-btn-primary lane-btn-block"}>
         {busy === "send" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-        {busy === "send" ? "Sending…" : seconds > 0 ? `Resend in ${seconds}s` : challenge ? "Resend code" : `Send ${phone ? "WhatsApp" : "email"} code`}
+        {busy === "send" ? "Sending…" : seconds > 0 ? `Resend in ${seconds}s` : challenge ? "Resend code" : phone ? "Get OTP" : "Send email code"}
       </button>
       {error && <p id={`${id}-otp-error`} className="lane-note-error" role="alert">{error}</p>}
     </section>
