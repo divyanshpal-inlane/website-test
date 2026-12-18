@@ -29,7 +29,7 @@ import PaymentSummary from "../../components/booking/PaymentSummary";
 import { useRtoQuote } from "../../hooks/useRtoQuote";
 import { buildQualification, includesClasses, needsLicenceFirst, usesSlots } from "../../utils/serviceSelection";
 import { LL_CODE } from "../../components/booking/LicenceServiceSection";
-import { noLicenceReady, twoWheelerAnswerFor } from "../../utils/licenceJourney";
+import { heldCarLicenceLabel, noLicenceReady, twoWheelerAnswerFor } from "../../utils/licenceJourney";
 import { toLearnerPayload } from "../../utils/learnerPreferences";
 import CustomerDetails from "../../components/booking/CustomerDetails";
 import PaymentSection from "../../components/booking/PaymentSection";
@@ -70,6 +70,7 @@ export default function ReviewPaymentPage() {
   // booking is created, so this is what the customer sees, never what they are trusted to pay.
   const serviceFlow = Boolean(form.service);
   const wantsClasses = includesClasses(form);
+  const heldLicence = wantsClasses ? heldCarLicenceLabel(form) : null;
   const qualification = serviceFlow ? buildQualification(form) : null;
   const { quote, loading: quoteLoading, error: quoteError } = useRtoQuote({ qualification, selected: form.rtoSelected || [], courseId: wantsClasses ? form.courseId || null : null });
   // What the success page needs to say (the form is reset when it opens).
@@ -703,6 +704,7 @@ export default function ReviewPaymentPage() {
 
       {!isDirect ? (
         <PaymentSection
+          heldLicence={heldLicence}
           leading={
             <CustomerDetails
               customer={form.customer}
@@ -725,6 +727,7 @@ export default function ReviewPaymentPage() {
         />
       ) : booking ? (
         <PaymentSection
+          heldLicence={heldLicence}
           leading={
             <ScheduleReview
               bookingId={booking.bookingId}
@@ -753,6 +756,7 @@ export default function ReviewPaymentPage() {
         />
       ) : (
         <PaymentSection
+          heldLicence={heldLicence}
           leading={
             <CustomerDetails
               customer={form.customer}

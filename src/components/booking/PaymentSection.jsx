@@ -17,6 +17,7 @@ export default function PaymentSection({
   totalAmount,
   amounts,
   disabled = false,
+  heldLicence = null,
   installmentMode,
   installmentLocked = false,
   savingPaymentPlan = false,
@@ -30,6 +31,8 @@ export default function PaymentSection({
   summary = null,
 }) {
   const [agreed, setAgreed] = useState(false);
+  const [confirmedLicence, setConfirmedLicence] = useState(null);
+  const licenceConfirmed = !heldLicence || confirmedLicence === heldLicence;
 
   // Explicit null means Review could not verify the saved payment amounts.
   const selected = amounts === undefined ? paymentAmounts(totalAmount, installmentMode) : amounts;
@@ -151,11 +154,26 @@ export default function PaymentSection({
         </span>
       </label>
 
+      {heldLicence && (
+        <label className="flex min-h-[44px] cursor-pointer items-start gap-2 text-[13px] leading-[1.35] text-lane-slate">
+          <input
+            type="checkbox"
+            checked={licenceConfirmed}
+            onChange={(e) => setConfirmedLicence(e.target.checked ? heldLicence : null)}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-lane-ink"
+            disabled={paying}
+            required
+            data-testid="licence-validity-confirmation"
+          />
+          <span>I confirm that my {heldLicence} will stay valid from my first lesson through my last.</span>
+        </label>
+      )}
+
       {error && <BookingErrorNotice error={error} />}
 
       <button
         type="button"
-        disabled={!agreed || paying || savingPaymentPlan || disabled || !selected}
+        disabled={!agreed || !licenceConfirmed || paying || savingPaymentPlan || disabled || !selected}
         onClick={onPay}
         className="lane-btn-primary lane-btn-lg lane-btn-block"
       >

@@ -22,6 +22,14 @@ export const NO_LICENCE_SERVICE = {
   RTO_ONLY: SERVICES.RTO_ONLY,
 };
 
+/** The licence the customer already holds and will use for their driving lessons. */
+export function heldCarLicenceLabel(form) {
+  const status = form?.licences?.["4W"]?.status;
+  if (status === "ll") return "learner’s licence";
+  if (status === "dl") return "driving licence";
+  return null;
+}
+
 export const emptyTwoWheeler = () => ({ has: null, sameState: null });
 
 /**

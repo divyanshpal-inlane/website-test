@@ -22,7 +22,7 @@ const mocks = {
   bookingRules: `export const getBookingRules=()=>({installmentModes:['full','first_half'],paymentMode:globalThis.reviewWorld.mode,contactOtpEnabled:globalThis.reviewWorld.contactOtpEnabled,paymentModuleEnabled:globalThis.reviewWorld.mode!=='test'});`,
   bookingSteps: `export const bookingStep2Label=()=>'';`,
   serviceSelection: `export const includesClasses=()=>true,buildQualification=()=>({}),needsLicenceFirst=()=>Boolean(globalThis.reviewWorld.licenceFirst),usesSlots=()=>globalThis.reviewWorld.direct;`,
-  licenceJourney: `export const noLicenceReady=()=>Boolean(globalThis.reviewWorld.licenceFirst),twoWheelerAnswerFor=()=>null;`,
+  licenceJourney: `export const noLicenceReady=()=>Boolean(globalThis.reviewWorld.licenceFirst),twoWheelerAnswerFor=()=>null,heldCarLicenceLabel=()=>globalThis.reviewWorld.heldLicence;`,
   learnerPreferences: `export const toLearnerPayload=x=>x;`,
   journeyEvents: `export const trackBack=()=>{};`,
   locationLabel: `export const displayLocation=()=> 'Pickup';`,
@@ -357,7 +357,7 @@ test("payment options are disabled for a saved booking while payment retry stays
     banner: { js: "const Fragment='Fragment'; const h=(type,props,...children)=>({type,props:props||{},children});" },
     plugins: [{ name: "isolated-payment-section", setup(build) {
       const stubs = {
-        react: "export const useState=()=>[true,()=>{}];",
+        react: "export const useState=(initial)=>initial === null ? [globalThis.testConfirmedLicence ?? null, value => { globalThis.testConfirmedLicence = value; }] : [true,()=>{}];",
         "lucide-react": "export const Check='Check',Loader2='Loader2',Lock='Lock';",
         bookingApi: "export const formatINR=x=>'₹'+x;",
         funnelTracking: "export const trackFunnelEvent=()=>{};",
@@ -387,4 +387,24 @@ test("payment options are disabled for a saved booking while payment retry stays
     : typeof node === "string" ? node : node && typeof node === "object" ? text(node.children || []) : "";
   assert.doesNotMatch(text(unavailable), /₹0/);
   assert.equal(findButtons(unavailable)[2].disabled, true);
+
+  const findConfirmation = node => Array.isArray(node) ? node.map(findConfirmation).find(Boolean)
+    : node && typeof node === 'object' ? (node.props?.['data-testid'] === 'licence-validity-confirmation' ? node.props : findConfirmation(node.children || [])) : null;
+  try {
+    for (const heldLicence of ['learner’s licence', 'driving licence']) {
+      globalThis.testConfirmedLicence = null;
+      const render = () => module.exports.default({ ...props, heldLicence });
+      const unchecked = render();
+      assert.match(text(unchecked), /will stay valid from my first lesson through my last/);
+      assert.equal(findButtons(unchecked)[2].disabled, true);
+      assert.equal(findConfirmation(unchecked).checked, false);
+      findConfirmation(unchecked).onChange({ target: { checked: true } });
+      assert.equal(findButtons(render())[2].disabled, false);
+      findConfirmation(render()).onChange({ target: { checked: false } });
+      assert.equal(findButtons(render())[2].disabled, true);
+    }
+    assert.equal(findConfirmation(module.exports.default(props)), undefined);
+  } finally {
+    delete globalThis.testConfirmedLicence;
+  }
 });

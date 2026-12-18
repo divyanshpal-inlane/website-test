@@ -35,7 +35,7 @@ import LicenceServiceSection, { BUNDLE_CODE, LL_CODE } from "../../components/bo
 import { AVAILABLE_NOTE, customerSafeNotice } from "../../utils/availabilityScenario";
 import { trackBack } from "../../utils/journeyEvents";
 import { displayLocation } from "../../utils/locationLabel";
-import { noLicenceReady } from "../../utils/licenceJourney";
+import { heldCarLicenceLabel, noLicenceReady } from "../../utils/licenceJourney";
 import { LL_SELF_ARRANGE_ENABLED } from "../../config/journey";
 import SalesCallbackCard from "../../components/booking/SalesCallbackCard";
 import DpDialog from "../../components/booking/DpDialog";
@@ -471,6 +471,7 @@ export default function SchedulePage() {
     ? { title: "Pick your course", subtitle: "We'll sort your licence first, then your lessons." }
     : bookingStep2Headline(form);
   const licenceStatus = qualification?.licences?.["4W"]?.status;
+  const heldLicence = wantsClasses ? heldCarLicenceLabel(form) : null;
   const licenceChip =
     licenceStatus === "dl" ? "Has a car driving licence" : licenceStatus === "ll" ? "Has a learner's licence" : licenceStatus === "none" ? "No car licence yet" : null;
   const quoteReady = Boolean(quote) && !quoteLoading && !quoteError;
@@ -535,6 +536,12 @@ export default function SchedulePage() {
             ) : null}
           </div>
         </header>
+
+        {heldLicence && (
+          <p className="lane-note mb-6" data-testid="licence-validity-reminder">
+            <strong>A quick reminder:</strong> Please make sure your {heldLicence} stays valid from your first lesson through your last. If it’s due to expire during the course, please get in touch before booking so we can help.
+          </p>
+        )}
 
         {notice ? (
           <p role="alert" className="lane-note-warn mb-6">{notice}</p>
