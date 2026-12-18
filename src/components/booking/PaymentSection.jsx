@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Check, Loader2, Lock } from "lucide-react";
 import { formatINR } from "../../services/bookingApi";
 import { trackFunnelEvent } from "../../utils/funnelTracking";
@@ -139,9 +140,9 @@ export default function PaymentSection({
         />
         <span>
           I agree to the{" "}
-          <a href="/terms-and-conditions" target="_blank" rel="noreferrer" className="font-semibold text-lane-ink underline underline-offset-2">
-            Terms
-          </a>
+          <Link to="/terms-and-conditions" target="_blank" rel="noreferrer" className="font-semibold text-lane-ink underline underline-offset-2">
+            Terms and Conditions
+          </Link>
           ,{" "}
           <a href="/payment-policy" target="_blank" rel="noreferrer" className="font-semibold text-lane-ink underline underline-offset-2">
             Payment policy

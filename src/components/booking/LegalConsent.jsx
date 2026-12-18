@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+
 /**
  * "I agree to the Terms and Privacy Policy." with a checkbox, for the sheets that collect a visitor's details.
  * The links open in a new tab so the visitor never loses what they typed. The error (shown when they try to continue
@@ -20,10 +22,10 @@ export default function LegalConsent({ id, checked, onChange, error = "", disabl
           className="mt-[2px] h-5 w-5 shrink-0 cursor-pointer accent-lane-ink"
         />
         <span>
-          I agree to Lane's{" "}
-          <a href="/terms-and-conditions" target="_blank" rel="noreferrer" className={link}>
-            Terms
-          </a>{" "}
+          I agree to the Lane{" "}
+          <Link to="/terms-and-conditions" target="_blank" rel="noreferrer" className={link}>
+            Terms and Conditions
+          </Link>{" "}
           and{" "}
           <a href="/privacy-policy" target="_blank" rel="noreferrer" className={link}>
             Privacy Policy

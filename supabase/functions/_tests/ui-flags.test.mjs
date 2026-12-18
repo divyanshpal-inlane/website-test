@@ -112,7 +112,11 @@ test("outside-zone bounce: no unchecked point is left behind for /book to re-che
 test("sign-up sheet: 'I agree to the Terms and Privacy Policy.' is required, unticked, and links to the real pages", () => {
   const consent = read("src/components/booking/LegalConsent.jsx");
   assert.match(consent, /I agree to the/);
-  assert.match(consent, /href="\/terms-and-conditions" target="_blank" rel="noreferrer"/);
+  const checkout = read("src/components/booking/PaymentSection.jsx");
+  for (const component of [consent, checkout]) {
+    assert.match(component, /<Link to="\/terms-and-conditions" target="_blank" rel="noreferrer"/);
+  }
+  assert.match(read("src/App.jsx"), /path: "\/terms-and-conditions",\s*element: <TermsAndConditions \/>/);
   assert.match(consent, /href="\/privacy-policy" target="_blank" rel="noreferrer"/);
   assert.match(consent, /aria-invalid=\{Boolean\(error\)\}/);
   const gate = read("src/components/booking/FunnelEntryGate.jsx");

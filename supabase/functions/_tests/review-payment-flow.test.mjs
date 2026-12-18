@@ -359,6 +359,7 @@ test("payment options are disabled for a saved booking while payment retry stays
       const stubs = {
         react: "export const useState=(initial)=>initial === null ? [globalThis.testConfirmedLicence ?? null, value => { globalThis.testConfirmedLicence = value; }] : [true,()=>{}];",
         "lucide-react": "export const Check='Check',Loader2='Loader2',Lock='Lock';",
+        "react-router-dom": "export const Link='Link';",
         bookingApi: "export const formatINR=x=>'₹'+x;",
         funnelTracking: "export const trackFunnelEvent=()=>{};",
         BookingErrorNotice: "export default 'ErrorNotice';",
