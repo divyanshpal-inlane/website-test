@@ -38,7 +38,8 @@ BEGIN
   INTO STRICT body, ddl
   FROM pg_proc WHERE oid = target;
 
-  patched_body := replace(body, old_cursor, new_cursor);
+  -- A Windows Git checkout can also add CRLF to the cursor literals.
+  patched_body := replace(body, replace(old_cursor, E'\r\n', E'\n'), replace(new_cursor, E'\r\n', E'\n'));
   patched_body := replace(patched_body, E'  v_lesson_id uuid;\n  v_lesson_index int := 1;\n', '');
   patched_body := replace(patched_body, E'    v_lesson_index := v_lesson_index + 1;\n', '');
 
