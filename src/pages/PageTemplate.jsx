@@ -1,6 +1,7 @@
 import React from "react";
 import { Container, Typography, Box } from "@mui/material";
 import { useLocation } from "react-router-dom";
+import ScrollToTop from "../components/ScrollToTop";
 import SEOHead from "../components/SEOHead";
 
 const PageTemplate = ({ title, description, children }) => {
@@ -8,6 +9,7 @@ const PageTemplate = ({ title, description, children }) => {
 
   return (
     <>
+      <ScrollToTop />
       <SEOHead
         title={`${title} | Lane Driving School`}
         description={description || `${title} - Lane Driving School's legal information and policies.`}
