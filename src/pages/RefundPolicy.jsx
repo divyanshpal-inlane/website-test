@@ -1,6 +1,7 @@
 import React from "react";
 import PageTemplate from "./PageTemplate";
 import { Typography } from "@mui/material";
+import { Link } from "react-router-dom";
 
 const linkStyle = { color: "#1976d2", textDecoration: "underline" };
 
@@ -19,9 +20,9 @@ const RefundPolicy = () => {
         We aim to be fair to both our learners and our instructors, and we
         encourage You to read this before enrolling. This Refund Policy should
         be read together with our{" "}
-        <a href="/terms-and-conditions" style={linkStyle}>
+        <Link to="/terms-and-conditions" style={linkStyle}>
           Terms and Conditions
-        </a>
+        </Link>
         .
       </Typography>
 

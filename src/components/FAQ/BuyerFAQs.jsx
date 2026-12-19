@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, memo } from "react";
+import { useHref } from "react-router-dom";
 import faqData from "../../data/buyerFaq";
 import BuyerNavbar from "../BuyerNavbar";
 import Footer from "../Footer";
@@ -120,6 +121,8 @@ const BuyerFAQs = () => {
   const [isTyping, setIsTyping] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const seo = seoData["/buyer/faqs"];
+  const privacyHref = useHref("/privacy-policy");
+  const termsHref = useHref("/terms-and-conditions");
 
   /* ===================== FOOTER DATA ===================== */
 
@@ -152,8 +155,8 @@ const BuyerFAQs = () => {
       title: "Quick Links",
       links: [
         { text: "Support", href: "/support" },
-        { text: "Privacy Policy", href: "/privacy-policy" },
-        { text: "Terms & Conditions", href: "/terms-and-conditions" },
+        { text: "Privacy Policy", href: privacyHref },
+        { text: "Terms & Conditions", href: termsHref },
       ],
     },
   ];

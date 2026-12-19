@@ -17,6 +17,7 @@ const Footer = () => {
   const privacyHref = useHref("/privacy-policy");
   const termsHref = useHref("/terms-and-conditions");
   const paymentHref = useHref("/payment-policy");
+  const disclaimerHref = useHref("/disclaimer");
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -88,7 +89,7 @@ const Footer = () => {
     { text: "Lane Journal", href: "/blog" },
     { text: "Privacy Policy", href: privacyHref },
     { text: "Terms & Conditions", href: termsHref },
-    { text: "Disclaimer", href: "/disclaimer" },
+    { text: "Disclaimer", href: disclaimerHref },
     { text: "Payment Policy", href: paymentHref },
   ];
 

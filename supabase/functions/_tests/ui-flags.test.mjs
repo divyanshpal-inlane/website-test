@@ -125,13 +125,22 @@ test("website consent uses separate unchecked boxes and links the existing polic
   assert.match(read("src/App.jsx"), /path: "\/privacy-policy",\s*element: <PrivacyPolicy \/>/);
 });
 
-test("payment and refund links respect the router base path on GitHub Pages", () => {
+test("policy cross-links and footer policy links respect the GitHub Pages base path", () => {
   const terms = read("src/pages/TermsAndConditions.jsx");
-  assert.match(terms, /import \{ Link \} from "react-router-dom"/);
+  const refund = read("src/pages/RefundPolicy.jsx");
+  const footer = read("src/components/Footer.jsx");
+  const buyerFaqs = read("src/components/FAQ/BuyerFAQs.jsx");
+  for (const page of [terms, refund]) {
+    assert.match(page, /import \{ Link \} from "react-router-dom"/);
+  }
   assert.match(terms, /<Link\s+to="\/payment-policy"/);
   assert.match(terms, /<Link\s+to="\/refund-policy"/);
-
-  const footer = read("src/components/Footer.jsx");
+  assert.match(terms, /<Link\s+to="\/privacy-policy"/);
+  assert.equal(terms.match(/<Link\s+to="\/rescheduling-policy"/g)?.length, 2);
+  assert.match(refund, /<Link\s+to="\/terms-and-conditions"/);
   assert.match(footer, /const paymentHref = useHref\("\/payment-policy"\)/);
   assert.match(footer, /text: "Payment Policy", href: paymentHref/);
+  for (const view of [terms, refund, footer, buyerFaqs]) {
+    assert.doesNotMatch(view, /\bhref\s*[=:]\s*["']\/(?:terms-and-conditions|privacy-policy|payment-policy|refund-policy|rescheduling-policy|disclaimer)["']/);
+  }
 });

@@ -47,7 +47,7 @@ const TermsAndConditions = () => {
         deemed a part of, the Terms for the purposes of the applicable Services.
         Your acceptance of the User Terms shall be deemed to include your
         acceptance of the privacy policy available at{" "}
-        <a href="/privacy-policy">link</a> . By accepting these User Terms, You
+        <Link to="/privacy-policy">link</Link> . By accepting these User Terms, You
         also allow InLane to send you promotional emails and SMS alerts from
         time to time.
         <br></br>
@@ -554,13 +554,13 @@ const TermsAndConditions = () => {
         15. RESCHEDULE AND NO-SHOW POLICY <br></br> 15.1. Rescheduling Fees: If
         a learner requests to reschedule a driving lesson within 24 hours of the
         scheduled lesson time, a rescheduling fee of INR 300 will apply as per
-        the
-        <a href="/rescheduling-policy">Reschedule Policy</a>. This fee covers
+        the{" "}
+        <Link to="/rescheduling-policy">Reschedule Policy</Link>. This fee covers
         administrative costs and compensates for the short notice. Please refer
         to the Reschedule Policy for more information.<br></br> 15.2. No-Show
         Fees: If a learner fails to attend a scheduled lesson and requests to
         reschedule, a nominal fee of INR 300 will be applied as per the{" "}
-        <a href="/rescheduling-policy">Reschedule Policy</a>. This fee is in
+        <Link to="/rescheduling-policy">Reschedule Policy</Link>. This fee is in
         addition to any rescheduling fees and compensates for the missed
         appointment and associated inconvenience. Please refer to the Reschedule
         Policy for more information.
