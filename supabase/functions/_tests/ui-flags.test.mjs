@@ -124,3 +124,14 @@ test("website consent uses separate unchecked boxes and links the existing polic
   assert.match(read("src/App.jsx"), /path: "\/terms-and-conditions",\s*element: <TermsAndConditions \/>/);
   assert.match(read("src/App.jsx"), /path: "\/privacy-policy",\s*element: <PrivacyPolicy \/>/);
 });
+
+test("payment and refund links respect the router base path on GitHub Pages", () => {
+  const terms = read("src/pages/TermsAndConditions.jsx");
+  assert.match(terms, /import \{ Link \} from "react-router-dom"/);
+  assert.match(terms, /<Link\s+to="\/payment-policy"/);
+  assert.match(terms, /<Link\s+to="\/refund-policy"/);
+
+  const footer = read("src/components/Footer.jsx");
+  assert.match(footer, /const paymentHref = useHref\("\/payment-policy"\)/);
+  assert.match(footer, /text: "Payment Policy", href: paymentHref/);
+});

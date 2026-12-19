@@ -16,6 +16,7 @@ const Footer = () => {
   const [isVisible, setIsVisible] = useState(false);
   const privacyHref = useHref("/privacy-policy");
   const termsHref = useHref("/terms-and-conditions");
+  const paymentHref = useHref("/payment-policy");
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -88,7 +89,7 @@ const Footer = () => {
     { text: "Privacy Policy", href: privacyHref },
     { text: "Terms & Conditions", href: termsHref },
     { text: "Disclaimer", href: "/disclaimer" },
-    { text: "Payment Policy", href: "/payment-policy" },
+    { text: "Payment Policy", href: paymentHref },
   ];
 
   const drivingSchoolLinks = [

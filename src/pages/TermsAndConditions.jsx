@@ -1,6 +1,7 @@
 import React from "react";
 import PageTemplate from "./PageTemplate";
 import { Typography } from "@mui/material";
+import { Link } from "react-router-dom";
 
 const TermsAndConditions = () => {
   return (
@@ -326,12 +327,12 @@ const TermsAndConditions = () => {
         6. PAYMENT
         <br></br>
         Please refer to our Payment Policy at{" "}
-        <a
-          href="/payment-policy"
+        <Link
+          to="/payment-policy"
           style={{ color: "#1976d2", textDecoration: "underline" }}
         >
           link
-        </a>
+        </Link>
         <br></br>
         <br></br>
         7. REFUNDS AND CANCELLATIONS
@@ -357,12 +358,12 @@ const TermsAndConditions = () => {
         circumstances, force majeure events and the process for requesting a
         refund are governed in full by our Refund Policy. In the event of any
         inconsistency, the Refund Policy shall prevail. For complete details,{" "}
-        <a
-          href="/refund-policy"
+        <Link
+          to="/refund-policy"
           style={{ color: "#1976d2", textDecoration: "underline" }}
         >
           click here to see more
-        </a>
+        </Link>
         .<br></br>
         <br></br>
         8. USER VIOLATION OF USER TERMS
