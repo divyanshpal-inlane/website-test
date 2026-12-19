@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect, useMemo } from "react";
+import LegalConsent from "../components/booking/LegalConsent";
 import { Helmet } from "react-helmet-async";
 import {
   useMediaQuery,
@@ -187,6 +188,7 @@ const Signup = () => {
     area: false,
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [legalConsent, setLegalConsent] = useState({ terms: false, privacy: false });
 
 
   // Memoize theme and screen size checks to prevent unnecessary recalculations
@@ -345,6 +347,11 @@ const Signup = () => {
         return;
       }
 
+      if (!legalConsent.terms || !legalConsent.privacy) {
+        alert("Please confirm the Terms and Conditions and Privacy Policy to continue.");
+        return;
+      }
+
       if (!formData.marketingConsent) {
         alert(
           "Please agree to receive marketing and transaction calls to continue",
@@ -475,7 +482,7 @@ const Signup = () => {
         setIsSubmitting(false);
       }
     },
-    [formData, isSubmitting, isPhoneValid, navigate],
+    [formData, isSubmitting, isPhoneValid, navigate, legalConsent],
   );
 
   function getOrCreateClientId() {
@@ -875,31 +882,13 @@ const Signup = () => {
                   communications via Voice Calls, SMS, WhatsApp, RCS, and Email
                   for transactional, service, and promotional purposes. I
                   understand that I can opt-out at any time and that this
-                  consent overrides my DND/NCPR registration. By proceeding, I
-                  agree to the Terms & Conditions and Privacy Policy.
+                  consent overrides my DND/NCPR registration.
                 </Typography>
               }
             />
             <div className="h-6"></div>
-            <div className="text-sm text-gray-600">
-              By continuing, you agree to our{" "}
-              <a
-                target="_blank"
-                href="https://inlane.in/terms-and-conditions"
-                className="text-muted-foreground text-gray-500 underline"
-                rel="noreferrer"
-              >
-                Terms of Service
-              </a>
-              <a
-                target="_blank"
-                href="https://inlane.in/privacy-policy"
-                className="text-muted-foreground text-gray-500 underline"
-                rel="noreferrer"
-              >
-                Privacy Policies
-              </a>
-            </div>
+            <LegalConsent id="website-signup-consent" choices={legalConsent} disabled={isSubmitting}
+              onChange={(key, checked) => setLegalConsent((prev) => ({ ...prev, [key]: checked }))} />
             {/* Submit Button */}
             <div className="flex justify-center">
               <Button

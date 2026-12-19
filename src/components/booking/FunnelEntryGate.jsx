@@ -36,7 +36,7 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
   const [step, setStep] = useState("details");
   const edit = () => { setStep("details"); setSubmitError(""); };
   const [errors, setErrors] = useState({});
-  const [agreed, setAgreed] = useState(false);
+  const [consent, setConsent] = useState({ terms: false, privacy: false });
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -59,7 +59,8 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
     if (step === "phone") return;
     const found = validateEntry(values);
     // The visitor agrees to the Terms and Privacy Policy before their details are taken.
-    if (!agreed) found.consent = "Please tick the box to continue";
+    if (!consent.terms) found.terms = "Please confirm the Terms and Conditions to continue.";
+    if (!consent.privacy) found.privacy = "Please confirm the Privacy Policy to continue.";
     setErrors(found);
     setSubmitError("");
     if (Object.values(found).some(Boolean)) return;
@@ -162,12 +163,12 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
 
         <LegalConsent
           id={`${titleId}-consent`}
-          checked={agreed}
+          choices={consent}
           disabled={submitting}
-          error={errors.consent || ""}
-          onChange={(v) => {
-            setAgreed(v);
-            if (v && errors.consent) setErrors((prev) => ({ ...prev, consent: undefined }));
+          errors={errors}
+          onChange={(key, checked) => {
+            setConsent((prev) => ({ ...prev, [key]: checked }));
+            if (checked) setErrors((prev) => ({ ...prev, [key]: undefined }));
           }}
         />
 

@@ -10,9 +10,12 @@ import {
   MapPin,
 } from "lucide-react";
 import AssetImage from "./AssetImage";
+import { useHref } from "react-router-dom";
 
 const Footer = () => {
   const [isVisible, setIsVisible] = useState(false);
+  const privacyHref = useHref("/privacy-policy");
+  const termsHref = useHref("/terms-and-conditions");
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -82,8 +85,8 @@ const Footer = () => {
     { text: "Reviews & Ratings", href: "/reviews" },
     { text: "FAQs", href: "/faqs" },
     { text: "Lane Journal", href: "/blog" },
-    { text: "Privacy Policy", href: "/privacy-policy" },
-    { text: "Terms & Conditions", href: "/terms-and-conditions" },
+    { text: "Privacy Policy", href: privacyHref },
+    { text: "Terms & Conditions", href: termsHref },
     { text: "Disclaimer", href: "/disclaimer" },
     { text: "Payment Policy", href: "/payment-policy" },
   ];

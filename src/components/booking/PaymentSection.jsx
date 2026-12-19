@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import LegalConsent from "./LegalConsent";
 import { Link } from "react-router-dom";
 import { Check, Loader2, Lock } from "lucide-react";
 import { formatINR } from "../../services/bookingApi";
@@ -31,7 +32,9 @@ export default function PaymentSection({
   leading = null,
   summary = null,
 }) {
+  const consentId = useId();
   const [agreed, setAgreed] = useState(false);
+  const [consent, setConsent] = useState({ terms: false, privacy: false });
   const [confirmedLicence, setConfirmedLicence] = useState(null);
   const licenceConfirmed = !heldLicence || confirmedLicence === heldLicence;
 
@@ -130,6 +133,9 @@ export default function PaymentSection({
         ) : null}
       </div>
 
+      <LegalConsent id={consentId} choices={consent} disabled={paying}
+        onChange={(key, checked) => setConsent((prev) => ({ ...prev, [key]: checked }))} />
+
       <label className="flex cursor-pointer items-start gap-2 text-[13px] leading-[1.35] text-lane-slate">
         <input
           type="checkbox"
@@ -140,17 +146,13 @@ export default function PaymentSection({
         />
         <span>
           I agree to the{" "}
-          <Link to="/terms-and-conditions" target="_blank" rel="noreferrer" className="font-semibold text-lane-ink underline underline-offset-2">
-            Terms and Conditions
-          </Link>
-          ,{" "}
-          <a href="/payment-policy" target="_blank" rel="noreferrer" className="font-semibold text-lane-ink underline underline-offset-2">
+          <Link to="/payment-policy" target="_blank" rel="noreferrer" className="font-semibold text-lane-ink underline underline-offset-2">
             Payment policy
-          </a>{" "}
+          </Link>{" "}
           and{" "}
-          <a href="/refund-policy" target="_blank" rel="noreferrer" className="font-semibold text-lane-ink underline underline-offset-2">
+          <Link to="/refund-policy" target="_blank" rel="noreferrer" className="font-semibold text-lane-ink underline underline-offset-2">
             Refund policy
-          </a>
+          </Link>
           .
         </span>
       </label>
@@ -174,7 +176,7 @@ export default function PaymentSection({
 
       <button
         type="button"
-        disabled={!agreed || !licenceConfirmed || paying || savingPaymentPlan || disabled || !selected}
+        disabled={!agreed || !consent.terms || !consent.privacy || !licenceConfirmed || paying || savingPaymentPlan || disabled || !selected}
         onClick={onPay}
         className="lane-btn-primary lane-btn-lg lane-btn-block"
       >

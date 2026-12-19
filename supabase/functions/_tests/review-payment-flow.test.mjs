@@ -357,7 +357,7 @@ test("payment options are disabled for a saved booking while payment retry stays
     banner: { js: "const Fragment='Fragment'; const h=(type,props,...children)=>({type,props:props||{},children});" },
     plugins: [{ name: "isolated-payment-section", setup(build) {
       const stubs = {
-        react: "export const useState=(initial)=>initial === null ? [globalThis.testConfirmedLicence ?? null, value => { globalThis.testConfirmedLicence = value; }] : [true,()=>{}];",
+        react: "export const useId=()=> 'consent'; export const useState=(initial)=>initial === null ? [globalThis.testConfirmedLicence ?? null, value => { globalThis.testConfirmedLicence = value; }] : typeof initial === 'object' ? [globalThis.testLegalConsent ?? { terms: true, privacy: true },()=>{}] : [true,()=>{}];",
         "lucide-react": "export const Check='Check',Loader2='Loader2',Lock='Lock';",
         "react-router-dom": "export const Link='Link';",
         bookingApi: "export const formatINR=x=>'₹'+x;",
@@ -388,6 +388,15 @@ test("payment options are disabled for a saved booking while payment retry stays
     : typeof node === "string" ? node : node && typeof node === "object" ? text(node.children || []) : "";
   assert.doesNotMatch(text(unavailable), /₹0/);
   assert.equal(findButtons(unavailable)[2].disabled, true);
+
+  try {
+    for (const consent of [{ terms: true, privacy: false }, { terms: false, privacy: true }]) {
+      globalThis.testLegalConsent = consent;
+      assert.equal(findButtons(module.exports.default(props))[2].disabled, true);
+    }
+  } finally {
+    delete globalThis.testLegalConsent;
+  }
 
   const findConfirmation = node => Array.isArray(node) ? node.map(findConfirmation).find(Boolean)
     : node && typeof node === 'object' ? (node.props?.['data-testid'] === 'licence-validity-confirmation' ? node.props : findConfirmation(node.children || [])) : null;

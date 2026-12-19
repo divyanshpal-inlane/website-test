@@ -109,18 +109,18 @@ test("outside-zone bounce: no unchecked point is left behind for /book to re-che
   assert.match(page, /setForm\(\{ latitude: null, longitude: null, areaId: null, areaName: null, serviceable: false, inActivationZone: false, dpOffer: null \}\);\s*navigate\("\/book"\)/);
 });
 
-test("sign-up sheet: 'I agree to the Terms and Privacy Policy.' is required, unticked, and links to the real pages", () => {
+test("website consent uses separate unchecked boxes and links the existing policy routes", () => {
   const consent = read("src/components/booking/LegalConsent.jsx");
-  assert.match(consent, /I agree to the/);
-  const checkout = read("src/components/booking/PaymentSection.jsx");
-  for (const component of [consent, checkout]) {
-    assert.match(component, /<Link to="\/terms-and-conditions" target="_blank" rel="noreferrer"/);
+  assert.match(consent, /key: "terms".*path: "\/terms-and-conditions"/);
+  assert.match(consent, /key: "privacy".*path: "\/privacy-policy"/);
+  assert.match(consent, /checked=\{choices\[key\]\}/);
+  assert.match(consent, /onChange\(key, e.target.checked\)/);
+  assert.match(consent, /<Link to=\{path\} target="_blank"/);
+  for (const path of ["src/components/booking/FunnelEntryGate.jsx", "src/pages/Signup.jsx", "src/components/booking/PaymentSection.jsx"]) {
+    const form = read(path);
+    assert.match(form, /useState\(\{ terms: false, privacy: false \}\)/);
+    assert.match(form, /<LegalConsent/);
   }
   assert.match(read("src/App.jsx"), /path: "\/terms-and-conditions",\s*element: <TermsAndConditions \/>/);
-  assert.match(consent, /href="\/privacy-policy" target="_blank" rel="noreferrer"/);
-  assert.match(consent, /aria-invalid=\{Boolean\(error\)\}/);
-  const gate = read("src/components/booking/FunnelEntryGate.jsx");
-  assert.match(gate, /useState\(false\)/, "starts unticked");
-  assert.match(gate, /if \(!agreed\) found\.consent = "Please tick the box to continue"/);
-  assert.match(gate, /<LegalConsent/);
+  assert.match(read("src/App.jsx"), /path: "\/privacy-policy",\s*element: <PrivacyPolicy \/>/);
 });
