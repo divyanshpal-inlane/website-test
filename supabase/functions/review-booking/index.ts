@@ -112,6 +112,7 @@ interface DownPaymentRequest {
 
 interface ListBookingRow {
   id: string;
+  payment_enrollment_id: string | null;
   case_type: string;
   learner_id: string | null;
   course_id: string | null;
@@ -480,7 +481,7 @@ serve(async (req) => {
       const { data: rows, error } = await client
         .from("booking")
         .select(
-          `id, case_type, learner_id, course_id, total_amount, installment1_amount, created_at, licence_type,
+          `id, case_type, learner_id, course_id, payment_enrollment_id, total_amount, installment1_amount, created_at, licence_type,
            Learner!inner(id, name, phone, email, has_a_DL),
            Courses(id, name),
            Schedule!booking_id!inner(id, date, start_time, end_time, Instructor(id_instructor, name))`,
@@ -561,6 +562,7 @@ serve(async (req) => {
           );
         return {
           bookingId: b.id,
+          bookingEnrollmentId: b.payment_enrollment_id,
           caseType: b.case_type,
           totalAmount: b.total_amount,
           installment1Amount: b.installment1_amount,
