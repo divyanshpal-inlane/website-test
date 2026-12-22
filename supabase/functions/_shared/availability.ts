@@ -173,7 +173,8 @@ export function isTimeUnavailable(
   }
 
   return unavailability.some((raw) => {
-    const u = (raw ?? {}) as Record<string, unknown>;
+    if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const u = raw as Record<string, unknown>;
     if ("calendarStart" in u) return calendarBlockOverlaps(u, dateIso, currentMinutes, endMinutes);
 
     const overlaps = (start: unknown, end?: unknown) => {

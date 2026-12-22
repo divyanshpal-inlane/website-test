@@ -10,11 +10,13 @@
 import {
   buildInstructorFreeGrid,
   areaEligibleInstructors,
+  isInstructorActive,
   type AvailabilityInput,
   type InstructorLike,
   type ScheduleBlock,
 } from "./availability.ts";
 import { findAssignedInstructor } from "./assignedInstructor.ts";
+import { INSTRUCTOR_CALENDAR_COLUMNS, instructorCalendarBlocks } from "./instructorCalendar.ts";
 import { schedulePlan, schedulePlanLearner, decodeSlotId, type FunnelRepoDeps, type SchedulePlanOutcome } from "./classSchedulerAdapter.ts";
 import { fetchAllScheduleWindow, type ScheduleWindowRow } from "./queries.ts";
 import {
@@ -129,7 +131,8 @@ export async function planWithClassScheduler(args: FunnelPlanArgs): Promise<Sche
     : args.engineInput;
   const eligible: InstructorLike[] = areaEligibleInstructors(engineInput);
   const eligibleIds = eligible.map((i) => String(i.id));
-  const grid = buildInstructorFreeGrid(engineInput, eligible);
+  let currentInstructors = eligible;
+  const grid = buildInstructorFreeGrid(engineInput, currentInstructors);
   const horizonTo = args.horizonTo && args.horizonTo > args.dateTo ? args.horizonTo : args.dateTo;
   let loadedTo = args.dateTo;
 
@@ -149,7 +152,7 @@ export async function planWithClassScheduler(args: FunnelPlanArgs): Promise<Sche
     const extTo = toIso > horizonTo ? horizonTo : toIso;
     if (extFrom > extTo) return;
     const blocks = await loadBlocks(extFrom, extTo, eligibleIds);
-    const extGrid = buildInstructorFreeGrid({ ...engineInput, blocks, dates: datesBetween(extFrom, extTo) }, eligible);
+    const extGrid = buildInstructorFreeGrid({ ...engineInput, blocks, dates: datesBetween(extFrom, extTo) }, currentInstructors);
     for (const [id, perDate] of extGrid) {
       const merged = grid.get(id) ?? new Map<string, number[]>();
       for (const [date, starts] of perDate) merged.set(date, starts);
@@ -158,16 +161,39 @@ export async function planWithClassScheduler(args: FunnelPlanArgs): Promise<Sche
     loadedTo = extTo;
   };
 
+  // The initial roster can be stale when the final hold guard refuses a newly blocked lesson.
+  // Refresh calendars as well as occupancy; otherwise retries can keep proposing the same plan.
+  const refreshCalendars = async (ids: string[]): Promise<InstructorLike[]> => {
+    if (!ids.length) return [];
+    const { data, error } = await client.from("Instructor")
+      .select(`id_instructor, enabled, status, ${INSTRUCTOR_CALENDAR_COLUMNS}`).in("id_instructor", ids);
+    if (error) throw error;
+    const current = new Map<string, Record<string, unknown>>((data ?? []).map((row: Record<string, unknown>) => [String(row.id_instructor), row]));
+    return eligible.flatMap((instructor) => {
+      const row = current.get(instructor.id);
+      if (!row) return [];
+      const fresh = {
+        ...instructor,
+        enabled: row.enabled == null ? null : Boolean(row.enabled),
+        status: row.status == null ? null : String(row.status),
+        unavailability: instructorCalendarBlocks(row),
+      };
+      return isInstructorActive(fresh) ? [fresh] : [];
+    });
+  };
+
   // After a refused hold: which of these slots are still free on FRESH data (any date, not just the picker window).
   const readFreshFree = async (slotIds: string[]): Promise<Set<string>> => {
     const decoded = slotIds.map((s) => decodeSlotId(s)).filter((d): d is NonNullable<typeof d> => d !== null);
     if (decoded.length === 0) return new Set();
     const dates = decoded.map((d) => d.date).sort();
     const instructorIds = [...new Set(decoded.map((d) => d.instructorId))];
-    const blocks = await loadBlocks(dates[0], dates[dates.length - 1], instructorIds);
+    const [blocks, freshInstructors] = await Promise.all([
+      loadBlocks(dates[0], dates[dates.length - 1], instructorIds), refreshCalendars(instructorIds),
+    ]);
     const freshGrid = buildInstructorFreeGrid(
       { ...engineInput, blocks, dates: datesBetween(dates[0], dates[dates.length - 1]) },
-      eligible,
+      freshInstructors,
     );
     const free = new Set<string>();
     for (const id of slotIds) {
@@ -179,8 +205,11 @@ export async function planWithClassScheduler(args: FunnelPlanArgs): Promise<Sche
 
   // Rebuild the whole loaded grid from the database (after a refused hold other customers have changed it).
   const refresh = async (): Promise<void> => {
-    const blocks = await loadBlocks(args.dateFrom, loadedTo, eligibleIds);
-    const fresh = buildInstructorFreeGrid({ ...engineInput, blocks, dates: datesBetween(args.dateFrom, loadedTo) }, eligible);
+    const [blocks, freshInstructors] = await Promise.all([
+      loadBlocks(args.dateFrom, loadedTo, eligibleIds), refreshCalendars(eligibleIds),
+    ]);
+    currentInstructors = freshInstructors;
+    const fresh = buildInstructorFreeGrid({ ...engineInput, blocks, dates: datesBetween(args.dateFrom, loadedTo) }, freshInstructors);
     grid.clear();
     for (const [id, perDate] of fresh) grid.set(id, perDate);
   };

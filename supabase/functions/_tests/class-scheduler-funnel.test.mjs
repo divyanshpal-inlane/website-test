@@ -95,6 +95,24 @@ test("a free instructor gets a full 10-class plan, held through the soft-hold RP
   assert.equal(new Set(dates).size, 10, "one class per day");
 });
 
+test("a calendar edit between planning and holding is refreshed and the whole plan is retried", async () => {
+  const rpcCalls = [];
+  const start = "2026-10-05";
+  const client = fakeClient({
+    tables: { Instructor: [{ id_instructor: I_A, unavailability: [{ booked_date: start, booked_start_time: "06:30", booked_end_time: "08:00" }] }] },
+    rpc: okRpc(rpcCalls),
+  });
+  const out = await planWithClassScheduler(args(client, {
+    engineInput: baseInput({ instructors: [instructor(I_A)] }),
+    learner: { startDate: start, flexible: true, cells: [], twoHourDays: [] },
+    totalLessons: 2,
+  }));
+  assert.equal(out.ok, true);
+  assert.ok(client.calls.filter((call) => call.table === "Instructor" && call.m === "select").length > 1);
+  assert.equal(rpcCalls.length, 1, "the conflicting attempt never reaches the hold RPC");
+  assert.ok(rpcCalls[0].a.p_lessons.every((lesson) => lesson.date !== start || lesson.start_time >= "08:00"));
+});
+
 test("existing bookings are respected: the instructor with a clear diary wins", async () => {
   const busy = days(40, "2026-10-05").map((d) => ({ instructorId: I_A, date: d, startMinute: 600, endMinute: 660, status: "booked" }));
   const rpcCalls = [];
