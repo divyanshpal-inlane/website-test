@@ -71,6 +71,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse, BookingError } from "../_shared/errors.ts";
+import { assertInstructorLessonsAvailable } from "../_shared/instructorUnavailabilityGuard.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { verifyAdmin } from "../_shared/admin.ts";
 import { toOneRow } from "../_shared/embed.ts";
@@ -1137,6 +1138,13 @@ serve(async (req) => {
         resubmissionRequested: true,
       });
     }
+
+    const { data: tentativeLessons, error: tentativeError } = await client
+      .from("Schedule").select("instructor_id, date, start_time, end_time")
+      .eq("booking_id", body.bookingId).eq("status", "tentative");
+    if (tentativeError) throw tentativeError;
+    await assertInstructorLessonsAvailable(client, tentativeLessons ?? [],
+      "One or more tentative lessons overlap instructor unavailability. Please arrange new times before approving. The payment is unchanged.");
 
     // Activate the enrollment BEFORE flipping any lesson to booked: a DB
     // safety trigger (phase0_schedule_guard -> phase0_require_payment) requires

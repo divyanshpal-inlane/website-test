@@ -51,6 +51,7 @@ import {
   type InstructorLike,
   type ScheduleBlock,
 } from "../_shared/availability.ts";
+import { assertInstructorLessonsAvailable } from "../_shared/instructorUnavailabilityGuard.ts";
 import { singleInstructorForSlots } from "../_shared/planEdit.ts";
 import {
   validateCompleteSchedule,
@@ -1538,6 +1539,8 @@ serve(async (req) => {
         }
       }
 
+      await assertInstructorLessonsAvailable(client, slotsToReserve,
+        "Your instructor is no longer available for one of these lessons. Please go back and pick a new schedule.");
       const { data: rpcResult, error: rpcError } = await client.rpc("reserve_booking_slots", {
         p_booking_id: bookingId,
         p_learner_id: learnerId,

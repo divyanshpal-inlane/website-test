@@ -4,6 +4,7 @@ import {
   candidateStartMinutes,
   isTimeUnavailable,
   evaluateSlot,
+  buildInstructorFreeGrid,
   pickBestInstructor,
   computeAvailableSlots,
   areaEligibleInstructors,
@@ -35,6 +36,23 @@ const INPUT = (instructors, overrides = {}) => ({
 });
 
 const DATE = "2026-09-10"; // Thursday
+
+test("both scheduling paths reject a lesson overlapping a mixed-date range", () => {
+  const date = "2027-01-02";
+  const instr = instructor("i", { unavailability: [{
+    booked_date: "2027-01-01", all_day: true,
+    start_date: "2027-01-01", end_date: "2027-01-03",
+    range_start_time: "14:00", range_end_time: "15:00",
+  }] });
+  const input = INPUT([instr], { dates: [date] });
+  const free = buildInstructorFreeGrid(input, [instr]).get("i").get(date);
+  for (const [start, minute, expected] of [["13:00", 780, true], ["13:30", 810, false], ["14:00", 840, false], ["15:00", 900, true]]) {
+    assert.equal(evaluateSlot(input, { date, start }).ok, expected, start);
+    assert.equal(free.includes(minute), expected, start);
+  }
+  assert.equal(evaluateSlot(input, { date: "2027-01-01", start: "13:00" }).ok, true, "stale all_day flag is ignored");
+  assert.equal(evaluateSlot(input, { date: "2027-01-04", start: "14:00" }).ok, true);
+});
 
 test("candidateStartMinutes builds a 30-min grid for 60-min lessons 06:00-20:00", () => {
   const minutes = candidateStartMinutes(SLOT_CONFIG);

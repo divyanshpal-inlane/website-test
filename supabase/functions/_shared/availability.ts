@@ -165,6 +165,7 @@ export function isTimeUnavailable(
   dateIso: string,
   dayOfWeekLower: string,
   currentMinutes: number,
+  endMinutes?: number,
 ): boolean {
   if (!unavailability || !Array.isArray(unavailability) || unavailability.length === 0) {
     return false;
@@ -172,6 +173,20 @@ export function isTimeUnavailable(
 
   return unavailability.some((raw) => {
     const u = (raw ?? {}) as Record<string, unknown>;
+
+    const overlaps = (start: unknown, end?: unknown) => {
+      const blockStart = timeToMinutes(String(start));
+      const blockEnd = end == null ? Infinity : timeToMinutes(String(end));
+      if (endMinutes == null) return currentMinutes >= blockStart && currentMinutes < blockEnd;
+      return blockStart < blockEnd && currentMinutes < blockEnd && blockStart < endMinutes;
+    };
+
+    // An explicit date range takes precedence over stale single-date fields.
+    if (u.start_date && u.end_date) {
+      if (dateIso < String(u.start_date) || dateIso > String(u.end_date)) return false;
+      if (u.range_all_day || !u.range_start_time) return true;
+      return overlaps(u.range_start_time, u.range_end_time || undefined);
+    }
 
     if (u.booked_date && u.all_day) {
       return dateIso === u.booked_date;
@@ -185,8 +200,7 @@ export function isTimeUnavailable(
 
     if (u.booked_date && u.booked_start_time && u.booked_end_time && !u.all_day) {
       if (dateIso !== u.booked_date) return false;
-      return currentMinutes >= timeToMinutes(String(u.booked_start_time)) &&
-        currentMinutes < timeToMinutes(String(u.booked_end_time));
+      return overlaps(u.booked_start_time, u.booked_end_time);
     }
 
     if (u.day_of_week && u.all_day) {
@@ -195,8 +209,7 @@ export function isTimeUnavailable(
 
     if (u.day_of_week && u.booked_start_time && u.booked_end_time && !u.all_day) {
       if (u.day_of_week !== dayOfWeekLower) return false;
-      return currentMinutes >= timeToMinutes(String(u.booked_start_time)) &&
-        currentMinutes < timeToMinutes(String(u.booked_end_time));
+      return overlaps(u.booked_start_time, u.booked_end_time);
     }
 
     // Recurring multi-day blocks stored as an array: {"type": "recurring",
@@ -206,37 +219,9 @@ export function isTimeUnavailable(
       if (!u.days_of_week.some((d) => String(d).toLowerCase() === dayOfWeekLower)) return false;
       if (u.all_day) return true;
       if (u.booked_start_time && u.booked_end_time) {
-        return currentMinutes >= timeToMinutes(String(u.booked_start_time)) &&
-          currentMinutes < timeToMinutes(String(u.booked_end_time));
+        return overlaps(u.booked_start_time, u.booked_end_time);
       }
       return true;
-    }
-
-    if (u.start_date && u.end_date && u.range_all_day) {
-      return dateIso >= String(u.start_date) && dateIso <= String(u.end_date);
-    }
-
-    if (
-      u.start_date && u.end_date && !u.range_all_day &&
-      u.range_start_time && u.range_end_time
-    ) {
-      if (dateIso < String(u.start_date) || dateIso > String(u.end_date)) return false;
-      return currentMinutes >= timeToMinutes(String(u.range_start_time)) &&
-        currentMinutes < timeToMinutes(String(u.range_end_time));
-    }
-
-    // Date-range block that only specifies a start time (rest of the day
-    // blocked until the end of the booking window).
-    if (
-      u.start_date && u.end_date && !u.range_all_day &&
-      u.range_start_time && !u.range_end_time
-    ) {
-      if (dateIso < String(u.start_date) || dateIso > String(u.end_date)) return false;
-      return currentMinutes >= timeToMinutes(String(u.range_start_time));
-    }
-
-    if (u.start_date && u.end_date && !u.range_all_day && !u.range_start_time) {
-      return dateIso >= String(u.start_date) && dateIso <= String(u.end_date);
     }
 
     return false;
@@ -345,7 +330,7 @@ export function evaluateSlot(
       blockCoversCandidate(b, instr.id, pointer.date, startMinute, endMinute, holdMinutes, now, gapMinutes, excludeBookingId),
     );
     if (blocked) return false;
-    if (isTimeUnavailable(instr.unavailability, pointer.date, day, startMinute)) return false;
+    if (isTimeUnavailable(instr.unavailability, pointer.date, day, startMinute, endMinute)) return false;
     return true;
   });
 
@@ -520,7 +505,7 @@ export function buildInstructorFreeGrid(
           blockCoversCandidate(b, instr.id, date, m, m + duration, holdMinutes, now, gapMinutes, excludeBookingId),
         );
         if (blocked) continue;
-        if (isTimeUnavailable(instr.unavailability, date, day, m)) continue;
+        if (isTimeUnavailable(instr.unavailability, date, day, m, m + duration)) continue;
         free.push(m);
       }
       perDate.set(date, free);
