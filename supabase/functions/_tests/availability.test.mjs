@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { instructorCalendarBlocks } from "../_shared/instructorCalendar.ts";
 import assert from "node:assert/strict";
 import {
   candidateStartMinutes,
@@ -52,6 +53,39 @@ test("both scheduling paths reject a lesson overlapping a mixed-date range", () 
   }
   assert.equal(evaluateSlot(input, { date: "2027-01-01", start: "13:00" }).ok, true, "stale all_day flag is ignored");
   assert.equal(evaluateSlot(input, { date: "2027-01-04", start: "14:00" }).ok, true);
+});
+
+test("calendar blocks have no travel buffer; another learner's class does", () => {
+  const date = DATE;
+  const instr = instructor("i");
+  const options = { dates: [date], gapMinutes: 30 };
+  const scenarios = [
+    ["manual unavailability", { unavailability: [{ booked_date: date, booked_start_time: "17:00", booked_end_time: "18:00" }] }],
+    ["approved leave", { instructor_leave_request: [{ status: "approved", from_date: date, to_date: date, all_day: false, start_time: "17:00", end_time: "18:00" }] }],
+    ["imported event", { imported_calendar_events: [{ start: { dateTime: `${date}T11:30:00Z` }, end: { dateTime: `${date}T12:30:00Z` } }] }],
+  ];
+  const verify = (input, start, minute, expected, label) => {
+    assert.equal(evaluateSlot(input, { date, start }).ok, expected, label);
+    assert.equal(buildInstructorFreeGrid(input, input.instructors).get("i").get(date).includes(minute), expected, label);
+  };
+  for (const [label, data] of scenarios) {
+    const input = INPUT([{ ...instr, unavailability: instructorCalendarBlocks(data) }], options);
+    verify(input, "16:00", 960, true, label);
+    verify(input, "16:30", 990, false, label);
+    verify(input, "17:30", 1050, false, label);
+    verify(input, "18:00", 1080, true, label);
+  }
+  const holdOrLesson = { instructorId: "i", date, startMinute: 1020, endMinute: 1080, ownerBookingId: "other" };
+  for (const status of ["booked", "tentative", "soft_hold"]) {
+    const input = INPUT([instr], { ...options, blocks: [{ ...holdOrLesson, status }] });
+    verify(input, "15:30", 930, true, status);
+    verify(input, "16:00", 960, false, status);
+    verify(input, "18:00", 1080, false, status);
+    verify(input, "18:30", 1110, true, status);
+  }
+  const sameBooking = INPUT([instr], { ...options, excludeBookingId: "other", blocks: [{ ...holdOrLesson, status: "booked" }] });
+  verify(sameBooking, "17:30", 1050, false, "same booking cannot overlap");
+  verify(sameBooking, "18:00", 1080, true, "same booking can be consecutive");
 });
 
 test("candidateStartMinutes builds a 30-min grid for 60-min lessons 06:00-20:00", () => {

@@ -15,6 +15,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse, BookingError } from "../_shared/errors.ts";
+import { assertPendingBookingLessonsAvailable } from "../_shared/instructorUnavailabilityGuard.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { readBookingFlowConfig } from "../_shared/config.ts";
 import {
@@ -302,6 +303,17 @@ serve(async (req) => {
         "payment_not_completed",
         "Payment is not confirmed yet. Please complete your payment first.",
       );
+    }
+
+    // A calendar edit while checkout was open must not become a tentative lesson.
+    // The verified payment above remains recorded for Ops reconciliation.
+    try {
+      await assertPendingBookingLessonsAvailable(client, bookingId);
+    } catch (error) {
+      if (!(error instanceof BookingError) || error.code !== "slot_conflict") throw error;
+      // A paid conflict must not be treated as an unpaid slot conflict by the UI.
+      throw new BookingError(409, "paid_schedule_unavailable",
+        "Your payment is recorded. One of your lesson times is no longer available. Please contact Lane to arrange new times; do not pay again.");
     }
 
     // Everything after this point is one atomic transaction in the RPC.

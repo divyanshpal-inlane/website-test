@@ -16,6 +16,7 @@ export interface GatewayDeps {
   userAgent?: string | null;
   skipThankYou?: boolean;
   now?: () => Date;
+  assertPayableSchedule?: (bookingId: string) => Promise<void>;
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORDER_LEASE_MS = 30000;
@@ -160,6 +161,7 @@ export async function createBookingGatewayOrder(
         "This booking predates the payment setup. Please start a new booking.",
       );
     }
+    await deps.assertPayableSchedule?.(booking.id);
     await lockBookingPaymentPlan(db, booking.id, booking.installment_mode);
     const { data, error: insertError } = await db
       .from("booking_gateway_orders")
@@ -191,9 +193,11 @@ export async function createBookingGatewayOrder(
     // Recover a lost browser callback before offering the same order again.
     const recovered = await recoverExistingOrderPayments(db, row, deps);
     if (recovered) return recovered;
+    await deps.assertPayableSchedule?.(booking.id);
     return orderResponse(row);
   }
 
+  if (!claimed) await deps.assertPayableSchedule?.(booking.id);
   const receipt = `bkg_${row.id}`; // 40 characters; stable across retries.
   const orderPayload = {
     amount: Math.round(Number(row.amount) * 100),

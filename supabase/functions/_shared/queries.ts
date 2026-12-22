@@ -4,6 +4,7 @@
 // silently truncated by the PostgREST row cap. Deterministic `order("id")` keeps
 // every invocation reading the SAME row set in the SAME order.
 
+import { INSTRUCTOR_CALENDAR_COLUMNS } from "./instructorCalendar.ts";
 import { normalizeZoneRings, type ServiceZone } from "./serviceability.ts";
 
 export interface ScheduleWindowRow {
@@ -124,7 +125,7 @@ export async function fetchActiveAreas(client: any): Promise<Array<{ id: string;
  * not female by `isFemale()` in availability.ts.
  */
 export const INSTRUCTOR_ROSTER_COLUMNS =
-  "id_instructor, name, areas, radius, latitude, longitude, gender, unavailability, status, enabled";
+  `id_instructor, name, areas, radius, latitude, longitude, gender, status, enabled, ${INSTRUCTOR_CALENDAR_COLUMNS}`;
 
 /**
  * Load the schedulable instructor roster.

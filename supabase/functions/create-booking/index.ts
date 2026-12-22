@@ -51,6 +51,7 @@ import {
   type InstructorLike,
   type ScheduleBlock,
 } from "../_shared/availability.ts";
+import { instructorCalendarBlocks } from "../_shared/instructorCalendar.ts";
 import { assertInstructorLessonsAvailable } from "../_shared/instructorUnavailabilityGuard.ts";
 import { singleInstructorForSlots } from "../_shared/planEdit.ts";
 import {
@@ -177,7 +178,7 @@ function parseInstructors(rows: Record<string, unknown>[] | null): InstructorLik
     gender: r.gender == null ? null : String(r.gender),
     status: r.status == null ? null : String(r.status),
     enabled: r.enabled == null ? null : Boolean(r.enabled),
-    unavailability: r.unavailability as unknown[] | null,
+    unavailability: instructorCalendarBlocks(r),
   }));
 }
 

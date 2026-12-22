@@ -121,6 +121,23 @@ function setupWorld({
   };
 }
 
+test("a stale instructor calendar cannot create or reopen an unpaid checkout", async () => {
+  const w = setupWorld({});
+  const body = { bookingId: BOOKING_ID, learnerId: LEARNER_ID };
+  let blocked = true;
+  const deps = { ...w.deps, assertPayableSchedule: async (id) => {
+    assert.equal(id, BOOKING_ID);
+    if (blocked) throw new Error("instructor unavailable");
+  } };
+  await assert.rejects(createBookingGatewayOrder(w.db.client, body, w.mode, deps), /instructor unavailable/);
+  assert.equal(w.calls.length, 0);
+  blocked = false;
+  await createBookingGatewayOrder(w.db.client, body, w.mode, deps);
+  blocked = true;
+  await assert.rejects(createBookingGatewayOrder(w.db.client, body, w.mode, deps), /instructor unavailable/);
+  assert.equal(w.calls.filter((call) => call.init?.method === "POST").length, 1);
+});
+
 test("only the session that converted the hold can read its saved payment split", async () => {
   const w = setupWorld({ installmentMode: "first_half", totalAmount: 7000 });
   w.db.tables.booking_slot_holds = [1, 2].map(id => ({

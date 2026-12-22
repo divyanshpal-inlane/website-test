@@ -226,6 +226,7 @@ test("assertHoldMatchesPlan passes for the same plan and throws 409 hold_invalid
 // ---------------------------------------------------------------------------
 
 function fakeClient({ tables = {}, rpc = null } = {}) {
+  tables = { Instructor: [{ id_instructor: INSTR }], ...tables };
   const calls = [];
   const from = (table) => {
     const state = { table, filters: [], op: "select", payload: null };
@@ -300,6 +301,18 @@ test("createSoftHold maps the RPC result and sends HH:MM times with the instruct
   assert.equal(out.ok, true);
   assert.equal(out.holdMinutes, 15);
   assert.equal(out.expiresAt, FUTURE);
+});
+
+test("createSoftHold does not write a hold after an instructor becomes unavailable", async () => {
+  const client = fakeClient({
+    tables: { Instructor: [{ id_instructor: INSTR, unavailability: [{ booked_date: D0, booked_start_time: "10:30", booked_end_time: "12:00" }] }] },
+    rpc: async () => assert.fail("must not reserve an unavailable lesson"),
+  });
+  const out = await createSoftHold(client, {
+    holdGroup: GROUP_1, sessionId: SESSION_A, leadId: null, courseId: COURSE, instructorId: INSTR,
+    lessons: [{ lesson: 1, date: D0, start_time: "10:00", end_time: "11:00" }],
+  });
+  assert.equal(out.code, "slot_conflict");
 });
 
 test("createSoftHold reports a conflict without throwing", async () => {

@@ -1,4 +1,5 @@
 import { assertLearnerHasNoCallbackLock } from "../_shared/callbackLock.ts";
+import { assertPendingBookingLessonsAvailable } from "../_shared/instructorUnavailabilityGuard.ts";
 import { assertLearnerHasNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
 
 // Auto-approves the payment for a direct online booking — the payment gateway
@@ -286,6 +287,7 @@ serve(async (req) => {
     }
 
     assertExpectedPaymentPlan(booking, body.installmentMode, Boolean(booking.payment_plan_locked_at));
+    await assertPendingBookingLessonsAvailable(client, bookingId);
     await lockBookingPaymentPlan(client, bookingId, booking.installment_mode);
 
     // --- funnel instrumentation (never fatal) ------------------------------

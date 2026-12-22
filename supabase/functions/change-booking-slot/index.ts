@@ -22,6 +22,7 @@ import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse, BookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { loadUiFlags, nameIfShown } from "../_shared/uiFlags.ts";
+import { instructorCalendarBlocks } from "../_shared/instructorCalendar.ts";
 import { fetchInstructorById } from "../_shared/queries.ts";
 import { fetchLiveSoftHolds, softHoldsToBlocks } from "../_shared/slotHolds.ts";
 import { readBookingFlowConfig } from "../_shared/config.ts";
@@ -74,7 +75,7 @@ async function loadInstructor(
     gender: data.gender == null ? null : String(data.gender),
     status: data.status == null ? null : String(data.status),
     enabled: data.enabled == null ? null : Boolean(data.enabled),
-    unavailability: data.unavailability as unknown[] | null,
+    unavailability: instructorCalendarBlocks(data),
   };
 }
 

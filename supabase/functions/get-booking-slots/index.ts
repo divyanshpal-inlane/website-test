@@ -12,6 +12,7 @@ import { WEBSITE_PRICING_PILOT_ENV, loadWebsiteCataloguePricing, websiteCoursePr
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse, isBookingError, BookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
+import { instructorCalendarBlocks } from "../_shared/instructorCalendar.ts";
 import { fetchAllScheduleWindow, fetchServiceZones, fetchActiveAreas, fetchInstructorRoster } from "../_shared/queries.ts";
 import { readBookingFlowConfig } from "../_shared/config.ts";
 import type { BookingFlowConfig } from "../_shared/config.ts";
@@ -189,7 +190,7 @@ function parseInstructors(rows: Record<string, unknown>[] | null): InstructorLik
     gender: r.gender == null ? null : String(r.gender),
     status: r.status == null ? null : String(r.status),
     enabled: r.enabled == null ? null : Boolean(r.enabled),
-    unavailability: r.unavailability as unknown[] | null,
+    unavailability: instructorCalendarBlocks(r),
   }));
 }
 

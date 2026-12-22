@@ -18,6 +18,7 @@ const I_A = "aaaaaaaa-0000-4000-8000-000000000001";
 const I_B = "bbbbbbbb-0000-4000-8000-000000000002";
 
 function fakeClient({ tables = {}, rpc }) {
+  tables = { Instructor: [I_A, I_B].map((id_instructor) => ({ id_instructor })), ...tables };
   const calls = [];
   const from = (table) => {
     const state = { table, op: "select", filters: [] };

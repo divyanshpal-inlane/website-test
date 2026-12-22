@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
+import { assertPendingBookingLessonsAvailable } from "../_shared/instructorUnavailabilityGuard.ts";
 import { errorResponse, BookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { bookingCheckoutMode, readBookingFlowConfig } from "../_shared/config.ts";
@@ -45,6 +46,7 @@ serve(async (req) => {
       await createBookingGatewayOrder(client, body, mode, {
         env: (n) => Deno.env.get(n) ?? "",
         fetchFn: fetch,
+        assertPayableSchedule: (bookingId) => assertPendingBookingLessonsAvailable(client, bookingId),
         clientSessionId: typeof body.client_session_id === "string" ? body.client_session_id : null,
         userAgent: req.headers.get("user-agent"),
         skipThankYou: body.skipThankYou === true && config.payment_mode !== "live",

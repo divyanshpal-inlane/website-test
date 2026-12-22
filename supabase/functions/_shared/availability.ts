@@ -9,6 +9,7 @@ import {
   timeToMinutes,
 } from "./validation.ts";
 
+import { calendarBlockOverlaps } from "./instructorCalendar.ts";
 export { minutesToTime, timeToMinutes };
 
 // ---------------------------------------------------------------------------
@@ -173,6 +174,7 @@ export function isTimeUnavailable(
 
   return unavailability.some((raw) => {
     const u = (raw ?? {}) as Record<string, unknown>;
+    if ("calendarStart" in u) return calendarBlockOverlaps(u, dateIso, currentMinutes, endMinutes);
 
     const overlaps = (start: unknown, end?: unknown) => {
       const blockStart = timeToMinutes(String(start));

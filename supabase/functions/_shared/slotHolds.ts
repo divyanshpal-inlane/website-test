@@ -10,6 +10,7 @@
 // can be unit-tested without a database.
 
 import { BookingError } from "./errors.ts";
+import { assertInstructorLessonsAvailable } from "./instructorUnavailabilityGuard.ts";
 import type { ScheduleBlock } from "./availability.ts";
 import { timeToMinutes } from "./validation.ts";
 
@@ -315,6 +316,14 @@ export async function createSoftHold(
     lessons: Array<{ lesson: number; date: string; start_time: string; end_time: string }>;
   },
 ): Promise<CreateHoldResult> {
+  try {
+    await assertInstructorLessonsAvailable(client, input.lessons.map((lesson) => ({ ...lesson, instructor_id: input.instructorId })));
+  } catch (error) {
+    if (error instanceof BookingError && error.code === "slot_conflict") {
+      return { ok: false, code: "slot_conflict", message: error.message };
+    }
+    throw error;
+  }
   const { data, error } = await client.rpc("create_booking_slot_hold", {
     p_hold_group: input.holdGroup,
     p_session: input.sessionId,
