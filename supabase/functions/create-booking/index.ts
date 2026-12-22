@@ -606,14 +606,13 @@ serve(async (req) => {
         areas: activeAreas,
         fallbackLabel: locationName,
       });
-      // In the no-licence funnel, LL-only goes to full payment even when instructor coverage is pending.
-      // Older callers that do not send the two-wheeler answer retain their existing serviceability behavior.
+      // The no-car-licence funnel uses the reservation deposit when coverage is pending, for either licence option.
+      // Keep the existing behavior for older callers that do not send the two-wheeler answer.
       const whiteZoneOnly =
         (!result.serviceable || !result.areaLabel) &&
         body.has_a_DL === false &&
         !wantsSlots &&
-        (!twoWheelerAnswer.value || rtoPlan?.q.licences["4W"]?.status !== "none" ||
-          rtoPlan.lines.some((line) => line.code === "rto_4w_ll" && !line.includedIn)) &&
+        (!twoWheelerAnswer.value || rtoPlan?.q.licences["4W"]?.status !== "none") &&
         (await whiteZoneVerdict(client, locLat, locLng)) === true;
       if (whiteZoneOnly) {
         area = { id: null, name: (locationName && String(locationName).trim()) || "Activation zone" };

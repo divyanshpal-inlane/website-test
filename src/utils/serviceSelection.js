@@ -44,6 +44,10 @@ export const needsLicenceFirst = (form) => includesClasses(form) && form?.licenc
 /** Does this journey pick instructor slots now? Never for RTO only, and never for a learner with no licence yet. */
 export const usesSlots = (form) => (form?.service ? includesClasses(form) && !needsLicenceFirst(form) : form?.has_a_DL === true);
 
+/** In the activation zone without instructor coverage, both licence options for classes use the same deposit flow. */
+export const needsLocationDeposit = (form) =>
+  form?.inActivationZone === true && form.serviceable !== true && (usesSlots(form) || needsLicenceFirst(form));
+
 /** The vehicles that matter: classes are four-wheeler, so classes-only is always 4W and classes + RTO always includes it. */
 export function effectiveVehicles(service, vehicles) {
   const v = Array.isArray(vehicles) ? [...new Set(vehicles)].filter((x) => x === "2W" || x === "4W") : [];

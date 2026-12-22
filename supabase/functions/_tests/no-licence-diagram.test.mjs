@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { journeyStep, noLicenceReady } from "../../../src/utils/licenceJourney.js";
+import { needsLocationDeposit } from "../../../src/utils/serviceSelection.js";
 import { LL_SELF_ARRANGE_ENABLED } from "../../../src/config/journey.js";
 
 const read = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
@@ -55,7 +56,24 @@ test("polygon: outside = the 1,000 reservation (Cratio anchor for 'DP paid - LL/
   assert.match(read("supabase/functions/_shared/cratioAnchors.ts"), /RTO_AND_CLASS_DP_PAID/);
 });
 
-test("opting out of LL+DL opens the popup: '4W LL only' uses the regular course checkout; \"I'll get my own LL\" is a callback and can be chosen", () => {
+test("changing from LL+DL to LL only keeps Reserve my place for the same uncovered pickup", () => {
+  const form = { ...none({ has: true, sameState: true }), service: "CLASSES_AND_RTO", serviceable: false, inActivationZone: true };
+  assert.equal(noLicenceReady(form), true);
+  for (const code of ["rto_4w_ll_dl", "rto_4w_ll"]) {
+    const selected = { ...form, rtoSelected: [code] };
+    assert.equal(needsLocationDeposit(selected), true);
+    assert.equal(needsLocationDeposit({ ...selected, serviceable: true }), false);
+    assert.equal(needsLocationDeposit({ ...selected, inActivationZone: false }), false);
+    assert.equal(needsLocationDeposit({ ...selected, service: "RTO_ONLY" }), false);
+  }
+  assert.equal(needsLocationDeposit({ ...form, service: "CLASSES_ONLY", licences: { "4W": { status: "ll" } } }), true);
+  const page = read("src/pages/booking/SchedulePage.jsx");
+  assert.match(page, /const shortageOnly = needsLocationDeposit\(form\);/);
+  assert.match(page, /const activeDpOffer = shortageOnly \? form\.dpOffer/);
+  assert.match(page, /if \(activeDpOffer\) setDpOffer\(activeDpOffer\);/);
+});
+
+test("the licence popup still offers LL only and the separate 'I’ll get my own LL' callback", () => {
   assert.equal(LL_SELF_ARRANGE_ENABLED, true);
   const sec = read("src/components/booking/LicenceServiceSection.jsx");
   assert.doesNotMatch(sec, /Coming soon|comingSoon/);

@@ -28,7 +28,6 @@ import BookingSummary from "../../components/booking/BookingSummary";
 import PaymentSummary from "../../components/booking/PaymentSummary";
 import { useRtoQuote } from "../../hooks/useRtoQuote";
 import { buildQualification, includesClasses, needsLicenceFirst, usesSlots } from "../../utils/serviceSelection";
-import { LL_CODE } from "../../components/booking/LicenceServiceSection";
 import { heldCarLicenceLabel, noLicenceReady, twoWheelerAnswerFor } from "../../utils/licenceJourney";
 import { toLearnerPayload } from "../../utils/learnerPreferences";
 import CustomerDetails from "../../components/booking/CustomerDetails";
@@ -644,7 +643,7 @@ export default function ReviewPaymentPage() {
   if (form.licences?.["4W"]?.status === "none" && !bookingResult?.booking && (!journeyState.licenceFirst || !noLicenceReady(form))) {
     return <Navigate to="/book" replace />;
   }
-  if (journeyState.licenceFirst && !bookingResult?.booking && form.serviceable !== true && !(form.rtoSelected || []).includes(LL_CODE)) {
+  if (journeyState.licenceFirst && !bookingResult?.booking && form.serviceable !== true) {
     return <Navigate to="/book/schedule" replace />;
   }
 

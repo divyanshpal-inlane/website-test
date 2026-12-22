@@ -266,7 +266,10 @@ export function createFakeFunnelDb(seed = {}) {
 
   function matches(row, filters) {
     return filters.every((f) => {
-      if (f.kind === "eq") return row[f.column] === f.value;
+      if (f.kind === "eq") {
+        const [col, key] = f.column.split("->>");
+        return (key === undefined ? row[col] : row[col]?.[key]) === f.value;
+      }
       if (f.kind === "is") return f.value === null ? row[f.column] == null : row[f.column] === f.value;
       if (f.kind === "neq") return row[f.column] !== f.value;
       if (f.kind === "gte") return String(row[f.column] ?? "") >= String(f.value);

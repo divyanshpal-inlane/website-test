@@ -73,6 +73,10 @@ test("LL-only and LL+DL survive full payment and deposit in both CRM payloads", 
       assert.equal(rest["Service Type"], expected);
       assert.equal(payload.serviceType, expected);
       assert.equal(rest["Lead Stage"], reason === "dp_paid" ? "DP Paid - LL/DL" : "CLOSED WON");
+      if (reason === "dp_paid" && code === "rto_4w_ll") {
+        assert.match(rest["Additional Notes"], /Licence service: 4W LL only\./);
+        assert.match(payload.additionalNotes, /Licence service: 4W LL only\./);
+      }
     }
   }
 });

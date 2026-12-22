@@ -436,7 +436,7 @@ export function buildCratioLead(i: CratioLeadInput, overrides: Record<string, st
   const vehicle = i.preferences.transmission === "manual" ? "Manual Vehicle" : i.preferences.transmission === "automatic" ? "Automatic Vehicle" : "";
   const selection = i.licenceFirst ? licenceServiceForCodes([i.licenceServiceCode]) : null;
   const selectedNote = selection === "LL_DL" ? "Licence selection: learner's + driving licence." :
-    selection === "LL" ? "Licence selection: learner's licence only." : "";
+    selection === "LL" ? "Licence service: 4W LL only." : "";
   const values: Record<CratioField, string> = {
     name: i.name,
     email: i.email,

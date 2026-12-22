@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+import { LANE_APP_URL, LANE_DOCUMENT_UPLOAD_URL } from "../../../src/config/journey.js";
 import { formatPhone } from "../../../src/utils/formatPhone.js";
 import { cityAndArea } from "../../../src/utils/placeParts.js";
 import { CALLBACK_TIMES, callbackTimePhrase } from "../../../src/utils/callbackTimes.js";
@@ -181,6 +182,15 @@ test("the four confirmations each have their own headline; the checkout page has
   assert.match(err, /Pick new times/);
   const exp = read("src/components/booking/CallbackRequestButton.jsx");
   for (const t of ["Phone Number", ">Name", "Call me back", "/book/callback-thanks"]) assert.ok(exp.includes(t), t);
+});
+
+test("confirmation onboarding and document uploads open the Lane learner app login", () => {
+  const login = "https://inlane-web-app.vercel.app/login";
+  assert.equal(LANE_APP_URL, login);
+  assert.equal(LANE_DOCUMENT_UPLOAD_URL, login);
+  const success = read("src/pages/booking/BookingSuccess.jsx");
+  assert.match(success, /href=\{LANE_APP_URL\}[^>]*data-testid="onboarding-button"/);
+  assert.match(success, /href=\{LANE_DOCUMENT_UPLOAD_URL\}[^>]*data-testid="onboarding-button"/);
 });
 
 test("the reservation flow (area opening soon): amber card, banner, popup and payment page", () => {

@@ -27,7 +27,7 @@ import CourseSelector from "../../components/booking/CourseSelector";
 import RtoServicesSection from "../../components/booking/RtoServicesSection";
 import PaymentSummary from "../../components/booking/PaymentSummary";
 import { useRtoQuote } from "../../hooks/useRtoQuote";
-import { buildQualification, includesClasses, needsLicenceFirst, qualificationComplete, usesSlots } from "../../utils/serviceSelection";
+import { buildQualification, includesClasses, needsLicenceFirst, needsLocationDeposit, qualificationComplete, usesSlots } from "../../utils/serviceSelection";
 import BookingErrorNotice from "../../components/booking/BookingErrorNotice";
 import HoldTimer from "../../components/booking/HoldTimer";
 import LeadCaptureSheet from "../../components/booking/LeadCaptureSheet";
@@ -81,9 +81,8 @@ export default function SchedulePage() {
   // "I'll get my own LL" is a callback, not a purchase: it never counts as a licence choice that unlocks Review & pay.
   const ownLlCallback = LL_SELF_ARRANGE_ENABLED && licenceFirst && form.arrangesOwnLL === true;
   const rtoChoiceMade = rtoPicked;
-  // Inside the activation zone but no instructor covers the point: this page is the down payment, not the slots.
-  // ("RTO + Class" for a learner with no licence has no slots either, but outside the instructor polygon it takes the same down payment.)
-  const shortageOnly = form.inActivationZone === true && form.serviceable !== true && (direct || (licenceFirst && !(form.rtoSelected || []).includes(LL_CODE)));
+  // A licence choice changes the quote, not whether the pickup location requires a deposit.
+  const shortageOnly = needsLocationDeposit(form);
 
   const hasInputs = qualificationComplete(form) && (!licenceFirst || noLicenceReady(form)) && (!wantsClasses || form.serviceable === true || form.inActivationZone === true);
   const qualification = buildQualification(form);

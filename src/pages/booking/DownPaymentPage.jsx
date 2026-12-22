@@ -88,9 +88,11 @@ export default function DownPaymentPage({ confirmation = false }) {
         navigate(THANK_YOU_PATH, { replace: true });
         return;
       }
-      if (Number(order.amount) !== Number(data.amount)) {
+      const quoteChanged = order.licenceServiceCode && (order.licenceServiceCode !== data.licenceServiceCode ||
+        Number(order.quotedTotal) !== Number(data.breakdown?.courseFee));
+      if (quoteChanged || Number(order.amount) !== Number(data.amount)) {
         await load();
-        setPayError("Your reservation deposit changed. Review the updated amount before paying.");
+        setPayError("Your reservation details changed. Review the updated payment summary before paying.");
         return;
       }
       let response;
@@ -130,6 +132,7 @@ export default function DownPaymentPage({ confirmation = false }) {
         navigate(THANK_YOU_PATH, { replace: true });
         return;
       }
+      if (e?.code === "reservation_changed" && latest) setData(latest);
       setPayError(e?.message || "We couldn't confirm your payment. If money was deducted, please don't pay again. We'll reach out to you.");
     } finally {
       busy.current = false;

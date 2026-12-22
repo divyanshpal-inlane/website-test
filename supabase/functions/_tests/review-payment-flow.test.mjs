@@ -169,6 +169,23 @@ test("licence-first course offers 50/50 and opens Razorpay for exactly half the 
   assert.equal(w.navigation[0][1].state.summary.dueLater, 7000);
 });
 
+test("neither licence-first option can open regular checkout for an uncovered pickup", () => {
+  const w = globalThis.reviewWorld;
+  w.licenceFirst = true;
+  Object.assign(w.form, { service: "CLASSES_AND_RTO", serviceable: false, inActivationZone: true, licences: { "4W": { status: "none" } } });
+  for (const code of ["rto_4w_ll_dl", "rto_4w_ll"]) {
+    w.form.rtoSelected = [code];
+    const page = Page();
+    assert.equal(page.type, "Navigate");
+    assert.equal(page.props.to, "/book/schedule");
+    assert.equal(section(page), null);
+  }
+  w.form.serviceable = true;
+  assert.ok(section(Page()), "a covered LL-only pickup still uses normal checkout");
+  assert.equal(w.creates, 0);
+  assert.equal(w.orders, 0);
+});
+
 test("RTO-only full payment uses the saved total and has no remaining balance", async () => {
   const w = globalThis.reviewWorld;
   w.form.installmentMode = "full";

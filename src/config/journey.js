@@ -29,9 +29,10 @@ export const LL_SELF_ARRANGE_ENABLED = String(ENV.VITE_LL_SELF_ARRANGE ?? "on").
 // Where "Refer & Earn" (navbar, confirmation page) goes. No referral page exists on the website yet, so by default it opens the Lane
 // app sign-in (where learners have their referral code). Override with VITE_REFER_URL once a real page exists.
 export const REFER_AND_EARN_URL = ENV.VITE_REFER_URL || "https://inlane.in/signup";
-// The Lane app, where a customer fills the onboarding form after booking (opened from the checkout page).
-export const LANE_APP_URL = ENV.VITE_LANE_APP_URL || "https://inlane.in/signup";
-export const LANE_DOCUMENT_UPLOAD_URL = ENV.VITE_LANE_DOCUMENT_UPLOAD_URL || "https://inlane-web-app.vercel.app/login";
+// After booking, learners sign in to the Lane app for onboarding or document uploads.
+const LEARNER_APP_LOGIN_URL = "https://inlane-web-app.vercel.app/login";
+export const LANE_APP_URL = ENV.VITE_LANE_APP_URL || LEARNER_APP_LOGIN_URL;
+export const LANE_DOCUMENT_UPLOAD_URL = ENV.VITE_LANE_DOCUMENT_UPLOAD_URL || LEARNER_APP_LOGIN_URL;
 export const TALK_TO_EXPERT_ENABLED = String(ENV.VITE_TALK_TO_EXPERT ?? "on").toLowerCase() !== "off";
 // The WhatsApp chat the funnel offers (confirmation pages, thank-you pages, the expert window). ONE number, here.
 export const WHATSAPP_URL = ENV.VITE_WHATSAPP_URL || "https://wa.me/916366212914";

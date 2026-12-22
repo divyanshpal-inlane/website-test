@@ -14,7 +14,7 @@ The prices below apply only to new Website funnel quotes on origins listed in `F
 | 4W LL + DL | ₹4,000 | — |
 | 4W LL only | ₹1,500 | — |
 
-The testing catalogue also enables the priced 4W LL offer through `enabled_addons` without enabling it in the shared catalogue. The existing ₹2,500 licence-first DP policy is separate from catalogue pricing. For example: a Beginner course with LL + DL costs ₹11,000; a ₹2,500 reservation leaves ₹8,500 due. An LL-only Beginner booking costs ₹8,500; if a DP is offered under the existing coverage rules, ₹6,000 remains. Eligibility, course hours, and the deposit itself are unchanged by this price sheet.
+The testing catalogue also enables the priced 4W LL offer through `enabled_addons` without enabling it in the shared catalogue. The licence-first DP policy is separate from catalogue pricing. At a deposit-eligible pickup, both licence options use the same configured deposit. For example, with a ₹2,500 deposit, a Beginner course with LL + DL costs ₹11,000 and leaves ₹8,500 due; with LL only it costs ₹8,500 and leaves ₹6,000 due. Switching the licence option before starting payment changes the total and balance, not the deposit.
 
 ## Rollout checks
 

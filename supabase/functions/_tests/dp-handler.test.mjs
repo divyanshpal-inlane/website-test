@@ -603,10 +603,19 @@ for (const [serviceCode, expected] of [
 ]) test(`paid licence-first reservation keeps only the selected service: ${serviceCode}`, async () => {
   const { w, id } = await started({ dp: { enabled: true, amount: 1000, cratio_enabled: true }, cratioUrl: "https://crm.example/hook" });
   await w.call(save(id, { service: "CLASSES_ONLY", licence_type: "DL" }));
-  await w.call(save(id, { service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false, serviceCode } }));
+  const chooseLicence = (code) => w.call(save(id, { service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false, serviceCode: code } }));
+  await chooseLicence("rto_4w_ll_dl");
+  const bundle = await w.call(base(id, { action: "get" }));
+  await chooseLicence(serviceCode);
+  const selected = await w.call(base(id, { action: "get" }));
   assert.equal(shortages(w)[0].licence_type, null);
-  assert.equal(shortages(w)[0].licence.serviceCode, expected ? serviceCode : undefined);
+  assert.equal(selected.licenceServiceCode, serviceCode);
+  assert.equal(selected.amount, bundle.amount);
+  const courseFee = serviceCode === "rto_4w_ll" ? 7500 : 9800;
+  assert.deepEqual(selected.breakdown, { downPayment: 2500, courseFee, balance: courseFee - 2500 });
   const order = await w.call(base(id, { action: "create_order" }));
+  assert.deepEqual([order.amount, order.licenceServiceCode, order.quotedTotal], [2500, serviceCode, courseFee]);
+  await rejects(chooseLicence(serviceCode === "rto_4w_ll" ? "rto_4w_ll_dl" : "rto_4w_ll"), "quote_changed");
   const confirm = base(id, { action: "confirm", razorpay_order_id: order.orderId, razorpay_payment_id: "pay_test_1", razorpay_signature: "test_signature" });
   await w.call(confirm);
   await w.call(confirm);
@@ -616,6 +625,23 @@ for (const [serviceCode, expected] of [
   assert.equal(payload.leadStage, "DP Paid - LL/DL");
   assert.equal(payload.serviceType, expected);
   assert.equal(payload.amountPaid, "2500");
+  if (serviceCode === "rto_4w_ll") assert.match(payload.additionalNotes, /Licence service: 4W LL only\./);
+});
+
+test("changing the licence while a gateway order is being prepared never opens checkout on the old quote", async () => {
+  const { w, id } = await started({ flow: { payment_mode: "live" }, razorpay: { env: { RAZORPAY_KEY_ID: "rzp_live_example", RAZORPAY_KEY_SECRET: "secret" } } });
+  const select = (serviceCode) => w.call(save(id, { service: "CLASSES_AND_RTO", licence: { hasFourWheelerDl: false, serviceCode } }));
+  await select("rto_4w_ll_dl");
+  const fetch = w.deps.fetchFn;
+  w.deps.fetchFn = async (url, init) => {
+    if (String(url).endsWith("/orders") && init.method === "POST") await select("rto_4w_ll");
+    return fetch(url, init);
+  };
+  await rejects(w.call(base(id, { action: "create_order" })), "reservation_changed");
+  assert.equal(shortages(w)[0].payment_order_id, null, "stale checkout is not handed to the customer");
+  const order = await w.call(base(id, { action: "create_order" }));
+  assert.deepEqual([order.amount, order.licenceServiceCode, order.quotedTotal], [2500, "rto_4w_ll", 7500]);
+  assert.equal(w.db.tables.funnel_dp_payments.length, 1, "only one gateway order is needed for the same deposit amount");
 });
 
 test("licence-first DP refuses an invalid licence option instead of taking a base-price deposit", async () => {

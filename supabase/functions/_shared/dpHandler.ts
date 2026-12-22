@@ -263,6 +263,9 @@ function reservationQuoteRequired() {
   return new BookingError(409, "reservation_quote_required", "Please return to your course, select your licence option and review the total before paying.");
 }
 
+const reservationChanged = () =>
+  new BookingError(409, "reservation_changed", "This reservation changed. Review the updated details before paying.");
+
 function reservationDeposit(
   settings: ReturnType<typeof readDpSettings>,
   service: unknown,
@@ -547,6 +550,7 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
       message: dpPopupMessage(s.shortage_reason, deposit),
       preferencesSaved: s.preferences !== null,
       preferencesSummary: s.preferences ? summariseWindows(s.preferences) : null,
+      licenceServiceCode: s.licence?.serviceCode ?? null,
       course: s.course_id ? { id: s.course_id, name: s.course_name, price: s.course_price == null ? null : Number(s.course_price), lessons: s.course_lessons } : null,
       // The numbers on the payment page come from here, never from the browser.
       breakdown: dpBreakdown(deposit, s.course_id && total != null ? Number(total) : null),
@@ -606,10 +610,13 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
     }
     // Snapshot the same chargeable catalogue lines as checkout. The deposit
     // itself does not change and the base class price remains separate.
-    if (s.quoted_total != null && licence.serviceCode !== s.licence?.serviceCode) {
-      throw new BookingError(409, "quote_changed", "This reservation already has a price for a different licence option. Please start a new reservation.");
+    const previousCode = s.licence?.serviceCode;
+    const changingQuote = s.quoted_total != null && licence.serviceCode !== previousCode;
+    if (changingQuote && !licence.serviceCode) throw reservationQuoteRequired();
+    if (changingQuote && (s.payment_status !== "not_started" || s.payment_order_id != null)) {
+      throw new BookingError(409, "quote_changed", "Checkout has already started for the saved licence option. Choose it again to continue, or contact us to change it.");
     }
-    if (licence.serviceCode && s.quoted_total == null) {
+    if (licence.serviceCode && (s.quoted_total == null || changingQuote)) {
       const courseId = s.course_id ?? patch.course_id;
       const basePrice = Number(s.course_price ?? patch.course_price);
       if (typeof courseId !== "string" || !Number.isFinite(basePrice) || basePrice <= 0) {
@@ -641,9 +648,11 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
     let update = client.from("funnel_instructor_shortages").update(patch)
       .eq("id", s.id).eq("status", "open").neq("payment_status", "paid");
     update = s.quoted_total == null ? update.is("quoted_total", null) : update.eq("quoted_total", s.quoted_total);
+    if (previousCode) update = update.eq("licence->>serviceCode", previousCode);
+    if (changingQuote) update = update.eq("payment_status", "not_started").is("payment_order_id", null);
     const { data: updated, error } = await update.select("id");
     if (error) throw error;
-    if (!updated?.length) throw new BookingError(409, "reservation_changed", "This reservation changed. Refresh before continuing.");
+    if (!updated?.length) throw reservationChanged();
     return { status: "preferences_saved", shortageId: s.id, amount: deposit, summary: summariseWindows(prefs.value) };
   }
 
@@ -877,15 +886,25 @@ export async function handleDp(body: DpBody, deps: DpDeps): Promise<Record<strin
         }
       }
     }
-    await client
-      .from("funnel_instructor_shortages")
+    let markPending = client.from("funnel_instructor_shortages")
       .update({ payment_status: "pending", payment_order_id: order!.order_id, dp_amount: deposit, updated_at: now.toISOString() })
-      .eq("id", s.id)
-      .neq("payment_status", "paid");
+      .eq("id", s.id).eq("status", "open").neq("payment_status", "paid");
+    const licenceServiceCode = s.licence?.serviceCode;
+    if (licenceServiceCode) {
+      // Do not hand the order to the browser if the service/quote changed during order creation.
+      markPending = markPending.eq("licence->>serviceCode", licenceServiceCode).eq("quoted_total", s.quoted_total);
+    }
+    const { data: opened, error: openError } = await markPending.select("id");
+    if (openError) throw openError;
+    if (!opened?.length) {
+      if ((await loadShortage(client, s.id, sessionId)).payment_status === "paid") return { status: "paid", shortageId: s.id };
+      throw reservationChanged();
+    }
     return {
       shortageId: s.id,
       orderId: order!.order_id,
       amount: deposit,
+      ...(licenceServiceCode ? { licenceServiceCode, quotedTotal } : {}),
       currency: "INR",
       mode: flow.payment_mode,
       key: keyId,
