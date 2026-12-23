@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assertVerifiedFunnelContact, assertVerifiedFunnelContacts, contactOtpEnabled, handleFunnelContactOtp, normalizeOtpContact, otpDeliveryFailureKind, sendAndCloseOtpMail } from '../_shared/funnelContactOtp.ts';
+import { assertVerifiedFunnelContact, contactOtpEnabled, handleFunnelContactOtp, normalizeOtpContact, otpDeliveryFailureKind, sendAndCloseOtpMail } from '../_shared/funnelContactOtp.ts';
 
 const session = '11111111-1111-4111-8111-111111111111';
 const otherSession = '22222222-2222-4222-8222-222222222222';
@@ -59,7 +59,7 @@ test('normalizes the phone and email and leaves the feature opt-in', () => {
   assert.equal(contactOtpEnabled({}, null, pilot),false);
 });
 
-test('requires independent OTPs for the exact contacts and the original browser session', async () => {
+test('binds phone and legacy email challenges to the exact contact and browser session', async () => {
   const w = setup();
   const p = await w.handle(contact('send','phone',phone));
   await assert.rejects(w.handle(contact('send','email',email)),{code:'phone_otp_required'});
@@ -72,13 +72,13 @@ test('requires independent OTPs for the exact contacts and the original browser 
   await assert.rejects(w.handle(contact('verify','phone',phone,{challengeId:p.challengeId,code:w.sends[0].code,client_session_id:otherSession})),{code:'otp_invalid'});
   await w.handle(contact('verify','phone',`+91 ${phone}`,{challengeId:p.challengeId,code:w.sends[0].code}));
   await assert.doesNotReject(assertVerifiedFunnelContact(w.client,w.env,session,"phone",phone));
-  await assert.rejects(assertVerifiedFunnelContacts(w.client,w.env,session,phone,email),{code:'email_otp_required'});
+  await assert.rejects(assertVerifiedFunnelContact(w.client,w.env,session,'email',email),{code:'email_otp_required'});
   const e = await w.handle(contact('send','email',email));
   assert.match(w.sends[1].code,/^\d{6}$/);
   await w.handle(contact('verify','email',email,{challengeId:e.challengeId,code:w.sends[1].code}));
-  await assert.doesNotReject(assertVerifiedFunnelContacts(w.client,w.env,session,phone,email));
-  await assert.rejects(assertVerifiedFunnelContacts(w.client,w.env,session,phone,'different@example.com'),{code:'email_otp_required'});
-  await assert.rejects(assertVerifiedFunnelContacts(w.client,w.env,otherSession,phone,email),{code:'phone_otp_required'});
+  await assert.doesNotReject(assertVerifiedFunnelContact(w.client,w.env,session,'email',email));
+  await assert.rejects(assertVerifiedFunnelContact(w.client,w.env,session,'email','different@example.com'),{code:'email_otp_required'});
+  await assert.rejects(assertVerifiedFunnelContact(w.client,w.env,otherSession,'phone',phone),{code:'phone_otp_required'});
 });
 
 test('SMTP synchronous close and cleanup errors do not invalidate a delivered code', async () => {

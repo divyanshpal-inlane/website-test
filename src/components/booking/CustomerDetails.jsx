@@ -8,11 +8,10 @@ import { isPlaceName } from "../../utils/locationLabel";
 
 import { useBooking } from "../../context/BookingContext";
 import { getFunnelSessionId } from "../../utils/funnelTracking";
-import { checkoutEmailVerified } from "../../utils/entryValidation";
 import CheckoutEmailField from "./CheckoutEmailField";
 
-export default function CustomerDetails({ customer, onChange, locationName, requireEmailVerification = false }) {
-  const { form, setForm } = useBooking();
+export default function CustomerDetails({ customer, onChange, locationName }) {
+  const { form } = useBooking();
   const session = getFunnelSessionId();
   const phoneVerified = form.contactVerifiedSession === session;
   // The customer-details form has been reached. Once per session per form: the
@@ -84,13 +83,7 @@ export default function CustomerDetails({ customer, onChange, locationName, requ
         </label>
 
         <div className="sm:col-span-2">
-          <CheckoutEmailField value={customer.email} requireVerification={requireEmailVerification}
-            verified={checkoutEmailVerified(form, session)}
-            onChange={(email) => {
-              onChange({ email });
-              if (form.checkoutEmailVerification) setForm({ checkoutEmailVerification: null });
-            }}
-            onVerified={(email) => setForm({ checkoutEmailVerification: { session, email } })} />
+          <CheckoutEmailField value={customer.email} onChange={(email) => onChange({ email })} />
         </div>
       </div>
 

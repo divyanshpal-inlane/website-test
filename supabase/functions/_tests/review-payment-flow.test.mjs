@@ -68,17 +68,25 @@ beforeEach(() => {
   };
 });
 
-test("the verified phone reaches review; only a verified checkout email allows booking", async () => {
+test("checkout accepts a valid email without OTP when the required phone is verified", async () => {
   const w = globalThis.reviewWorld;
   w.contactOtpEnabled = true;
   w.form.contactVerifiedSession = "session";
-  assert.equal(section(Page()).disabled, true);
-  await section(Page()).onPay();
-  assert.equal(w.creates, 0);
-  w.form.checkoutEmailVerification = { session: "session", email: w.form.customer.email };
-  assert.equal(section(Page()).disabled, false);
   w.form.customer.email = "changed@example.com";
-  assert.equal(section(Page()).disabled, true);
+  assert.equal(section(Page()).disabled, false);
+  await section(Page()).onPay();
+  assert.equal(w.creates, 1);
+});
+
+test("checkout still requires a valid email address", async () => {
+  const w = globalThis.reviewWorld;
+  w.contactOtpEnabled = true;
+  w.form.contactVerifiedSession = "session";
+  for (const email of ["", "not-an-email"]) {
+    w.form.customer.email = email;
+    await section(Page()).onPay();
+    assert.equal(w.creates, 0);
+  }
 });
 
 test("a changed price pauses checkout, then a second click charges the saved amount", async () => {

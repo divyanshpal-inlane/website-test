@@ -65,11 +65,6 @@ export async function assertVerifiedFunnelContact(client: Db, env: Env, session:
     row.channel === channel && row.destination_hash === hash && !!row.verified_until && Date.parse(row.verified_until) > Date.now())) throw required();
 }
 
-export async function assertVerifiedFunnelContacts(client: Db, env: Env, session: unknown, phone: unknown, email: unknown) {
-  await assertVerifiedFunnelContact(client, env, session, "phone", phone);
-  await assertVerifiedFunnelContact(client, env, session, "email", email);
-}
-
 /** Some SMTP clients close synchronously; cleanup must never mask the send result. */
 export async function sendAndCloseOtpMail<T>(client: { send: (message: T) => unknown; close: () => unknown }, message: T): Promise<void> {
   try {
