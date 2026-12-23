@@ -87,7 +87,7 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
     }
   };
 
-  const field = "lane-input mt-1";
+  const field = "lane-input mt-1 !h-[46px]";
 
   return (
     <div className="fixed inset-0 z-[1300] flex items-end justify-center sm:items-center">
@@ -106,9 +106,9 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
           else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
         }}
         noValidate
-        className="relative max-h-[92dvh] w-full overflow-y-auto rounded-t-[28px] border-[1.5px] border-lane-ink bg-white p-6 shadow-xl sm:max-w-md sm:rounded-[28px]"
+        className="relative max-h-[100dvh] w-full overflow-y-auto rounded-t-[28px] border-[1.5px] border-lane-ink bg-white p-3 shadow-xl sm:max-h-[92dvh] sm:max-w-md sm:rounded-[28px] sm:p-6"
       >
-        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-lane-hairline" aria-hidden="true" />
+        <div className="mx-auto mb-2 hidden h-1 w-10 rounded-full bg-lane-hairline sm:block" aria-hidden="true" />
         {onClose ? (
           <button
             type="button"
@@ -127,15 +127,15 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
             <UserRound className="h-5 w-5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <p className="lane-eyebrow">Book driving lessons</p>
-            <h2 id={titleId} className="lane-h2 mt-1">{step === "details" ? "Let's get you on the road" : step === "ready" ? "You’re verified" : "Verify your details"}</h2>
+            <p className="lane-eyebrow hidden sm:block">Book driving lessons</p>
+            <h2 id={titleId} className="lane-h2 mt-1 text-[20px] sm:text-[22px]">{step === "details" ? "Let's get you on the road" : step === "ready" ? "You’re verified" : "Verify your details"}</h2>
           </div>
         </div>
-        {verifyContacts && <p className="lane-meta mt-3">{step === "details" ? "Step 1 of 2 · Contact details" : "Step 2 of 2 · WhatsApp verification"}</p>}
+        {verifyContacts && <p className="lane-meta mt-2">{step === "details" ? "Step 1 of 2 · Contact details" : "Step 2 of 2 · WhatsApp verification"}</p>}
         {step === "details" && <>
-        <p className="lane-meta mt-3">{verifyContacts ? "We’ll send a WhatsApp code to verify your number. You can add your email at checkout." : "Just your name and number. We'll only use them for your booking."}</p>
+        <p className="lane-meta mt-1.5">{verifyContacts ? "We’ll send a WhatsApp code to verify your number. You can add your email at checkout." : "Just your name and number. We'll only use them for your booking."}</p>
 
-        <label htmlFor={`${titleId}-name`} className="mt-5 block text-[13px] font-bold text-lane-ink">Full name</label>
+        <label htmlFor={`${titleId}-name`} className="mt-3 block text-[13px] font-bold text-lane-ink">Full name</label>
         <input
           id={`${titleId}-name`}
           ref={nameRef}
@@ -150,7 +150,7 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
         />
         {errors.name ? <p className="mt-1 text-[13px] text-red-600">{errors.name}</p> : null}
 
-        <label htmlFor={`${titleId}-phone`} className="mt-4 block text-[13px] font-bold text-lane-ink">Mobile number</label>
+        <label htmlFor={`${titleId}-phone`} className="mt-3 block text-[13px] font-bold text-lane-ink">Mobile number</label>
         <PhoneInput
           id={`${titleId}-phone`}
           value={values.phone}
@@ -162,6 +162,7 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
         {errors.phone ? <p className="mt-1 text-[13px] text-red-600">{errors.phone}</p> : null}
 
         <LegalConsent
+          compact
           id={`${titleId}-consent`}
           choices={consent}
           disabled={submitting}
@@ -180,11 +181,11 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
         {step === "ready" && <p className="mt-5 flex items-center gap-2 text-sm font-semibold text-lane-ink" role="status"><CheckCircle2 className="h-4 w-4 text-lane-green" aria-hidden="true" /> Mobile number verified</p>}
 
         {(step === "details" || step === "ready") && (
-          <div className="sticky bottom-0 z-20 -mx-6 -mb-6 mt-6 border-t border-lane-hairline bg-white px-6 pb-5 pt-3">
+          <div className="sticky bottom-0 z-20 -mx-3 -mb-3 mt-3 border-t border-lane-hairline bg-white px-3 pb-3 pt-2 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-5">
             <button
               type="submit"
               disabled={submitting}
-              className="lane-btn-primary lane-btn-lg lane-btn-block"
+              className="lane-btn-primary lane-btn-lg lane-btn-block !h-[48px]"
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
               {submitting ? "Saving…" : verifyContacts && step === "details" ? "Continue to verification" : "Continue"}

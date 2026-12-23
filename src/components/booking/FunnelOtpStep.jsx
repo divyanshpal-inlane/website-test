@@ -71,8 +71,8 @@ export default function FunnelOtpStep({ id, channel, destination, onVerified, on
   }
 
   return (
-    <section className="mt-5 space-y-4" aria-labelledby={`${id}-otp-title`}>
-      <div className="rounded-2xl border border-lane-hairline bg-lane-inset p-4">
+    <section className="mt-3 space-y-3" aria-labelledby={`${id}-otp-title`}>
+      <div className="rounded-2xl border border-lane-hairline bg-lane-inset p-3">
         <p id={`${id}-otp-title`} className="flex items-center gap-2 text-sm font-bold text-lane-ink"><Icon className="h-4 w-4" aria-hidden="true" /> {phone ? "Verify mobile number" : "Verify email address"}</p>
         <p className="mt-1 break-words text-sm text-lane-ink">{shown}</p>
         <button type="button" disabled={Boolean(busy)} className="mt-2 text-sm font-semibold underline underline-offset-4" onClick={onEdit}>{phone ? "Edit mobile number" : "Edit email address"}</button>
@@ -89,7 +89,7 @@ export default function FunnelOtpStep({ id, channel, destination, onVerified, on
             className="lane-input text-center font-mono text-2xl tracking-[0.38em]" placeholder="000000" />
         </>
       ) : <p className="lane-meta">We’ll send a six-digit code to this {phone ? "number on WhatsApp" : "email address"}.</p>}
-      <div className="sticky bottom-0 z-20 -mx-6 -mb-6 space-y-3 border-t border-lane-hairline bg-white px-6 pb-5 pt-3">
+      <div className="sticky bottom-0 z-20 -mx-3 -mb-3 space-y-3 border-t border-lane-hairline bg-white px-3 pb-3 pt-2 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-5">
         {error && <p id={`${id}-otp-error`} className="lane-note-error" role="alert">{error}</p>}
         {challenge && (
           <button type="button" disabled={Boolean(busy) || code.length !== 6} onClick={verify} className="lane-btn-primary lane-btn-block">
