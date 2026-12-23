@@ -276,8 +276,6 @@ const router = createBrowserRouter(
       v7_partialHydration: true,
       v7_skipActionErrorRevalidation: true,
     },
-    // Instant scroll to top on every navigation (fixes "lands at bottom of next page")
-    scrollRestoration: () => ({ position: 0, behavior: "instant" }),
     basename: BASE_PATH,
   },
 );

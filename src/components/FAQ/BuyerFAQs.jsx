@@ -618,20 +618,26 @@ const BuyerFAQs = () => {
             backgroundPosition: "top center",
           }}
         >
-          {/* Animated car running on the road — positioned above the road SVG */}
-          <img
-            src="/svg/car.png"
-            alt="Moving car"
+          {/* Animated car running on the road — positioned above the road SVG. Clipped to its own strip so it
+              can never widen the page (a wider page makes phones zoom / re-layout while the car drives). */}
+          <div
             aria-hidden="true"
-            className="w-[30px] h-[30px] md:w-[60px] md:h-[60px]
-                     top-[-25px] right-[-100px] md:top-[-50px] md:right-[-100px]"
-            style={{
-              position: "absolute",
-              animation: "buyerCarMove 4s linear infinite",
-              transform: "scaleX(-1)",
-              zIndex: 30,
-            }}
-          />
+            className="pointer-events-none absolute inset-x-0 top-[-25px] z-30 h-[30px] overflow-hidden md:top-[-50px] md:h-[60px]"
+            style={{ contain: "paint" }}
+          >
+            <img
+              src="/svg/car.png"
+              alt="Moving car"
+              aria-hidden="true"
+              className="w-[30px] h-[30px] md:w-[60px] md:h-[60px] top-0 right-[-100px]"
+              style={{
+                position: "absolute",
+                animation: "buyerCarMove 4s linear infinite",
+                transform: "scaleX(-1)",
+                willChange: "transform",
+              }}
+            />
+          </div>
           {/* ---------- FOOTER CONTENT ---------- */}
           <div className="mx-auto w-full max-w-[1280px] px-5 py-6 sm:py-8 md:py-14 md:pl-[9%] lg:pl-[6%]">
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:gap-x-10 lg:grid-cols-[1.6fr_1fr_1fr_1fr] lg:gap-x-6">

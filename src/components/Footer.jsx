@@ -249,6 +249,7 @@ const Footer = () => {
       position: "absolute",
       animation: isVisible ? "carMove 4s linear infinite" : "none",
       transform: "scaleX(-1)",
+      willChange: "transform",
     },
   };
 
@@ -324,12 +325,28 @@ const Footer = () => {
         sx={{ ...styles.footerContainer, position: "relative" }}
       >
         {isVisible && (
-          <AssetImage
-            assetSrc="/svg/car.png"
-            alt="Moving car"
-            className="w-[30px] h-[30px] md:w-[60px] md:h-[60px] top-[-25px] right-[-100px] md:top-[-50px] md:right-[-100px]"
-            style={{ ...styles.carAnimation, animationDelay: "0s" }}
-          />
+          /* The car starts off-screen to the right. Clip it to its own strip so it can never widen the page
+             (a wider page makes phones zoom / re-layout while the car drives). */
+          <Box
+            aria-hidden="true"
+            sx={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: { xs: "-25px", md: "-50px" },
+              height: { xs: "30px", md: "60px" },
+              overflow: "hidden",
+              pointerEvents: "none",
+              contain: "paint",
+            }}
+          >
+            <AssetImage
+              assetSrc="/svg/car.png"
+              alt="Moving car"
+              className="w-[30px] h-[30px] md:w-[60px] md:h-[60px] top-0 right-[-100px]"
+              style={{ ...styles.carAnimation, animationDelay: "0s" }}
+            />
+          </Box>
         )}
 
         {isMobile ? (
