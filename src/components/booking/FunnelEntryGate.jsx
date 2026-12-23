@@ -173,20 +173,24 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
         />
 
         </>}
+        {submitError ? <p role="alert" className="lane-note-error mt-4">{submitError}</p> : null}
         {step === "phone" && <FunnelOtpStep id={titleId} channel="phone"
           destination={cleanPhone(values.phone)}
           onEdit={edit} onVerified={() => setStep("ready")} />}
         {step === "ready" && <p className="mt-5 flex items-center gap-2 text-sm font-semibold text-lane-ink" role="status"><CheckCircle2 className="h-4 w-4 text-lane-green" aria-hidden="true" /> Mobile number verified</p>}
-        {submitError ? <p role="alert" className="lane-note-error mt-4">{submitError}</p> : null}
 
-        {(step === "details" || step === "ready") && <button
-          type="submit"
-          disabled={submitting}
-          className="lane-btn-primary lane-btn-lg lane-btn-block mt-6"
-        >
-          {submitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-          {submitting ? "Saving…" : verifyContacts && step === "details" ? "Continue to verification" : "Continue"}
-        </button>}
+        {(step === "details" || step === "ready") && (
+          <div className="sticky bottom-0 z-20 -mx-6 -mb-6 mt-6 border-t border-lane-hairline bg-white px-6 pb-5 pt-3">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="lane-btn-primary lane-btn-lg lane-btn-block"
+            >
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+              {submitting ? "Saving…" : verifyContacts && step === "details" ? "Continue to verification" : "Continue"}
+            </button>
+          </div>
+        )}
       </form>
     </div>
   );

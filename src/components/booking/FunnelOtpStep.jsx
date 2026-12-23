@@ -87,16 +87,20 @@ export default function FunnelOtpStep({ id, channel, destination, onVerified, on
             onPaste={event => { event.preventDefault(); setCode(event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6)); setError(""); }}
             onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void verify(); } }}
             className="lane-input text-center font-mono text-2xl tracking-[0.38em]" placeholder="000000" />
+        </>
+      ) : <p className="lane-meta">We’ll send a six-digit code to this {phone ? "number on WhatsApp" : "email address"}.</p>}
+      <div className="sticky bottom-0 z-20 -mx-6 -mb-6 space-y-3 border-t border-lane-hairline bg-white px-6 pb-5 pt-3">
+        {error && <p id={`${id}-otp-error`} className="lane-note-error" role="alert">{error}</p>}
+        {challenge && (
           <button type="button" disabled={Boolean(busy) || code.length !== 6} onClick={verify} className="lane-btn-primary lane-btn-block">
             {busy === "verify" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{busy === "verify" ? "Verifying…" : "Verify code"}
           </button>
-        </>
-      ) : <p className="lane-meta">We’ll send a six-digit code to this {phone ? "number on WhatsApp" : "email address"}.</p>}
-      <button ref={sendRef} type="button" onClick={send} disabled={Boolean(busy) || seconds > 0} className={challenge ? "lane-btn-secondary lane-btn-block" : "lane-btn-primary lane-btn-block"}>
-        {busy === "send" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-        {busy === "send" ? "Sending…" : seconds > 0 ? `Resend in ${seconds}s` : challenge ? "Resend code" : phone ? "Get OTP" : "Send email code"}
-      </button>
-      {error && <p id={`${id}-otp-error`} className="lane-note-error" role="alert">{error}</p>}
+        )}
+        <button ref={sendRef} type="button" onClick={send} disabled={Boolean(busy) || seconds > 0} className={challenge ? "lane-btn-secondary lane-btn-block" : "lane-btn-primary lane-btn-block"}>
+          {busy === "send" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+          {busy === "send" ? "Sending…" : seconds > 0 ? `Resend in ${seconds}s` : challenge ? "Resend code" : phone ? "Get OTP" : "Send email code"}
+        </button>
+      </div>
     </section>
   );
 }
