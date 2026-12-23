@@ -1,0 +1,15 @@
+{
+  "installmentModes": ["full", "first_half"],
+  "softHoldMinutes": 7,
+  "holdMinutes": 10,
+  "coursePrices": {
+    "Beginner": 7000, "Demo": 1000,
+    "Mini Course - Parking": 1500, "Mini Course - Flyover": 1500, "Mini Course - Slopes": 1500,
+    "Mini Course - Traffic": 3000, "Mini Course - Parking + Flyover": 3000, "Mini Course - Slopes + Parking": 3000,
+    "Mini Course - Traffic + Flyover": 4500, "Mini Course - Traffic + Parking": 4500, "Mini Course - Traffic + Flyover + Parking": 6000
+  },
+  "addonPrices": { "rto_4w_ll_dl": 4000, "rto_4w_ll": 1500 },
+  "deposit": { "amount": 1000, "noLicenceAmount": 1000 },
+  "functions": ["get-booking-config", "get-booking-slots", "slot-hold", "create-booking", "change-booking-slot", "booking-hold", "booking-razorpay-order", "booking-razorpay-verify", "confirm-booking", "approve-booking-payment", "review-booking", "request-callback", "funnel-entry-capture", "funnel-contact-otp", "capture-lead", "priority-hold", "rto-quote", "lead-draft-sync", "track-event", "send-booking-onboarding-email"],
+  "requiredSecrets": ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET", "FUNNEL_OTP_HMAC_SECRET", "HELTAR_API_KEY", "FUNNEL_HELTAR_OTP_TEMPLATE", "FUNNEL_HELTAR_OTP_TEMPLATE_CONTENT", "FUNNEL_CONTACT_OTP_PILOT_ORIGINS", "FUNNEL_WEBSITE_PRICING_PILOT_ORIGINS", "CRATIO_API_BASE_URL", "FUNNEL_CRON_SECRET"]
+}
