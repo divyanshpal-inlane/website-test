@@ -37,7 +37,7 @@ for (const fn of deployed) {
   }
   if (newest * 1000 > new Date(fn.updated_at).getTime()) {
     flagged++;
-    console.log(`OLDER ${fn.slug.padEnd(30)} deployed ${fn.updated_at.slice(0, 16)}  code ${new Date(newest * 1000).toISOString().slice(0, 16)}  ${newestFile.replace("supabase/functions/", "")}`);
+    console.log(`OLDER ${fn.slug.padEnd(30)} deployed ${new Date(fn.updated_at).toISOString().slice(0, 16)}  code ${new Date(newest * 1000).toISOString().slice(0, 16)}  ${newestFile.replace("supabase/functions/", "")}`);
   }
 }
 console.log(flagged ? `${flagged} function(s) older than their code` : "No drift");
