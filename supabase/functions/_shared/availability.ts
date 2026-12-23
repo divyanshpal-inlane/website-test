@@ -184,11 +184,13 @@ export function isTimeUnavailable(
       return blockStart < blockEnd && currentMinutes < blockEnd && blockStart < endMinutes;
     };
 
-    // An explicit date range takes precedence over stale single-date fields.
-    if (u.start_date && u.end_date) {
-      if (dateIso < String(u.start_date) || dateIso > String(u.end_date)) return false;
-      if (u.range_all_day || !u.range_start_time) return true;
-      return overlaps(u.range_start_time, u.range_end_time || undefined);
+    // An explicit date range takes precedence over stale single-date fields. A range with no end date is a single
+    // day, and a range with only one time bound runs from the start of the day / to the end of the day (fail closed).
+    if (u.start_date) {
+      const endDate = String(u.end_date || u.start_date);
+      if (dateIso < String(u.start_date) || dateIso > endDate) return false;
+      if (u.range_all_day || (!u.range_start_time && !u.range_end_time)) return true;
+      return overlaps(u.range_start_time || "00:00", u.range_end_time || undefined);
     }
 
     if (u.booked_date && u.all_day) {
@@ -201,18 +203,20 @@ export function isTimeUnavailable(
       return dateIso === u.booked_date;
     }
 
-    if (u.booked_date && u.booked_start_time && u.booked_end_time && !u.all_day) {
+    // One time bound only ("until 12:00" / "from 17:00") runs to the start / end of the day.
+    if (u.booked_date && !u.all_day) {
       if (dateIso !== u.booked_date) return false;
-      return overlaps(u.booked_start_time, u.booked_end_time);
+      return overlaps(u.booked_start_time || "00:00", u.booked_end_time || undefined);
     }
 
     if (u.day_of_week && u.all_day) {
       return u.day_of_week === dayOfWeekLower;
     }
 
-    if (u.day_of_week && u.booked_start_time && u.booked_end_time && !u.all_day) {
+    if (u.day_of_week && !u.all_day) {
       if (u.day_of_week !== dayOfWeekLower) return false;
-      return overlaps(u.booked_start_time, u.booked_end_time);
+      if (!u.booked_start_time && !u.booked_end_time) return true;
+      return overlaps(u.booked_start_time || "00:00", u.booked_end_time || undefined);
     }
 
     // Recurring multi-day blocks stored as an array: {"type": "recurring",
@@ -221,8 +225,8 @@ export function isTimeUnavailable(
     if (Array.isArray(u.days_of_week) && u.days_of_week.length > 0) {
       if (!u.days_of_week.some((d) => String(d).toLowerCase() === dayOfWeekLower)) return false;
       if (u.all_day) return true;
-      if (u.booked_start_time && u.booked_end_time) {
-        return overlaps(u.booked_start_time, u.booked_end_time);
+      if (u.booked_start_time || u.booked_end_time) {
+        return overlaps(u.booked_start_time || "00:00", u.booked_end_time || undefined);
       }
       return true;
     }

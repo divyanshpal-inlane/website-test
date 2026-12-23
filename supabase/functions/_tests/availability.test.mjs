@@ -314,3 +314,32 @@ test("haversineKm returns plausible distances", () => {
   const delhiToMumbai = haversineKm(28.61, 77.2, 19.07, 72.87);
   assert.ok(delhiToMumbai > 1000 && delhiToMumbai < 1300);
 });
+
+test("half-specified blocks seen in production fail closed instead of being ignored", () => {
+  const sunday = "2027-01-03", monday = "2027-01-04", date = "2027-03-10";
+  const lesson = (entries, d, hhmm) => {
+    const instr = instructor("i", { unavailability: entries });
+    const start = Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+    return isTimeUnavailable(instr.unavailability, d, new Date(`${d}T00:00:00Z`).getUTCDay() === 0 ? "sunday" : new Date(`${d}T00:00:00Z`).getUTCDay() === 1 ? "monday" : "wednesday", start, start + 60);
+  };
+  // weekday with only an end time: blocked from the start of the day until 12:00
+  const untilNoon = [{ day_of_week: "sunday", booked_end_time: "12:00" }];
+  assert.equal(lesson(untilNoon, sunday, "06:00"), true);
+  assert.equal(lesson(untilNoon, sunday, "11:00"), true, "overlaps the block's last hour");
+  assert.equal(lesson(untilNoon, sunday, "12:00"), false, "starts when the block ends");
+  assert.equal(lesson(untilNoon, monday, "08:00"), false, "other weekdays unaffected");
+  // weekday with only a start time: blocked from then on
+  const fromFive = [{ days_of_week: ["monday"], booked_start_time: "17:00" }];
+  assert.equal(lesson(fromFive, monday, "16:30"), true);
+  assert.equal(lesson(fromFive, monday, "16:00"), false);
+  // single date with only an end time
+  assert.equal(lesson([{ booked_date: date, booked_end_time: "09:00" }], date, "08:30"), true);
+  assert.equal(lesson([{ booked_date: date, booked_end_time: "09:00" }], date, "09:00"), false);
+  // a date range with no end date is one day; a range with only an end time starts at midnight
+  assert.equal(lesson([{ start_date: date, range_start_time: "10:00", range_end_time: "23:55" }], date, "10:30"), true);
+  assert.equal(lesson([{ start_date: date, range_start_time: "10:00", range_end_time: "23:55" }], "2027-03-11", "10:30"), false, "next day is free");
+  assert.equal(lesson([{ start_date: date, end_date: date, range_end_time: "06:00" }], date, "05:30"), true);
+  assert.equal(lesson([{ start_date: date, end_date: date, range_end_time: "06:00" }], date, "06:00"), false);
+  // empty / unplaceable entries stay ignored rather than blocking everything
+  assert.equal(lesson([{ id: "x" }, { booked_start_time: "12:02", booked_end_time: "13:07" }], date, "12:00"), false);
+});
