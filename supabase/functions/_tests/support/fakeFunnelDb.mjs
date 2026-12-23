@@ -45,6 +45,7 @@ export function createFakeFunnelDb(seed = {}) {
     booking: [],
     booking_addons: [],
     booking_gateway_orders: [],
+    booking_gateway_order_archive: [],
     enrollment: [],
     payment: [],
     Schedule: [],

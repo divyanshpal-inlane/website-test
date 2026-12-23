@@ -30,13 +30,19 @@ export async function readHeldBookingPaymentPlan(db: Db, bookingId: string, sess
   if (!hold) return null;
 
   const { data: booking, error } = await db.from("booking")
-    .select("status, installment_mode, installment1_amount, installment2_amount, payment_plan_locked_at, booking_gateway_orders(id)")
+    .select("status, installment_mode, installment1_amount, installment2_amount, payment_plan_locked_at")
     .eq("id", bookingId).maybeSingle();
   if (error) throw error;
   if (!booking) return null;
-  const orders = booking.booking_gateway_orders;
-  const hasOrder = Array.isArray(orders) ? orders.length > 0 : Boolean(orders);
-  return savedPaymentPlan(booking, booking.status !== "created" || Boolean(booking.payment_plan_locked_at) || hasOrder);
+  const { data: orders, error: orderError } = await db.from("booking_gateway_orders").select("status").eq("booking_id", bookingId);
+  if (orderError) throw orderError;
+  const orderList = Array.isArray(orders) ? orders : [];
+  // An order that is only "ready" (checkout opened, nothing paid) can still be replaced, so it does not lock the plan.
+  // The server re-checks Razorpay for any payment before it replaces the order.
+  const hasBlockingOrder = orderList.some((order: { status?: string }) => order.status !== "ready");
+  const hasReadyOrder = orderList.some((order: { status?: string }) => order.status === "ready");
+  const lockedByTimestamp = Boolean(booking.payment_plan_locked_at) && !hasReadyOrder;
+  return savedPaymentPlan(booking, booking.status !== "created" || lockedByTimestamp || hasBlockingOrder);
 }
 
 // This update takes the same booking row lock as change_held_booking_payment_plan.

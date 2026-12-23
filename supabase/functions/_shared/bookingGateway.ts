@@ -67,7 +67,7 @@ async function emitGatewayFunnelEvent(
 
 import { funnelRazorpayEnv } from "./funnelRazorpayEnv.ts";
 
-async function requestGateway(deps: GatewayDeps, path: string, init: RequestInit = {}) {
+export async function requestGateway(deps: GatewayDeps, path: string, init: RequestInit = {}) {
   const key = deps.env("RAZORPAY_KEY_ID"), secret = deps.env("RAZORPAY_KEY_SECRET");
   if (!secret) throw new BookingError(503, "payment_not_configured", "Payment credentials are not configured.");
   try {

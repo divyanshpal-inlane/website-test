@@ -2,6 +2,7 @@ import { completeBookingGatewayPayment, type GatewayDeps } from "./bookingGatewa
 import { completeDpWebhookPayment } from "./dpHandler.ts";
 import { verifyGatewaySignature } from "./razorpayValidation.ts";
 import { BookingError } from "./errors.ts";
+import { recordLatePaymentOnArchivedOrder } from "./bookingPlanSwitch.ts";
 
 export async function handleBookingWebhook(rawBody: string, signature: string | null, db: any, deps: GatewayDeps) {
   const testSecret = deps.env("FUNNEL_RAZORPAY_TEST_WEBHOOK_SECRET");
@@ -69,6 +70,9 @@ export async function handleBookingWebhook(rawBody: string, signature: string | 
     await completeDpWebhookPayment(db, dpRow, payment.id, deps);
     return { received: true, kind: "dp" };
   }
+
+  // A payment on an order replaced by a plan switch: keep the evidence for Ops (refund or reconcile).
+  if (await recordLatePaymentOnArchivedOrder(db, payment.order_id, payment.id)) return { received: true, kind: "replaced_order" };
 
   // This account can also have payments from the existing hosted application.
   return { received: true, ignored: true };

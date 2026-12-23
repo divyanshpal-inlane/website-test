@@ -13,6 +13,7 @@ import { serviceClient } from "../_shared/client.ts";
 import { readBookingFlowConfig } from "../_shared/config.ts";
 import { HOLD_EXPIRED_MESSAGE, bookingHoldStatus, extendBookingHold } from "../_shared/holdWindow.ts";
 import { readHeldBookingPaymentPlan } from "../_shared/bookingPaymentPlan.ts";
+import { releaseUnpaidOrderForPlanChange } from "../_shared/bookingPlanSwitch.ts";
 
 import { assertLearnerHasNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
 
@@ -43,6 +44,11 @@ serve(async (req) => {
           (mode !== "full" && mode !== "first_half") || !config.installment_modes.includes(mode)) {
           throw new BookingError(422, "validation_error", "Choose an available payment option.");
         }
+        // The customer closed Razorpay without paying: replace the unpaid order so the other plan can be chosen.
+        await releaseUnpaidOrderForPlanChange(client, body.bookingId, mode, {
+          env: (n: string) => Deno.env.get(n) ?? "",
+          fetchFn: fetch,
+        });
         const { data, error } = await client.rpc("change_held_booking_payment_plan", {
           p_booking_id: body.bookingId,
           p_client_session_id: body.client_session_id,

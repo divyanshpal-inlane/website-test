@@ -9,6 +9,7 @@ import {
 } from "../_shared/bookingGateway.ts";
 import { readHeldBookingPaymentPlan } from "../_shared/bookingPaymentPlan.ts";
 import { handleBookingWebhook } from "../_shared/bookingWebhook.ts";
+import { releaseUnpaidOrderForPlanChange } from "../_shared/bookingPlanSwitch.ts";
 import { createFakeFunnelDb } from "./support/fakeFunnelDb.mjs";
 
 const LEARNER_ID = "11111111-1111-4111-8111-111111111111";
@@ -483,4 +484,98 @@ test("webhook recovers DP shortage payments (funnel_dp_payments)", async () => {
   assert.equal(w.db.tables.funnel_instructor_shortages[0].payment_status, "paid");
   assert.equal(w.db.tables.funnel_dp_payments[0].status, "captured");
   assert.ok(w.db.tables.lead_events.some((e) => e.event_name === "priority_hold_paid"));
+});
+
+//    switching full <-> half after closing Razorpay without paying                                                              
+function withReleaseRpc(w) {
+  const base = w.db.client;
+  return {
+    ...base,
+    rpc: async (name, args) => {
+      if (name !== "release_unpaid_booking_gateway_order") return base.rpc(name, args);
+      const orders = w.db.tables.booking_gateway_orders ?? [];
+      const row = orders.find((o) => o.booking_id === args.p_booking_id);
+      if (!row) return { data: { released: false, reason: "no_order" }, error: null };
+      if (row.status !== "ready") return { data: { released: false, reason: "order_" + row.status }, error: null };
+      (w.db.tables.booking_gateway_order_archive ??= []).push({ booking_id: row.booking_id, order_id: row.order_id, original_row: { ...row } });
+      w.db.tables.booking_gateway_orders = orders.filter((o) => o !== row);
+      w.db.tables.booking[0].payment_plan_locked_at = null;
+      return { data: { released: true, order_id: row.order_id }, error: null };
+    },
+  };
+}
+const paymentsFetch = (items) => async (url) => {
+  if (String(url).endsWith("/payments")) return new Response(JSON.stringify({ items }));
+  return new Response("{}", { status: 404 });
+};
+
+test("an unpaid Razorpay order is replaced when the customer switches plan, and the next payment gets the new amount", async () => {
+  const w = setupWorld({ installmentMode: "first_half", totalAmount: 7000 });
+  const first = await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID }, "gateway_test", w.deps);
+  assert.equal(first.amount, 350000);
+  const client = withReleaseRpc(w);
+  const out = await releaseUnpaidOrderForPlanChange(client, BOOKING_ID, "full", { env: w.deps.env, fetchFn: paymentsFetch([]) });
+  assert.deepEqual(out, { released: true });
+  assert.equal(w.db.tables.booking_gateway_orders.length, 0);
+  assert.equal(w.db.tables.booking_gateway_order_archive[0].order_id, first.orderId);
+  // the database function then saves the new split; a fresh order is created for it
+  Object.assign(w.db.tables.booking[0], { installment_mode: "full", installment1_amount: 7000, installment2_amount: 0 });
+  w.deps.fetchFn = async (url, init) => String(url).endsWith("/v1/orders") && init?.method === "POST"
+    ? new Response(JSON.stringify({ id: "order_gw_full", amount: 700000, currency: "INR", status: "created" }))
+    : new Response("{}", { status: 404 });
+  const second = await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID, installmentMode: "full" }, "gateway_test", w.deps);
+  assert.equal(second.orderId, "order_gw_full");
+  assert.equal(second.amount, 700000);
+  assert.equal(w.db.tables.booking[0].id, BOOKING_ID);
+  assert.equal(w.db.tables.Schedule[0].status, "pending_payment", "the held lessons are untouched");
+});
+
+test("plan switch is refused while the old order has a captured or authorized payment, or Razorpay cannot be reached", async () => {
+  for (const [items, reason] of [[[{ id: "p1", status: "captured" }], "payment_received"], [[{ id: "p2", status: "authorized" }], "payment_received"]]) {
+    const w = setupWorld({ installmentMode: "first_half", totalAmount: 7000 });
+    await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID }, "gateway_test", w.deps);
+    const out = await releaseUnpaidOrderForPlanChange(withReleaseRpc(w), BOOKING_ID, "full", { env: w.deps.env, fetchFn: paymentsFetch(items) });
+    assert.deepEqual(out, { released: false, reason });
+    assert.equal(w.db.tables.booking_gateway_orders.length, 1);
+  }
+  const w = setupWorld({ installmentMode: "first_half", totalAmount: 7000 });
+  await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID }, "gateway_test", w.deps);
+  await assert.rejects(
+    releaseUnpaidOrderForPlanChange(withReleaseRpc(w), BOOKING_ID, "full", { env: w.deps.env, fetchFn: async () => new Response("{}", { status: 500 }) }),
+    (e) => e.code === "payment_gateway_unavailable",
+  );
+  assert.equal(w.db.tables.booking_gateway_orders.length, 1);
+});
+
+test("retrying the same plan keeps the same order, and a captured order is never released", async () => {
+  const w = setupWorld({ installmentMode: "first_half", totalAmount: 7000 });
+  const first = await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID }, "gateway_test", w.deps);
+  const same = await releaseUnpaidOrderForPlanChange(withReleaseRpc(w), BOOKING_ID, "first_half", { env: w.deps.env, fetchFn: paymentsFetch([]) });
+  assert.deepEqual(same, { released: false, reason: "no_change" });
+  const again = await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID }, "gateway_test", w.deps);
+  assert.equal(again.orderId, first.orderId);
+  w.db.tables.booking_gateway_orders[0].status = "captured";
+  const captured = await releaseUnpaidOrderForPlanChange(withReleaseRpc(w), BOOKING_ID, "full", { env: w.deps.env, fetchFn: paymentsFetch([]) });
+  assert.deepEqual(captured, { released: false, reason: "order_captured" });
+});
+
+test("an unpaid order does not lock the saved plan, a captured or in-progress one does", async () => {
+  const w = setupWorld({ installmentMode: "first_half", totalAmount: 7000 });
+  w.db.tables.booking_slot_holds = [{ id: 1, status: "converted", converted_booking_id: BOOKING_ID, client_session_id: SESSION_ID }];
+  await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID }, "gateway_test", w.deps);
+  w.db.tables.booking[0].payment_plan_locked_at = new Date().toISOString();
+  assert.equal((await readHeldBookingPaymentPlan(w.db.client, BOOKING_ID, SESSION_ID)).locked, false);
+  w.db.tables.booking_gateway_orders[0].status = "captured";
+  assert.equal((await readHeldBookingPaymentPlan(w.db.client, BOOKING_ID, SESSION_ID)).locked, true);
+});
+
+test("a late payment on a replaced order is recorded for Ops instead of being lost", async () => {
+  const w = setupWorld({ installmentMode: "first_half", totalAmount: 7000 });
+  const first = await createBookingGatewayOrder(w.db.client, { bookingId: BOOKING_ID, learnerId: LEARNER_ID }, "gateway_test", w.deps);
+  await releaseUnpaidOrderForPlanChange(withReleaseRpc(w), BOOKING_ID, "full", { env: w.deps.env, fetchFn: paymentsFetch([]) });
+  const payload = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_late", order_id: first.orderId } } } });
+  const out = await handleBookingWebhook(payload, sign(payload, w.envMap.RAZORPAY_WEBHOOK_SECRET), w.db.client, w.deps);
+  assert.deepEqual(out, { received: true, kind: "replaced_order" });
+  assert.equal(w.db.tables.booking_gateway_order_archive[0].late_payment_id, "pay_late");
+  assert.notEqual(w.db.tables.booking[0].status, "payment_completed");
 });
