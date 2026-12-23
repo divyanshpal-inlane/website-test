@@ -535,7 +535,9 @@ export default function ReviewPaymentPage() {
         throw new Error("The checkout amount doesn't match your booking. Please reload before paying.");
       }
 
-      await checkFunnelPurchase();
+      // Advisory only: the order step already refuses a callback-locked customer. After Razorpay is closed or the app is switched,
+      // this tab can lose its funnel session; that must not stop a customer who already has a saved booking from paying again.
+      await checkFunnelPurchase().catch((e) => { if (e?.code !== "lead_required") throw e; });
       const payment = await openCheckout({
         key: order.keyId,
         orderId: order.orderId,
