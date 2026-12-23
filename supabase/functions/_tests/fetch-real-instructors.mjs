@@ -1,7 +1,8 @@
 import { createClient } from "../../../node_modules/@supabase/supabase-js/dist/index.mjs";
 
-const SUPABASE_URL = "https://csnzgfzxnscumvjefpon.supabase.co";
-const ANON_KEY = "sb_publishable_Pb581zR71aWpJ2GACdY_-g_GB_FsfDC";
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+const ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+if (!SUPABASE_URL || !ANON_KEY) throw new Error("Set SUPABASE_URL and SUPABASE_ANON_KEY (or the VITE_ equivalents).");
 
 const client = createClient(SUPABASE_URL, ANON_KEY);
 

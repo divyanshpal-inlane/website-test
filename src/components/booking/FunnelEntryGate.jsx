@@ -178,10 +178,10 @@ export default function FunnelEntryGate({ open, pickup, onCaptured, onClose, ver
         {step === "phone" && <FunnelOtpStep id={titleId} channel="phone"
           destination={cleanPhone(values.phone)}
           onEdit={edit} onVerified={() => setStep("ready")} />}
-        {step === "ready" && <p className="mt-5 flex items-center gap-2 text-sm font-semibold text-lane-ink" role="status"><CheckCircle2 className="h-4 w-4 text-lane-green" aria-hidden="true" /> Mobile number verified</p>}
+        {step === "ready" && <p className="mt-3 flex items-center gap-2 text-sm font-semibold text-lane-ink" role="status"><CheckCircle2 className="h-4 w-4 text-lane-green" aria-hidden="true" /> Mobile number verified</p>}
 
         {(step === "details" || step === "ready") && (
-          <div className="sticky bottom-0 z-20 -mx-3 -mb-3 mt-3 border-t border-lane-hairline bg-white px-3 pb-3 pt-2 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-5">
+          <div className={step === "ready" ? "mt-4 pb-1" : "sticky bottom-0 z-20 -mx-3 -mb-3 mt-3 border-t border-lane-hairline bg-white px-3 pb-3 pt-2 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-5"}>
             <button
               type="submit"
               disabled={submitting}
