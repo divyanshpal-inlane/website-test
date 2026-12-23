@@ -68,6 +68,7 @@ import {
 } from "../_shared/webRecords.ts";
 import { captureLead } from "../_shared/funnelEvents.ts";
 import { licenceTypeFromQualification } from "../_shared/licenceFlow.ts";
+import { learnerLessonDatesFit } from "../_shared/learnerLessonSpacing.ts";
 import { assertVerifiedFunnelContact, contactOtpEnabled } from "../_shared/funnelContactOtp.ts";
 import { assertNoCallbackLock, hasCallbackLock, CALLBACK_REQUESTED_MESSAGE } from "../_shared/callbackLock.ts";
 import { assertLeadHasNoFunnelPurchase, assertNoFunnelPurchase } from "../_shared/funnelPurchase.ts";
@@ -503,6 +504,10 @@ serve(async (req) => {
           "hold_invalid",
           "These lesson times were held for different details. Please pick your times again.",
         );
+      }
+      if (body.scheduler === "learner_v3" && !learnerLessonDatesFit(holdCheck.lessons.map(l => l.date))) {
+        throw new BookingError(409, "hold_invalid",
+          "Please choose a new plan with one lesson a day and at most one day off between lessons.");
       }
       softHoldContext = { holdGroup, sessionId, lessons: holdCheck.lessons };
     }
@@ -1476,6 +1481,10 @@ serve(async (req) => {
             planLessons,
             slotsToReserve[0]?.instructor_id ?? null,
           );
+        }
+        if (body.scheduler === "learner_v3" && !learnerLessonDatesFit(slotsToReserve.map(l => l.date))) {
+          throw new BookingError(409, "hold_invalid",
+            "Please choose a new plan with one lesson a day and at most one day off between lessons.");
         }
         const completeCheck = validateCompleteSchedule({
           lessons: planLessons,

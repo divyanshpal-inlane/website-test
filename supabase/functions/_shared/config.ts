@@ -45,6 +45,13 @@ function timeString(value: unknown): string | null {
   return typeof value === "string" && TIME_RE.test(value) ? value : null;
 }
 
+/** Pre-checkout holds have their own lifetime; do not shorten the payment window. */
+export function readSoftHoldMinutes(raw: unknown, bookingHoldMinutes: number): number {
+  const value = String((raw as { soft_hold_minutes?: unknown } | null)?.soft_hold_minutes ?? "");
+  const minutes = /^[0-9]{1,3}$/.test(value) ? Number(value) : 0;
+  return minutes >= 5 && minutes <= 120 ? minutes : bookingHoldMinutes;
+}
+
 export function readBookingFlowConfig(raw: unknown): BookingFlowConfig {
   const v = (raw ?? {}) as Record<string, unknown>;
 

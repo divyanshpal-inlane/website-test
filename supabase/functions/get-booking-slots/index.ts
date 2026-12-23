@@ -14,7 +14,7 @@ import { errorResponse, isBookingError, BookingError } from "../_shared/errors.t
 import { serviceClient } from "../_shared/client.ts";
 import { instructorCalendarBlocks } from "../_shared/instructorCalendar.ts";
 import { fetchAllScheduleWindow, fetchServiceZones, fetchActiveAreas, fetchInstructorRoster } from "../_shared/queries.ts";
-import { readBookingFlowConfig } from "../_shared/config.ts";
+import { readBookingFlowConfig, readSoftHoldMinutes } from "../_shared/config.ts";
 import type { BookingFlowConfig } from "../_shared/config.ts";
 import { resolveServiceability } from "../_shared/serviceability.ts";
 import {
@@ -605,6 +605,9 @@ serve(async (req) => {
           .eq("key", "class_scheduler")
           .maybeSingle();
         const schedulerSettings = readClassSchedulerSettings(schedulerSetting?.value, config.booking_days_ahead);
+        if (isLearnerV3 && !schedulerSettings.enabled) {
+          throw new BookingError(422, "booking_disabled", "Online lesson planning is currently unavailable. Please try again later.");
+        }
         if (schedulerSettings.enabled) {
           if (body.softHold !== true) {
             throw new BookingError(422, "validation_error", "Your times are held while you finish booking. Please try again.");
@@ -693,7 +696,7 @@ serve(async (req) => {
             // The learner scheduler looks at most two months past the start date (never further); the older scheduler
             // keeps its configured horizon.
             horizonTo: addDaysISO(dateFrom, (isLearnerV3 ? LEARNER_HORIZON_DAYS : schedulerSettings.horizonDays) - 1),
-            holdMinutes: config.hold_minutes,
+            holdMinutes: readSoftHoldMinutes(settingRow?.value, config.hold_minutes),
             geo: location,
             ...(learnerPrefs ? { learner: learnerPrefs } : {}),
           });

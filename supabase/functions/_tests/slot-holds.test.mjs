@@ -2,6 +2,8 @@
 // (driven through a small fake client). Run with the rest of the funnel suite.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { readSoftHoldMinutes } from "../_shared/config.ts";
 import {
   computeFeasibleFirstSlots,
   computeCoursePlanPreferred,
@@ -68,6 +70,22 @@ test("filterLiveSoftHolds keeps only active, unexpired, in-window, other-session
 
   const others = filterLiveSoftHolds(rows, { now: NOW, dateFrom: D0, dateTo: DATES[13], excludeSessionId: SESSION_A });
   assert.deepEqual(others.map((r) => r.client_session_id), [SESSION_B], "own session excluded");
+});
+
+test("the pre-checkout hold has a separate seven-minute setting and releases at the deadline", () => {
+  const migration = readFileSync(new URL("../../migrations/20261223120000_funnel_soft_hold_seven_minutes.sql", import.meta.url), "utf8");
+  assert.match(migration, /jsonb_build_object\('soft_hold_minutes', 7\)/);
+  assert.match(migration, /v_expires := now\(\) \+ make_interval\(mins => v_minutes\)/);
+  assert.match(migration, /status = 'active' and expires_at <= now\(\)/);
+  const config = { soft_hold_minutes: 7, hold_minutes: 10 };
+  const expiry = NOW.getTime() + readSoftHoldMinutes(config, config.hold_minutes) * 60_000;
+  const held = [row({ expires_at: new Date(expiry).toISOString() })];
+  const at = now => ({ now: new Date(now), dateFrom: D0, dateTo: D0, excludeSessionId: SESSION_B });
+  assert.equal(softHoldsToBlocks(filterLiveSoftHolds(held, at(expiry - 1))).length, 1);
+  assert.equal(softHoldsToBlocks(filterLiveSoftHolds(held, at(expiry))).length, 0, "another learner can take the slot at expiry");
+  assert.equal(checkHoldForConversion(held, { now: new Date(expiry), sessionId: SESSION_A, holdGroup: GROUP_1, marginMs: 0 }).code, "hold_expired");
+  assert.equal(readSoftHoldMinutes({ soft_hold_minutes: 'invalid' }, 10), 10);
+  assert.equal(readSoftHoldMinutes({}, 10), 10);
 });
 
 test("softHoldsToBlocks turns holds into busy engine blocks with no booking timestamp", () => {

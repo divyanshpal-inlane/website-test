@@ -140,7 +140,7 @@ test("page 2: Step 2 of 3, the course page and the schedule use the document's w
   const prefs = read("src/components/booking/LearnerOnboardingPreferences.jsx");
   for (const t of ["When do you want to start?", "When are you free?", "Tick every time that works. More ticks, earlier start.", "I'm free any time", "Same times every day", "Show my schedule", "Greyed-out dates are booked or kept free so we can assign your instructor."]) assert.ok(prefs.includes(t), t);
   const plan = read("src/components/booking/CoursePlanList.jsx");
-  for (const t of ["Tap Change to swap any lesson.", "We'll confirm the final schedule with you after booking.", "Use this time", "\"times\"} free"]) assert.ok(plan.includes(t), t);
+  for (const t of ["One lesson per day, with at most one day off between lessons.", "Tap Change to see available alternatives.", "We'll confirm the final schedule with you after booking.", "Use this time", "\"times\"} free"]) assert.ok(plan.includes(t), t);
   assert.match(read("src/components/booking/HoldTimer.jsx"), /Your lessons are held for/);
   assert.match(read("src/components/booking/PreferredSlotCallback.jsx"), /Times don't work\? We'll call you/);
   // the callback link sits below the lesson list (it is a child of the list, rendered after the note)

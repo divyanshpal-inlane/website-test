@@ -174,7 +174,7 @@ export default function CoursePlanList({
       <p className="lane-meta mt-2" data-testid="plan-sub">
         {lessons.length} {lessons.length === 1 ? "lesson" : "lessons"}
         {slotDurationMinutes ? `, ${slotDurationMinutes % 60 === 0 ? `${slotDurationMinutes / 60} ${slotDurationMinutes === 60 ? "hour" : "hours"}` : `${slotDurationMinutes} minutes`} each` : ""}, same instructor.
-        {editable ? " Tap Change to swap any lesson." : ""}
+        {editable ? " One lesson per day, with at most one day off between lessons. Tap Change to see available alternatives." : ""}
       </p>
       {notice ? (
         <p role="status" className="lane-note-warn mb-4 mt-3">{notice}</p>

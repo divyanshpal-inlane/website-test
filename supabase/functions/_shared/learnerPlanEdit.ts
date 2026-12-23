@@ -3,7 +3,7 @@
 // The customer keeps the instructor the scheduler chose and every other lesson; only this lesson moves. The rules are
 // the scheduler's own, so a change can never break the plan:
 //   * the same instructor (one instructor per course);
-//   * ONE class a day: never a day that already has another lesson of this plan;
+//   * ONE class a day and at most one empty calendar day between lessons;
 //   * the 30-minute gap: the candidates come from the free grid built with that gap, and the held plan's own other
 //     lessons are excluded by the one-a-day rule;
 //   * not before the learner's start date, and not past two months after it (the scheduler's own limit);
@@ -15,6 +15,7 @@
 
 import { dowOfOrd, insideWindows, type DayWindows } from "./learnerWindows.ts";
 import { isoToOrd, ordToIso } from "./classScheduler.ts";
+import { learnerLessonDaysFit } from "./learnerLessonSpacing.ts";
 
 export interface EditableLesson {
   lesson: number;
@@ -67,10 +68,12 @@ export function editCandidates(i: EditInput, maxDates = 14): EditResult<EditCand
   const v = validate(i);
   if (!v.ok) return { ok: false, code: "bad_lesson", message: v.message };
   const taken = new Set(v.others.map((l) => l.date)); // one class a day
+  const otherDays = v.others.map(l => isoToOrd(l.date));
   const currentOrd = isoToOrd(v.current.date);
   const out: EditCandidate[] = [];
   const dates = [...i.free.keys()]
-    .filter((d) => d >= i.fromDate && d <= i.toDate && !taken.has(d))
+    .filter((d) => d >= i.fromDate && d <= i.toDate && !taken.has(d) &&
+      learnerLessonDaysFit([...otherDays, isoToOrd(d)]))
     .sort((a, b) => Math.abs(isoToOrd(a) - currentOrd) - Math.abs(isoToOrd(b) - currentOrd) || (a < b ? -1 : 1))
     .slice(0, maxDates)
     .sort();
@@ -102,7 +105,7 @@ export function applyEdit(i: EditInput, pick: { date: string; start: string }): 
   if (!offered.ok) return offered;
   const hit = offered.value.find((c) => c.date === pick.date && c.start === pick.start);
   if (!hit) {
-    return { ok: false, code: "unavailable", message: "That time is no longer free with your trainer. Please pick another." };
+    return { ok: false, code: "unavailable", message: "That time is unavailable or leaves more than one day between lessons. Please pick another." };
   }
   const moved: EditableLesson = { lesson: v.current.lesson, date: hit.date, start_time: hit.start, end_time: hit.end };
   const plan = [...v.others, moved].sort((a, b) => (a.date === b.date ? (a.start_time < b.start_time ? -1 : 1) : a.date < b.date ? -1 : 1));

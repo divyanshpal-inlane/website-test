@@ -23,6 +23,8 @@ import { errorResponse, BookingError } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
 import { loadUiFlags, nameIfShown } from "../_shared/uiFlags.ts";
 import { instructorCalendarBlocks } from "../_shared/instructorCalendar.ts";
+import { assertInstructorLessonsAvailable } from "../_shared/instructorUnavailabilityGuard.ts";
+import { learnerLessonDatesFit } from "../_shared/learnerLessonSpacing.ts";
 import { fetchInstructorById } from "../_shared/queries.ts";
 import { fetchLiveSoftHolds, softHoldsToBlocks } from "../_shared/slotHolds.ts";
 import { readBookingFlowConfig } from "../_shared/config.ts";
@@ -113,7 +115,7 @@ serve(async (req) => {
 
     const { data: booking } = await client
       .from("booking")
-      .select("id, learner_id, course_id, area_name, status, created_at, hold_started_at, selected_slots")
+      .select("id, learner_id, course_id, area_name, status, created_at, hold_started_at, selected_slots, learner_preferences")
       .eq("id", body.bookingId)
       .maybeSingle();
     if (!booking) {
@@ -245,6 +247,12 @@ serve(async (req) => {
       ),
     );
 
+    // The move RPC preserves this lesson's stored duration, even if the default has changed.
+    const duration = toMinutes(String(scheduleRow.end_time)) - toMinutes(String(scheduleRow.start_time));
+    if (!Number.isFinite(duration) || duration <= 0) {
+      throw new BookingError(409, "slot_conflict", "This lesson has an invalid duration. Please contact Lane to change it.");
+    }
+
     const input = {
       instructors: [instructor],
       learnerArea: String(booking.area_name),
@@ -255,7 +263,7 @@ serve(async (req) => {
         slotStart: config.slotStart,
         slotEnd: config.slotEnd,
         gridMinutes: config.gridMinutes,
-        slotDurationMinutes: config.slotDurationMinutes,
+        slotDurationMinutes: duration,
       },
       femalePreference: false,
       femaleMode: config.female_instructor_mode,
@@ -266,7 +274,6 @@ serve(async (req) => {
 
     const freeGrid = buildInstructorFreeGrid(input, [instructor]);
     const freeByDate = freeGrid.get(instructor.id!) ?? new Map<string, number[]>();
-    const duration = Math.floor(config.slotDurationMinutes);
 
     const { data: courseRow } = await client
       .from("Courses")
@@ -309,7 +316,8 @@ serve(async (req) => {
         for (const m of minutes) {
           const replaced = replacesTarget(date, minutesToTime(m), minutesToTime(m + duration));
           // Only offer placements that keep the consecutive-slot booking rule.
-          if (validateConsecutiveRule(replaced)) continue;
+          if (validateConsecutiveRule(replaced) ||
+              (booking.learner_preferences && !learnerLessonDatesFit(replaced.map(l => l.date)))) continue;
           slots.push({
             date,
             start_time: minutesToTime(m),
@@ -338,7 +346,7 @@ serve(async (req) => {
     const newDate = String(body.date);
     const newStart = String(body.start);
     const newStartMinute = toMinutes(newStart);
-    const gridStarts = new Set(candidateStartMinutes(config).map((m) => m));
+    const gridStarts = new Set(candidateStartMinutes(input.slotConfig));
 
     // Validate date format and compare using Date objects for safety
     const newDateObj = new Date(`${newDate}T00:00:00`);
@@ -362,9 +370,11 @@ serve(async (req) => {
 
     // Consecutive-slot rule: the move must keep at most 2 lessons per day with
     // same-day lessons back-to-back (checked again in the DB RPC as backstop).
-    const rulePreviewError = validateConsecutiveRule(
-      replacesTarget(newDate, newStart, minutesToTime(newStartMinute + duration)),
-    );
+    const replacement = replacesTarget(newDate, newStart, minutesToTime(newStartMinute + duration));
+    if (booking.learner_preferences && !learnerLessonDatesFit(replacement.map(l => l.date))) {
+      throw new BookingError(409, "slot_conflict", "Please keep one lesson a day and at most one day off between lessons.");
+    }
+    const rulePreviewError = validateConsecutiveRule(replacement);
     if (rulePreviewError) {
       throw new BookingError(
         409,
@@ -372,6 +382,14 @@ serve(async (req) => {
         `That change would break the booking rules (${rulePreviewError}). Please pick another slot.`,
       );
     }
+
+    // The grid was built from an earlier read. A calendar edit made meanwhile must also block this move.
+    await assertInstructorLessonsAvailable(client, [{
+      instructor_id: instructor.id,
+      date: newDate,
+      start_time: newStart,
+      end_time: minutesToTime(newStartMinute + duration),
+    }]);
 
     const { data: rpcResult, error: rpcError } = await client.rpc("change_booking_slot", {
       p_booking_id: bookingId,

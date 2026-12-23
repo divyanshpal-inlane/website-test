@@ -16,6 +16,7 @@ export function getBookingRules(config) {
   const rules = {};
   if (r.contactOtpEnabled === true) rules.contactOtpEnabled = true;
   if (isPosInt(r.holdMinutes)) rules.holdMinutes = r.holdMinutes;
+  if (isPosInt(r.softHoldMinutes)) rules.softHoldMinutes = r.softHoldMinutes;
   if (isPosInt(r.bookingDaysAhead)) rules.bookingDaysAhead = r.bookingDaysAhead;
   if (isNonNegInt(r.slotGridMinutes)) rules.slotGridMinutes = r.slotGridMinutes;
   if (isPosInt(r.slotDurationMinutes)) rules.slotDurationMinutes = r.slotDurationMinutes;

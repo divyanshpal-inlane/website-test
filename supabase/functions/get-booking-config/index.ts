@@ -16,7 +16,7 @@ import { WEBSITE_PRICING_PILOT_ENV, loadWebsiteCataloguePricing, websiteCoursePr
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { errorResponse } from "../_shared/errors.ts";
 import { serviceClient } from "../_shared/client.ts";
-import { bookingCheckoutMode, readBookingFlowConfig } from "../_shared/config.ts";
+import { bookingCheckoutMode, readBookingFlowConfig, readSoftHoldMinutes } from "../_shared/config.ts";
 import { contactOtpEnabled } from "../_shared/funnelContactOtp.ts";
 import {
   PRICING_EXPERIMENT_SETTING_KEY,
@@ -59,6 +59,7 @@ serve(async (req) => {
     const rules = {
       contactOtpEnabled: contactOtpEnabled(settingRow?.value, req.headers.get("origin"), otpPilotOrigins),
       holdMinutes: config.hold_minutes,
+      softHoldMinutes: readSoftHoldMinutes(settingRow?.value, config.hold_minutes),
       bookingDaysAhead: config.booking_days_ahead,
       slotGridMinutes: config.gridMinutes,
       slotDurationMinutes: config.slotDurationMinutes,

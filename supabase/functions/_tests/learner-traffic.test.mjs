@@ -137,6 +137,7 @@ function assertPlanIsSound(l, out, CLASSES = CLASS_COUNT) {
   assert.equal(new Set(out.classes.map((c) => c.slot.instructorId)).size, 1, "one instructor");
   const days = out.classes.map((c) => c.slot.day);
   assert.equal(new Set(days).size, CLASSES, `one class a day for ${l.id}`);
+  assert.ok(days.slice(1).every((d, i) => isoToOrd(d) - isoToOrd(days[i]) <= 2), "at most one day off");
   for (const c of out.classes) {
     const ord = isoToOrd(c.slot.day);
     assert.ok(ord >= startOrd && ord <= end2, "between the start date and two months later");
@@ -206,7 +207,7 @@ test("equally good instructors are shared out, not all queued on the lowest id",
   const chosen = new Map();
   const rand = rng(99);
   for (let i = 0; i < 40; i++) {
-    const l = { id: `S${i}`, prefs: normalizeLearnerPrefs({ startDate: ordToIso(isoToOrd(START) + (i % 3) * 7), flexible: false, slots: [{ day: 1 + (i % 5), timeSlot: "9-12" }, { day: 1 + ((i + 1) % 5), timeSlot: "9-12" }, { day: 1 + ((i + 2) % 5), timeSlot: "9-12" }, { day: 1 + ((i + 3) % 5), timeSlot: "9-12" }] }, TODAY).value };
+    const l = { id: `S${i}`, prefs: normalizeLearnerPrefs({ startDate: ordToIso(isoToOrd(START) + (i % 3) * 7), flexible: false, slots: [1, 2, 3, 4, 5, 6].map(day => ({ day, timeSlot: "9-12" })) }, TODAY).value };
     const out = await proposeFor(world, l);
     if (out.ok) chosen.set(out.instructorId, (chosen.get(out.instructorId) ?? 0) + 1);
     void rand;
@@ -227,7 +228,10 @@ function naiveSchedule(world, ids, l) {
     const picks = [];
     for (let o = startOrd; o <= end && picks.length < CLASSES; o++) {
       const s = world.freeStarts(id, o).find((x) => insideWindows(w.get(dowOfOrd(o)), x, x + L));
-      if (s !== undefined) picks.push([o, s]);
+      if (s !== undefined) {
+        if (picks.length && o - picks.at(-1)[0] > 2) picks.length = 0;
+        picks.push([o, s]);
+      }
     }
     if (picks.length === CLASSES) { for (const [o, s] of picks) world.add(id, o, s, l.id); return picks.map((x) => x[0]); }
   }
@@ -289,22 +293,18 @@ const staticRepo = (perDay) => ({
 const everyDay = (starts) => () => starts;
 const prefs = (over) => normalizeLearnerPrefs({ startDate: START, ...over }, TODAY).value;
 
-test("the learner's windows are never broken: the second month is used instead, and if even that cannot, the answer is false", async () => {
-  // Mondays 6-9 only: month one has 5 Mondays, so a 6-class course finishes in month two, always on Monday mornings
-  const mondays = (o) => (dowOfOrd(o) === 1 ? [360, 390, 420, 450, 480] : []);
-  const out = await new LearnerWindowScheduler(staticRepo(mondays), { ...cfg, classCount: 6 }).propose({ customerId: "x", courseId: "c", geo: null, prefs: prefs({ slots: [{ day: 1, timeSlot: "6-9" }] }) });
+test("the learner's windows stay strict when month one has no complete spaced plan", async () => {
+  const start = isoToOrd(START);
+  const allowed = prefs({ slots: [0, 1, 2, 3, 4, 5, 6].map(day => ({ day, timeSlot: "6-9" })) });
+  const late = (ord) => ord >= start + 32 ? [360, 450] : [];
+  const request = { customerId: "x", courseId: "c", geo: null, prefs: allowed };
+  const out = await new LearnerWindowScheduler(staticRepo(late), { ...cfg, classCount: 6 }).propose(request);
   assert.equal(out.ok, true);
   assert.equal(out.stage, "within-2-months");
-  assert.ok(out.classes.every((c) => dowOfOrd(isoToOrd(c.slot.day)) === 1 && c.slot.startMin >= 360 && c.slot.endMin <= 540), "still Monday 6-9 AM, nothing was moved");
-  // a Monday-only learner needing 12 classes cannot finish in two months: a clear no, nothing placed in other windows
-  const no = await new LearnerWindowScheduler(staticRepo(mondays), { ...cfg, classCount: 12 }).propose({ customerId: "x", courseId: "c", geo: null, prefs: prefs({ slots: [{ day: 1, timeSlot: "6-9" }] }) });
-  assert.equal(no.ok, false);
-  assert.equal(no.reason, "INSUFFICIENT_SLOTS");
-  assert.match(no.userMessage, /12 classes/);
-  assert.match(no.userMessage, /at most 9 free days/);
-  assert.match(no.userMessage, /one class a day/);
-  assert.equal(no.detail.required, 12);
-  assert.equal(no.detail.shortBy, 3);
+  assert.ok(out.classes.every(c => c.slot.startMin >= 360 && c.slot.endMin <= 540));
+  const no = await new LearnerWindowScheduler(staticRepo(o => dowOfOrd(o) === 1 ? [360] : []), { ...cfg, classCount: 12 }).propose(request);
+  assert.deepEqual([no.ok, no.reason, no.detail.shortBy], [false, "INSUFFICIENT_SLOTS", 11]);
+  assert.match(no.userMessage, /one day off/);
 });
 
 test("the start date is kept: the first class is never pushed past the start tolerance to save instructor time", async () => {
@@ -351,7 +351,7 @@ test("the start tolerance is wired through: the learner's own day wins unless th
 test("a thundering herd: many learners with IDENTICAL requests at the same moment are all scheduled, none told 'try again'", async () => {
   const ids = ["i1", "i2"]; // two instructors, plenty of free time: capacity is not the limit, only the collisions
   const world = makeWorld(ids);
-  const same = (i) => ({ id: `H${i}`, prefs: prefs({ slots: [{ day: 3, timeSlot: "9-12" }] }) });
+  const same = (i) => ({ id: `H${i}`, prefs: prefs({ slots: [3, 4].map(day => ({ day, timeSlot: "9-12" })) }) });
   const herd = Array.from({ length: 8 }, (_, i) => same(i));
   const outs = await Promise.all(herd.map((l) => proposeFor(world, l, { classCount: 2 })));
   const told = outs.filter((o) => !o.ok);

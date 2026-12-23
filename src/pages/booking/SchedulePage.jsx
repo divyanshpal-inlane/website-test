@@ -253,6 +253,7 @@ export default function SchedulePage() {
   };
 
   const handleHoldExpired = () => {
+    releaseHeld();
     setForm({ softHold: null, planPreview: null });
     setPlanError("Your hold on those lessons has ended. Please pick your times again.");
     refetch();
@@ -696,7 +697,7 @@ export default function SchedulePage() {
       {/* Right rail (sticky on desktop): hold countdown, live summary and the way forward. */}
       <aside className="space-y-4 lg:sticky lg:top-24" aria-label="Your summary">
         {softHold && planReady ? (
-          <HoldTimer expiresAt={softHold.expiresAt} onExpired={handleHoldExpired} />
+          <HoldTimer expiresAt={softHold.expiresAt} onExpired={handleHoldExpired} tentative />
         ) : null}
         {/* Section D: live payment summary. */}
         <PaymentSummary quote={quote} loading={quoteLoading} />
@@ -733,7 +734,7 @@ export default function SchedulePage() {
       <LeadCaptureSheet
         open={holdSheetOpen}
         title="Confirm your details to hold this time"
-        intro={`${holdSentence(rules.holdMinutes)} while you finish booking. We just need your name and mobile number.`}
+        intro={`${holdSentence(rules.softHoldMinutes ?? rules.holdMinutes)} while you finish booking. We just need your name and mobile number.`}
         askEmail={false}
         initialValues={form.customer}
         onSubmit={handleHoldLeadSubmit}

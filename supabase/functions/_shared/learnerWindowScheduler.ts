@@ -16,6 +16,7 @@
 //       (the funnel builds the free slots with a gap of at least that, so none that break it are ever visible).
 //   H7  Everything finishes inside ONE month of the start date; only if that is impossible, inside TWO months. If not
 //       even that, the answer is false. Nothing is ever placed beyond two months.
+//   H8  Leave no more than one empty calendar day between successive lessons.
 //
 // OPTIMISED, in this order, within the earliest stage that works:
 //   O1  The learner's preference comes first: the plan starts as early as the start date and their windows allow, and
@@ -48,6 +49,7 @@ import {
   ordToIso,
 } from "./classScheduler.ts";
 import { BAND_MINUTES, TIME_BANDS, dowOfOrd, insideWindows, windowsByDay, type DayWindows, type LearnerPrefs } from "./learnerWindows.ts";
+import { MAX_LEARNER_LESSON_DAY_DISTANCE } from "./learnerLessonSpacing.ts";
 
 // ───────────────────────── configuration ─────────────────────────
 
@@ -339,35 +341,63 @@ function place(chosen: Array<{ item: DayItem; opt: DayOption }>, lesson: number,
   return { classes, endOrd: classes[classes.length - 1].ord, waste, opened, earliestEnd, earliestFirst };
 }
 
-/**
- * The earliest possible finish for this instructor: every day the learner is available and the instructor has room is
- * used (two classes on a two-hour day when both fit), and each class goes where it wastes least. Null when the course
- * does not fit before `endOrd`.
- */
-export function earliestPlan(p: PlanInput, items: DayItem[] = dayItems(p)): InstructorPlan | null {
-  const chosen: Array<{ item: DayItem; opt: DayOption }> = [];
-  let remaining = p.classCount;
+type DayPick = { item: DayItem; opt: DayOption };
+type Chain = { last: DayPick; previous: Chain | null; first: number; waste: number; key: string };
+
+/** Keep a state per ending day and lesson count. A cheaper path ending on the wrong day
+ * cannot overwrite one that can still connect to the next lesson. */
+function chooseLessonChain(
+  items: DayItem[], count: number, limit: number, latestFirst: number, preferEarly: boolean,
+): DayPick[] | null {
+  const byEnd = new Map<number, Array<Chain | undefined>>();
+  let best: Chain | undefined;
+  const better = (a: Chain, b: Chain | undefined) => !b || (preferEarly
+    ? a.first < b.first || (a.first === b.first && a.key < b.key)
+    : a.waste < b.waste || (a.waste === b.waste && (a.last.item.ord < b.last.item.ord ||
+      (a.last.item.ord === b.last.item.ord && a.key < b.key))));
   for (const item of items) {
-    if (remaining <= 0) break;
-    const opt = [...item.options].reverse().find((o) => o.k <= remaining); // the largest block that is still needed
-    if (!opt) continue;
-    chosen.push({ item, opt });
-    remaining -= opt.k;
+    if (item.ord > limit) break;
+    const row: Array<Chain | undefined> = Array(count + 1);
+    for (const opt of item.options) {
+      for (let n = opt.k; n <= count; n++) {
+        let previous: Chain | undefined;
+        if (n === opt.k) {
+          if (item.ord > latestFirst) continue;
+        } else {
+          for (let delta = 1; delta <= MAX_LEARNER_LESSON_DAY_DISTANCE; delta++) {
+            const other = byEnd.get(item.ord - delta)?.[n - opt.k];
+            // These prefixes would end on the same day once extended.
+            if (other && (preferEarly ? better(other, previous) :
+              !previous || other.waste < previous.waste || (other.waste === previous.waste && other.key < previous.key))) previous = other;
+          }
+          if (!previous) continue;
+        }
+        const candidate: Chain = {
+          last: { item, opt }, previous: previous ?? null, first: previous?.first ?? item.ord,
+          waste: (previous?.waste ?? 0) + opt.waste, key: `${previous?.key ?? ""}${item.ord}:${preferEarly ? 3 - opt.k : opt.k},`,
+        };
+        if (better(candidate, row[n])) row[n] = candidate;
+      }
+    }
+    byEnd.set(item.ord, row);
+    const complete = row[count];
+    if (complete && better(complete, best)) best = complete;
+    if (best && preferEarly) break; // first complete chain finishes earliest
   }
-  if (remaining > 0) return null;
-  const plan = place(chosen, p.lesson, p, 0, 0);
-  return { ...plan, earliestEnd: plan.endOrd, earliestFirst: plan.classes[0].ord };
+  if (!best) return null;
+  const picks: DayPick[] = [];
+  for (let node: Chain | null = best; node; node = node.previous) picks.push(node.last);
+  return picks.reverse();
 }
 
-/**
- * The exact least-waste plan that finishes no later than `limitOrd` AND whose first class is no later than
- * `maxFirstOrd` (dynamic programming over the days: skip a day, take one class, or take a two-hour block; exactly
- * `classCount` in all). Ties: earlier finish, then earlier days. Null when no plan fits (cannot happen when both limits
- * are at least the earliest plan's own end / first day).
- *
- * `maxFirstOrd` is what keeps the learner's start date: efficiency may move the first class by the start tolerance at
- * most, never further.
- */
+/** Find the earliest complete plan without exceeding the maximum gap. */
+export function earliestPlan(p: PlanInput, items: DayItem[] = dayItems(p)): InstructorPlan | null {
+  const picks = chooseLessonChain(items, p.classCount, p.endOrd, p.endOrd, true);
+  if (!picks) return null;
+  return place(picks, p.lesson, p, picks.at(-1)!.item.ord, picks[0].item.ord);
+}
+
+/** Minimise waste among complete plans meeting the cadence, start and finish limits. */
 export function optimisePlan(
   p: PlanInput,
   limitOrd: number,
@@ -375,31 +405,8 @@ export function optimisePlan(
   items: DayItem[] = dayItems(p),
   maxFirstOrd = Number.POSITIVE_INFINITY,
 ): InstructorPlan | null {
-  const T = p.classCount;
-  const usable = items.filter((i) => i.ord <= limitOrd);
-  type Cell = { waste: number; end: number; key: string; picks: Array<{ item: DayItem; opt: DayOption }> };
-  const better = (a: Cell, b: Cell | null) => b === null || a.waste < b.waste || (a.waste === b.waste && (a.end < b.end || (a.end === b.end && a.key < b.key)));
-  // row[c] = best plan with c classes placed (c >= 1: the first class is already inside the allowed start window).
-  // Nothing is placed yet = the empty start; it may only be left (the first class taken) on a day <= maxFirstOrd.
-  let row: Array<Cell | null> = Array.from({ length: T + 1 }, () => null);
-  const empty: Cell = { waste: 0, end: -1, key: "", picks: [] };
-  for (const item of usable) {
-    const next = row.map((c) => c); // skipping the day keeps every cell
-    for (let c = 0; c < T; c++) {
-      const cur = c === 0 ? (item.ord <= maxFirstOrd ? empty : null) : row[c];
-      if (!cur) continue;
-      for (const opt of item.options) {
-        const to = c + opt.k;
-        if (to > T) continue;
-        const cand: Cell = { waste: cur.waste + opt.waste, end: item.ord, key: `${cur.key}${item.ord}:${opt.k},`, picks: [...cur.picks, { item, opt }] };
-        if (better(cand, next[to])) next[to] = cand;
-      }
-    }
-    row = next;
-  }
-  const best = row[T];
-  if (!best) return null;
-  return place(best.picks, p.lesson, p, earliest.end, earliest.first);
+  const picks = chooseLessonChain(items, p.classCount, limitOrd, maxFirstOrd, false);
+  return picks ? place(picks, p.lesson, p, earliest.end, earliest.first) : null;
 }
 
 /** A small stable string hash (FNV-1a), used only to spread equally good choices across instructors. */
@@ -720,29 +727,34 @@ export class LearnerWindowScheduler {
     // How close did the best instructor get? (days with a usable slot inside the learner's windows, per stage)
     const ends = STAGE_MONTHS.map((m) => stageEndOrd(startIso, m));
     const best = [0, 0];
+    let bestCadence = 0;
     for (const id of cands) {
       const days = [0, 0];
-      for (const [ord, list] of free.get(id) ?? []) {
+      let last = -Infinity;
+      let streak = 0;
+      for (const [ord, list] of [...(free.get(id) ?? [])].sort(([a], [b]) => a - b)) {
         const ranges = windows.get(dowOfOrd(ord));
-        if (!list.some((s) => insideWindows(ranges, s, s + lesson))) continue;
-        for (let i = 0; i < ends.length; i++) if (ord >= startOrd && ord <= ends[i]) days[i]++;
+        if (ord < startOrd || ord > ends[1] || !list.some((s) => insideWindows(ranges, s, s + lesson))) continue;
+        for (let i = 0; i < ends.length; i++) if (ord <= ends[i]) days[i]++;
+        streak = ord - last <= MAX_LEARNER_LESSON_DAY_DISTANCE ? streak + 1 : 1;
+        bestCadence = Math.max(bestCadence, streak);
+        last = ord;
       }
       for (let i = 0; i < best.length; i++) best[i] = Math.max(best[i], days[i]);
     }
     const need = this.cfg.classCount;
-    const have = best[1];
-    // A clear no: how many classes are needed, how many days in the learner's own windows any instructor has free over
-    // the two months, and what would help. One class a day, so a day count below the class count can never work.
+    const have = bestCadence;
     const message =
       have === 0
         ? `We couldn't schedule your ${need} classes: none of the days and times you chose is free with any instructor within two months of your start date. Try more days or times, or a later start date.`
-        : `We couldn't schedule all ${need} classes within two months of your start date: you get one class a day, and in the days and times you chose an instructor has at most ${have} free ${have === 1 ? "day" : "days"} in that time. Try more days or times, or a later start date.`;
+        : `We couldn't schedule all ${need} classes within two months of your start date: we schedule one class a day with at most one day off between lessons. With your selected times, an instructor can fit at most ${have} ${have === 1 ? "class" : "classes"} at that pace. Try more days or times, or a later start date.`;
     return failure(
       "INSUFFICIENT_SLOTS",
       {
         required: need,
         bestDaysInYourWindowsMonth1: best[0],
         bestDaysInYourWindowsMonth2: best[1],
+        bestCadencedLessonCount: have,
         shortBy: Math.max(0, need - have),
       },
       message,

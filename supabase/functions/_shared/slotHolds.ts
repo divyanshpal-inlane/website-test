@@ -140,7 +140,7 @@ export function checkHoldForConversion(
     return {
       ok: false,
       code: "hold_expired",
-      message: "Your 15-minute hold on these lesson times has expired. Please pick your times again.",
+      message: "Your hold on these lesson times has expired. Please pick your times again.",
     };
   }
   return {

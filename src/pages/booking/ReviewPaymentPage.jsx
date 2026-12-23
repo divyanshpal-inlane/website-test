@@ -648,7 +648,7 @@ export default function ReviewPaymentPage() {
         <p className="lane-eyebrow">Step 3 of 3</p>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <h1 className="lane-h1">Almost in the driver's seat</h1>
-          {showHold ? <HoldTimer expiresAt={form.softHold.expiresAt} onExpired={handleReviewHoldExpired} /> : null}
+          {showHold ? <HoldTimer expiresAt={form.softHold.expiresAt} onExpired={handleReviewHoldExpired} tentative /> : null}
           {showBookingHold ? <HoldTimer key={bookingHoldEnd} expiresAt={bookingHoldEnd} onExpired={handleBookingHoldExpired} /> : null}
         </div>
         <p className="lane-body mt-2 max-w-2xl">

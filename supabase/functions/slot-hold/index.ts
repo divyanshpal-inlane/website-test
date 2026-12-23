@@ -44,7 +44,7 @@ serve(async (req) => {
       const nowIso = new Date().toISOString();
       const { data, error } = await client
         .from("booking_slot_holds")
-        .select("hold_group, lesson, date, start_time, end_time, expires_at")
+        .select("hold_group, lesson, date, start_time, end_time, created_at, expires_at")
         .eq("client_session_id", sessionId)
         .eq("status", "active")
         .gt("expires_at", nowIso)
@@ -54,15 +54,12 @@ serve(async (req) => {
       if (rows.length === 0) {
         return jsonResponse({ softHold: null });
       }
-      const { data: settingRow } = await client
-        .from("app_settings")
-        .select("value")
-        .eq("key", "booking_flow")
-        .maybeSingle();
-      const holdMinutes = Number((settingRow?.value as { hold_minutes?: number } | null)?.hold_minutes) || 15;
       const expiresAt = rows
         .map((r) => String(r.expires_at))
         .sort()[0];
+      // Resume the original hold; changing a setting must not change its duration or expiry.
+      const createdAt = Math.min(...rows.map((r) => Date.parse(String(r.created_at))));
+      const holdMinutes = Math.max(1, Math.round((Date.parse(expiresAt) - createdAt) / 60_000));
       return jsonResponse({
         softHold: {
           holdGroup: String(rows[0].hold_group),

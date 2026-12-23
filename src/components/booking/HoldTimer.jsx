@@ -8,9 +8,10 @@ import { Clock } from "lucide-react";
  *
  * UI-only restyle.
  */
-export default function HoldTimer({ expiresAt, onExpired }) {
+export default function HoldTimer({ expiresAt, onExpired, tentative = false }) {
   const [now, setNow] = useState(() => Date.now());
-  const firedRef = useRef(false);
+  const lastExpiredRef = useRef(null);
+  const expiryKey = expiresAt ?? "";
   const onExpiredRef = useRef(onExpired);
   onExpiredRef.current = onExpired;
 
@@ -23,11 +24,11 @@ export default function HoldTimer({ expiresAt, onExpired }) {
   const expired = !Number.isFinite(remainingMs) || remainingMs <= 0;
 
   useEffect(() => {
-    if (expired && !firedRef.current) {
-      firedRef.current = true;
+    if (expired && lastExpiredRef.current !== expiryKey) {
+      lastExpiredRef.current = expiryKey;
       onExpiredRef.current?.();
     }
-  }, [expired]);
+  }, [expired, expiryKey]);
 
   if (expired) {
     return (
@@ -48,7 +49,7 @@ export default function HoldTimer({ expiresAt, onExpired }) {
       >
         <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>
-          Your lessons are held for{" "}
+          {tentative ? "Your lessons are tentatively held for" : "Your lessons are held for"}{" "}
           <span className="font-extrabold tabular-nums">{mm}:{ss}</span>
         </span>
       </p>

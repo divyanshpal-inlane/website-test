@@ -33,7 +33,7 @@ const MON = "2026-12-07"; // a Monday
 const L = 60, B = 30;
 const range = (a, b, step = 30) => Array.from({ length: Math.floor((b - a) / step) + 1 }, (_, i) => a + i * step);
 const cell = (day, band) => ({ day, timeSlot: band });
-const WEEKDAYS_MORNING = [1, 2, 3, 4, 5].map((d) => cell(d, "6-9"));
+const WEEKDAYS_MORNING = [1, 2, 3, 4, 5, 6].map((d) => cell(d, "6-9"));
 
 // ───────────────────────── the learner's preferences ─────────────────────────
 
@@ -135,17 +135,32 @@ const input = (over = {}) => {
 test("classes go on the learner's days, inside their windows, never before the start date, one per day", () => {
   const plan = earliestPlan(input());
   assert.equal(plan.classes.length, 10);
-  assert.ok(plan.classes.every((c) => dowOfOrd(c.ord) >= 1 && dowOfOrd(c.ord) <= 5), "weekdays only");
+  assert.ok(plan.classes.every((c) => dowOfOrd(c.ord) >= 1 && dowOfOrd(c.ord) <= 6), "inside selected days");
   assert.ok(plan.classes.every((c) => c.startMin >= 360 && c.startMin + L <= 540), "inside 6-9 AM");
   assert.equal(plan.classes[0].ord, isoToOrd(MON));
   assert.equal(new Set(plan.classes.map((c) => c.ord)).size, 10, "one class a day");
-  assert.equal(ordToIso(plan.endOrd), "2026-12-18", "two working weeks: the earliest possible finish");
+  assert.equal(ordToIso(plan.endOrd), "2026-12-17", "earliest valid finish with one day skipped");
 });
 
-test("weekends are skipped when the learner is not comfortable then", () => {
-  const plan = earliestPlan(input({ T: 7 }));
-  assert.equal(ordToIso(plan.endOrd), "2026-12-15");
-  assert.ok(!plan.classes.some((c) => [0, 6].includes(dowOfOrd(c.ord))));
+test("a 10-lesson plan drops the isolated Jan 4 slot rather than jumping to Jan 12", () => {
+  const Jan4 = "2027-01-04";
+  const start = isoToOrd(Jan4);
+  const dates = [0, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18];
+  const free = new Map(dates.map(d => [start + d, [570, 600]]));
+  const p = input({ prefs: { startDate: Jan4, flexible: true }, free, T: 10 });
+  const early = earliestPlan(p);
+  assert.ok(early);
+  assert.equal(ordToIso(early.classes[0].ord), "2027-01-12");
+  const efficient = optimisePlan(p, p.endOrd, { end: early.endOrd, first: early.earliestFirst });
+  assert.deepEqual(efficient.classes.map(c => c.ord - start), dates.slice(1));
+  free.delete(start + 13); // creates a three-day jump and removes a necessary lesson day
+  assert.equal(earliestPlan(p), null);
+});
+
+test("weekday-only windows cannot bridge a whole weekend", () => {
+  const prefs = { slots: [1, 2, 3, 4, 5].map(d => cell(d, "6-9")) };
+  assert.equal(earliestPlan(input({ prefs, T: 7 })), null);
+  assert.equal(ordToIso(earliestPlan(input({ prefs, T: 5 })).endOrd), "2026-12-11");
 });
 
 test("days the instructor has no room are skipped; a course that does not fit before the end of the stage has no plan", () => {
@@ -162,7 +177,7 @@ test("a lesson must fit inside the window", () => {
 });
 
 test("two-hour days: two back-to-back classes that day shorten the course; other days stay one class", () => {
-  const nine12 = [1, 2, 3, 4, 5].map((d) => cell(d, "9-12"));
+  const nine12 = [1, 2, 3, 4, 5, 6].map((d) => cell(d, "9-12"));
   const withTwo = earliestPlan(input({ prefs: { slots: nine12, twoHourDays: [1, 3] }, T: 10 }));
   const without = earliestPlan(input({ prefs: { slots: nine12, twoHourDays: [] }, T: 10 }));
   assert.ok(withTwo.endOrd < without.endOrd, "doubling up finishes sooner");
@@ -224,7 +239,7 @@ function brute(p) {
     const ranges = p.windows.get(dow);
     const set = new Set(item.free);
     for (const k of p.twoHourDows.has(dow) ? [1, 2] : [1]) {
-      if (k > remaining) continue;
+      if (k > remaining || (chosen.length && item.ord - end > 2)) continue;
       for (const s of item.free) {
         let ok = true;
         for (let j = 0; j < k; j++) if (!set.has(s + j * p.lesson) || !insideWindows(ranges, s + j * p.lesson, s + (j + 1) * p.lesson)) ok = false;
@@ -261,7 +276,7 @@ test("the plans are optimal: earliest finish and least waste match an exhaustive
     if (all.length === 0) { assert.equal(early, null, "no plan exists, so none is returned"); continue; }
     checked++;
     const minEnd = Math.min(...all.map((a) => a.end));
-    assert.equal(early.endOrd, minEnd, "the greedy plan finishes as early as any plan can");
+    assert.equal(early.endOrd, minEnd, "the cadenced plan finishes as early as any valid plan can");
     const tol = pick(3);
     const limit = minEnd + tol;
     const opt = optimisePlan(p, limit, early.endOrd);
@@ -362,34 +377,23 @@ test("end to end: one instructor, exactly the course length, held once, inside t
   assert.deepEqual(calls.reads[0], [MON, "2027-01-06"], "month one only");
 });
 
-test("if the whole course cannot be done in one month it is done in two; the plan says so", async () => {
-  // only Mondays: Dec 7, 14, 21, 28 and Jan 4 are five Mondays in month one; six needs month two
-  const { repo } = repoOf({ instructors: { a: mondays([360]) } });
-  const one = await new LearnerWindowScheduler(repo, cfg({ classCount: 5 })).propose(req(MON_ONLY));
-  assert.equal(one.stage, "within-1-month");
-  const { repo: repo2 } = repoOf({ instructors: { a: mondays([360]) } });
-  const two = await new LearnerWindowScheduler(repo2, cfg({ classCount: 6 })).propose(req(MON_ONLY));
-  assert.equal(two.ok, true);
-  assert.equal(two.stage, "within-2-months");
-  assert.equal(two.efficiency.stageMonths, 2);
-  assert.deepEqual(two.classes.map((c) => c.slot.day), ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"]);
-  assert.equal(two.classes.filter((c) => c.monthOffset === 1).length, 1);
-  assert.equal(two.nextMonthCount, 1);
+test("skip the isolated Jan 4 slot and finish a valid chain in month two", async () => {
+  const dates = ["2027-01-04", "2027-01-12", "2027-01-13", "2027-01-15", "2027-01-16", "2027-01-18"];
+  const { repo } = repoOf({ instructors: { a: o => dates.includes(ordToIso(o)) ? [360] : [] } });
+  const out = await new LearnerWindowScheduler(repo, cfg({ classCount: 5 })).propose(req(prefsOf({ flexible: true, slots: [] })));
+  assert.equal(out.ok, true);
+  assert.equal(out.stage, "within-2-months");
+  assert.deepEqual(out.classes.map(c => c.slot.day), dates.slice(1));
 });
 
-test("the two-month limit is exact: nine Mondays fit, a tenth does not, and nothing is ever placed beyond it", async () => {
-  // Mondays from Dec 7 to Feb 1 are 9 (the second month ends Feb 6)
-  const nine = await new LearnerWindowScheduler(repoOf({ instructors: { a: mondays([360]) } }).repo, cfg({ classCount: 9 })).propose(req(MON_ONLY));
-  assert.equal(nine.ok, true);
-  assert.equal(nine.classes.at(-1).slot.day, "2027-02-01");
+test("a weekday-only weekly request cannot produce a long-gap plan or hold", async () => {
   const { repo, calls } = repoOf({ instructors: { a: mondays([360]) } });
-  const ten = await new LearnerWindowScheduler(repo, cfg({ classCount: 10 })).propose(req(MON_ONLY));
-  assert.equal(ten.ok, false, "false: it cannot be made inside two months");
-  assert.equal(ten.reason, "INSUFFICIENT_SLOTS");
-  assert.equal(ten.detail.bestDaysInYourWindowsMonth1, 5);
-  assert.equal(ten.detail.bestDaysInYourWindowsMonth2, 9);
-  assert.equal(calls.holds.length, 0, "a false answer holds nothing");
-  assert.match(ten.userMessage, /two months/);
+  const out = await new LearnerWindowScheduler(repo, cfg({ classCount: 2 })).propose(req(MON_ONLY));
+  assert.deepEqual([out.ok, out.reason], [false, "INSUFFICIENT_SLOTS"]);
+  assert.equal(out.detail.bestDaysInYourWindowsMonth2, 9);
+  assert.equal(out.detail.bestCadencedLessonCount, 1);
+  assert.equal(calls.holds.length, 0);
+  assert.match(out.userMessage, /one day off/);
 });
 
 test("false answers: no instructor, no availability, windows that never meet the instructor, already assigned, bad input", async () => {
@@ -432,13 +436,14 @@ test("a hold lost to someone else re-plans around the lost slots", async () => {
   assert.ok(!out.classes.some((c) => lost.has(c.slot.slotId)));
 });
 
-test("slots lost in month one push the plan into month two (the stage is re-evaluated after contention)", async () => {
-  // exactly five Mondays in month one; the first is taken just before the hold, so month one is impossible
-  const { repo } = repoOf({ instructors: { a: mondays([360]) }, failHoldsFor: (id) => id === `a|${MON}|360` });
-  const out = await new LearnerWindowScheduler(repo, cfg({ classCount: 5 })).propose(req(MON_ONLY));
+test("a lost slot breaks the month-one chain and triggers a valid second-month retry", async () => {
+  const dates = [MON, "2026-12-08", "2026-12-10", "2027-01-08", "2027-01-09", "2027-01-11"];
+  const { repo } = repoOf({ instructors: { a: o => dates.includes(ordToIso(o)) ? [360] : [] },
+    failHoldsFor: id => id === "a|2026-12-08|360" });
+  const out = await new LearnerWindowScheduler(repo, cfg({ classCount: 3 })).propose(req(prefsOf({ flexible: true, slots: [] })));
   assert.equal(out.ok, true);
   assert.equal(out.stage, "within-2-months");
-  assert.deepEqual(out.classes.map((c) => c.slot.day), ["2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"]);
+  assert.deepEqual(out.classes.map(c => c.slot.day), dates.slice(3));
 });
 
 test("when holds keep failing the result is CONTENTION (retryable), never a half plan", async () => {
