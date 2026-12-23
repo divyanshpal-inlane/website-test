@@ -316,7 +316,7 @@ test("another tab changing the amount requires a fresh pay click", async () => {
   assert.equal(w.checkouts[0].amount, 3500);
 });
 
-test("closing checkout and requesting 50% preserves the original full-payment booking", async () => {
+test("closing checkout keeps the booking and lets the customer switch to 50%, then pay the new amount", async () => {
   const w = globalThis.reviewWorld;
   w.direct = true;
   w.created = saved(10500, "full");
@@ -327,13 +327,32 @@ test("closing checkout and requesting 50% preserves the original full-payment bo
   assert.equal(w.form.softHold, null);
   w.checkoutError = Object.assign(new Error("Payment window was closed."), { code: "payment_cancelled" });
   await section(Page()).onPay();
-  const savedResult = w.bookingResult;
   const retry = section(Page());
-  assert.equal(retry.installmentLocked, true);
-  retry.onInstallmentChange("first_half");
-  assert.equal(w.bookingResult, savedResult);
-  assert.equal(w.form.installmentMode, "full");
-  assert.equal(section(Page()).amounts.payNow, 10500);
+  assert.equal(retry.installmentLocked, false, "an opened but unpaid checkout must not lock the plan");
+  // the server replaced the unpaid order and saved the 50% split
+  w.savedPlan = { installment: saved(10500, "first_half").installment, locked: false };
+  await retry.onInstallmentChange("first_half");
+  assert.equal(w.bookingResult.status, "awaiting_payment");
+  assert.equal(w.form.installmentMode, "first_half");
+  assert.equal(section(Page()).amounts.payNow, 5250);
+  assert.equal(w.creates, 1, "same booking, no second booking/enrollment");
+  w.checkoutError = null;
+  w.order.amount = 525000;
+  await section(Page()).onPay();
+  assert.equal(w.lastOrder.installmentMode, "first_half");
+  assert.equal(w.checkouts.at(-1).amount, 5250);
+  assert.equal(w.navigation.at(-1)[0], "/book/success");
+});
+
+test("closing checkout and retrying the same plan keeps the booking", async () => {
+  const w = globalThis.reviewWorld;
+  w.direct = true;
+  w.created = saved(10500, "full");
+  w.form.installmentMode = "full";
+  w.order.amount = 1050000;
+  await section(Page()).onPay();
+  w.checkoutError = Object.assign(new Error("Payment window was closed."), { code: "payment_cancelled" });
+  await section(Page()).onPay();
   w.checkoutError = null;
   await section(Page()).onPay();
   assert.equal(w.creates, 1, "retry must not create a second booking/enrollment");

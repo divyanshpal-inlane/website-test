@@ -195,7 +195,8 @@ export default function ReviewPaymentPage() {
   const isDirect = direct;
   const booking = bookingResult?.booking || null;
   const heldSlots = booking?.heldSlots || null;
-  const installmentLocked = Boolean(booking) && (!direct || bookingResult.status !== "awaiting_payment" || Boolean(bookingResult.paymentPlanLocked));
+  // "order_created" means checkout was opened but nothing is paid: the plan can still be switched (the server re-checks the gateway).
+  const installmentLocked = Boolean(booking) && (!direct || !["awaiting_payment", "order_created"].includes(bookingResult.status) || Boolean(bookingResult.paymentPlanLocked));
 
   // Compute effective installment mode early so it can be used in handlers
   const selectedCourse = form.course || (config?.courses || []).find((c) => c.id === form.courseId) || null;
@@ -232,6 +233,8 @@ export default function ReviewPaymentPage() {
       ...current,
       booking: { ...current.booking, installment },
       paymentPlanLocked: Boolean(locked),
+      // The server replaced the unpaid order: the next payment creates a fresh one for the new amount.
+      ...(locked ? {} : { status: "awaiting_payment", orderId: undefined, orderPaymentId: undefined }),
     } : current);
     setForm({ installmentMode: installment.mode });
   };
