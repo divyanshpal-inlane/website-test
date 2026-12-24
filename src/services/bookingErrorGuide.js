@@ -75,7 +75,7 @@ const GUIDES = {
   payment_cancelled: {
     title: "Payment was cancelled",
     reason: "You closed the payment window before completing the checkout.",
-    action: "Your booking and held times are still intact. Click Pay securely to try again, or switch between paying in full and paying half first.",
+    action: "Retry the saved payment option when you're ready.",
   },
   payment_recovery_required: {
     title: "Checking your payment status",

@@ -313,14 +313,17 @@ test("reopening review recovers a missing installment from the live hold without
   assert.equal(w.orders, 0);
 });
 
-test("review updates to a payment plan locked by another checkout", async () => {
+test("a temporary server lock preserves the saved amount without disabling later switch attempts", async () => {
   const w = globalThis.reviewWorld;
   w.direct = true;
   w.bookingResult = { booking: saved(7000, "full"), customer: w.form.customer, status: "awaiting_payment" };
   w.savedPlan = { installment: saved(7000, "full").installment, locked: true };
   assert.equal(await section(Page()).onInstallmentChange("first_half"), false);
-  assert.equal(section(Page()).installmentLocked, true);
+  assert.equal(section(Page()).installmentLocked, false);
   assert.equal(section(Page()).amounts.payNow, 7000);
+  w.savedPlan = { installment: saved(7000, "first_half").installment, locked: false };
+  assert.equal(await section(Page()).onInstallmentChange("first_half"), true);
+  assert.equal(section(Page()).amounts.payNow, 3500);
   assert.equal(w.creates, 0);
 });
 
@@ -367,6 +370,34 @@ test("closing checkout keeps the booking and lets the customer switch to 50%, th
   assert.equal(w.lastOrder.installmentMode, "first_half");
   assert.equal(w.checkouts.at(-1).amount, 5250);
   assert.equal(w.navigation.at(-1)[0], "/book/success");
+});
+
+test("closing a ₹3500 checkout allows a retry and then a switch to ₹7000 for the same held booking", async () => {
+  const w = globalThis.reviewWorld;
+  const booking = saved(7000, "first_half");
+  booking.heldSlots = [{ lesson: 1, date: "2027-01-04", start_time: "09:00", end_time: "10:00" }];
+  // The original schedule is on the saved booking, even if the returning form is on a licence-first branch.
+  w.direct = false;
+  w.bookingResult = { booking, customer: w.form.customer, status: "awaiting_payment", paymentPlanLocked: true };
+  w.checkoutError = Object.assign(new Error("Closed"), { code: "payment_cancelled" });
+  w.order.amount = 350000;
+
+  await section(Page()).onPay();
+  assert.equal(section(Page()).installmentLocked, false);
+  await section(Page()).onPay();
+  assert.deepEqual(w.checkouts.map(({ amount }) => amount), [3500, 3500]);
+
+  // An older tab may have saved this flag after a temporary server-side lock.
+  w.bookingResult.paymentPlanLocked = true;
+  w.savedPlan = { installment: saved(7000, "full").installment, locked: false };
+  assert.equal(await section(Page()).onInstallmentChange("full"), true);
+  assert.deepEqual(w.planChanges, [[booking.bookingId, "full"]]);
+  assert.equal(w.bookingResult.booking.heldSlots, booking.heldSlots);
+  w.order.amount = 700000;
+  await section(Page()).onPay();
+  assert.equal(w.checkouts.at(-1).amount, 7000);
+  assert.equal(w.lastOrder.bookingId, booking.bookingId);
+  assert.equal(w.creates, 0);
 });
 
 test("closing checkout and retrying the same plan keeps the booking", async () => {

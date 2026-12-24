@@ -63,7 +63,8 @@ export default function ReviewPaymentPage() {
   const holdBookingId = bookingResult?.booking?.bookingId || null;
   const holdPending = Boolean(holdBookingId) && ["awaiting_payment", "order_created"].includes(bookingResult?.status);
   const savedPaymentAmounts = bookingPaymentAmounts(bookingResult?.booking);
-  const recoverPaymentPlan = holdPending && usesSlots(form) && !savedPaymentAmounts;
+  const canRequestPaymentPlan = holdPending && (usesSlots(form) || bookingResult?.booking?.heldSlots?.length > 0);
+  const recoverPaymentPlan = canRequestPaymentPlan && !savedPaymentAmounts;
 
   // Service-selection flow: the server's quote (course + RTO lines + total). The server recomputes it again when the
   // booking is created, so this is what the customer sees, never what they are trusted to pay.
@@ -163,7 +164,7 @@ export default function ReviewPaymentPage() {
         setBookingResult((current) => {
           if (current?.booking?.bookingId !== holdBookingId || bookingPaymentAmounts(current.booking)) return current;
           const plan = validateBookingPaymentPlan(current.booking, res.paymentPlan);
-          return plan ? { ...current, booking: { ...current.booking, installment: plan.installment }, paymentPlanLocked: plan.locked } : current;
+          return plan ? { ...current, booking: { ...current.booking, installment: plan.installment } } : current;
         });
       })
       .catch((e) => {
@@ -202,8 +203,9 @@ export default function ReviewPaymentPage() {
   const isDirect = direct;
   const booking = bookingResult?.booking || null;
   const heldSlots = booking?.heldSlots || null;
-  // "order_created" means checkout was opened but nothing is paid: the plan can still be switched (the server re-checks the gateway).
-  const installmentLocked = Boolean(booking) && (!direct || !["awaiting_payment", "order_created"].includes(bookingResult.status) || Boolean(bookingResult.paymentPlanLocked));
+  // A failed switch or another tab creating an order can report a temporary lock.
+  // Never make that response a permanent browser lock: each new switch is checked on the server.
+  const installmentLocked = Boolean(booking) && !canRequestPaymentPlan;
 
   // Compute effective installment mode early so it can be used in handlers
   const selectedCourse = form.course || (config?.courses || []).find((c) => c.id === form.courseId) || null;
@@ -239,7 +241,6 @@ export default function ReviewPaymentPage() {
     setBookingResult((current) => current?.booking?.bookingId === booking.bookingId ? {
       ...current,
       booking: { ...current.booking, installment },
-      paymentPlanLocked: Boolean(locked),
       // The server replaced the unpaid order: the next payment creates a fresh one for the new amount.
       ...(locked ? {} : { status: "awaiting_payment", orderId: undefined, orderPaymentId: undefined }),
     } : current);
@@ -266,7 +267,7 @@ export default function ReviewPaymentPage() {
       }
       savePaymentPlanLocally(plan);
       if (plan.locked) {
-        setNotice("Payment has already started for this booking. You can retry with the saved option.");
+        setNotice("We couldn't switch payment options yet. You can retry the saved option, or wait a moment and try switching again.");
         return false;
       }
       return true;
@@ -597,7 +598,16 @@ export default function ReviewPaymentPage() {
         setNotice(e.message);
         return;
       }
-      setPayError(e);
+      if (e?.code === "payment_cancelled") {
+        setPayError({
+          code: "payment_cancelled",
+          action: canRequestPaymentPlan && modes.length > 1
+            ? "Your booking and held times are unchanged. Retry this payment or choose a different payment option."
+            : "Retry with the saved payment option when you're ready.",
+        });
+      } else {
+        setPayError(e);
+      }
     } finally {
       setPaying(false);
     }
@@ -730,6 +740,7 @@ export default function ReviewPaymentPage() {
           installmentMode={effectiveInstallmentMode}
           modes={[...new Set([...modes, effectiveInstallmentMode])].filter(Boolean)}
           installmentLocked={installmentLocked}
+          savingPaymentPlan={savingPaymentPlan}
           onInstallmentChange={handleInstallmentChange}
           onPay={handlePay}
           paying={paying || creating}
