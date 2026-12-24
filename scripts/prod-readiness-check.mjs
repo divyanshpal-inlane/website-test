@@ -90,6 +90,15 @@ if (TOKEN) {
   check(flow.payment_mode === "live" && flow.booking_gateway_test === false && flow.deposit_gateway_test === false, "booking_flow is live with test gateways off");
   const sheet = (await sql("select value from app_settings where key='website_catalogue_pricing'"))[0]?.value;
   check(Boolean(sheet?.courses && Object.keys(sheet.courses).length >= 11), "website price sheet is present");
+  // Ops visibility: every state a Website lesson can be in must be handled by the overlay function (docs/ops-visibility-contract.md).
+  const known = new Set(expected.websiteLessonStates);
+  const live = await sql("select distinct status from \"Schedule\" where booking_id is not null");
+  const unknown = live.map((row) => row.status).filter((status) => !known.has(status));
+  check(unknown.length === 0, unknown.length ? `Website lessons exist in statuses the contract does not know: ${unknown.join(", ")}` : "every live Website lesson status is in the Ops visibility contract");
+  const overlay = (await sql("select pg_get_functiondef('public.get_active_website_slot_holds(uuid)'::regprocedure) d"))[0]?.d || "";
+  for (const state of expected.overlayStates) check(overlay.includes(`'${state}'`), `the Ops overlay function handles ${state}`);
+  const grants = (await sql("select has_function_privilege('anon','public.get_active_website_slot_holds(uuid)','execute') a, has_function_privilege('authenticated','public.get_active_website_slot_holds(uuid)','execute') u"))[0] || {};
+  check(grants.a === false && grants.u === true, "the Ops overlay function is for logged-in staff only");
   const cratio = await sql("select count(*)::int n from app_settings where key ilike '%cratio%'");
   check(cratio[0]?.n > 0, "Cratio settings exist");
 } else {

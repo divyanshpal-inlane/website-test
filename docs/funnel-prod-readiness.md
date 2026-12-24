@@ -13,3 +13,5 @@ SUPABASE_URL=... SUPABASE_ACCESS_TOKEN=... GIT_REF=origin/main node scripts/chec
 A new production domain must be added to `FUNNEL_CONTACT_OTP_PILOT_ORIGINS` and `FUNNEL_WEBSITE_PRICING_PILOT_ORIGINS` (comma separated, exact origin, no path) before launch. Supabase never shows a secret's value, so keep the current list in your team notes before replacing it.
 
 `check-function-drift.mjs` lists functions deployed before the newest commit in their own code or shared imports. Pushing to GitHub does not deploy; redeploy flagged functions together and re-run both checks.
+
+The check also enforces docs/ops-visibility-contract.md: production Website lessons must be in a known status and the Ops overlay function must handle every Supabase-only state (pending_payment, tentative), so a new lesson state cannot reach production invisible to Ops.
