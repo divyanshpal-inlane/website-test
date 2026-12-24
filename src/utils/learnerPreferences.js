@@ -62,19 +62,12 @@ export function toLearnerPayload(p) {
 export { TIME_SLOTS };
 
 /**
- * One tap on the grid. With "same times on every day" on, a time picked on any day is picked on EVERY day (and a time
- * taken off any day is taken off every day). If that time is already on all seven days, the tap clears it everywhere.
- * With the option off it is a plain single-cell toggle.
+ * One tap on the grid. Tapping a time that is NOT selected picks that time on EVERY day (seven cells). Tapping a time that IS
+ * selected takes off only that one cell, so a single day can be dropped without losing the rest of the row.
  */
-export function changeSelection(selection, dayIndex, slot, applyToAll) {
-  if (!applyToAll) return toggleSlot(selection, dayIndex, slot);
-  const keys = [0, 1, 2, 3, 4, 5, 6].map((d) => slotKey(d, slot));
-  const everyDay = keys.every((k) => selection.has(k));
-  const adding = !selection.has(slotKey(dayIndex, slot));
+export function changeSelection(selection, dayIndex, slot) {
+  if (selection.has(slotKey(dayIndex, slot))) return toggleSlot(selection, dayIndex, slot);
   const next = new Set(selection);
-  for (const k of keys) {
-    if (adding && !everyDay) next.add(k);
-    else next.delete(k);
-  }
+  for (let day = 0; day < 7; day++) next.add(slotKey(day, slot));
   return next;
 }

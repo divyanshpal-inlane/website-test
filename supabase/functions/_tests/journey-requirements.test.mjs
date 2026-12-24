@@ -53,34 +53,27 @@ test("the 6–9 PM band is kept", () => {
   assert.equal(TIME_SLOT_LABELS["18-21"], "6–9 PM");
 });
 
-// ---- same time on every day
-test("a time picked on any day is picked on all seven days", () => {
-  let sel = changeSelection(new Set(), 3, "9-12", true);
+// ---- picking a time fills the row; dropping a time touches one cell
+test("selecting a time on any day selects it on all seven days", () => {
+  let sel = changeSelection(new Set(), 3, "9-12");
   for (let d = 0; d < 7; d++) assert.ok(sel.has(slotKey(d, "9-12")), `day ${d}`);
   assert.equal(sel.size, 7, "only that time, nothing else");
-  sel = changeSelection(sel, 5, "18-21", true);
-  for (let d = 0; d < 7; d++) {
-    assert.ok(sel.has(slotKey(d, "9-12")) && sel.has(slotKey(d, "18-21")), `day ${d}`);
-  }
-  // tapping a selected time on any day clears it from every day; the other time stays
-  sel = changeSelection(sel, 0, "9-12", true);
-  for (let d = 0; d < 7; d++) assert.ok(!sel.has(slotKey(d, "9-12")) && sel.has(slotKey(d, "18-21")), `day ${d}`);
+  sel = changeSelection(sel, 5, "18-21");
+  for (let d = 0; d < 7; d++) assert.ok(sel.has(slotKey(d, "9-12")) && sel.has(slotKey(d, "18-21")), `day ${d}`);
 });
 
-test("a time that is only on some days becomes all days on the next tap, then clears", () => {
-  let sel = changeSelection(new Set(), 1, "6-9", false); // one cell only (option off)
-  sel = changeSelection(sel, 4, "6-9", true); // option on, cell not yet selected: fill every day
-  assert.equal([...sel].filter((k) => k.endsWith("6-9")).length, 7);
+test("deselecting a cell changes only that cell", () => {
+  let sel = changeSelection(new Set(), 0, "9-12");
+  sel = changeSelection(sel, 2, "9-12"); // Tuesday off
+  assert.ok(!sel.has(slotKey(2, "9-12")));
+  assert.equal(sel.size, 6, "the other six days stay selected");
+  for (const d of [0, 1, 3, 4, 5, 6]) assert.ok(sel.has(slotKey(d, "9-12")), `day ${d}`);
+});
+
+test("tapping a free cell of a partly selected time selects the whole time again", () => {
   const partial = new Set([slotKey(1, "6-9"), slotKey(2, "6-9")]);
-  const filled = changeSelection(partial, 1, "6-9", true); // tapping a selected cell of a partial time
-  assert.equal(filled.size, 0, "a selected cell clears the time everywhere");
-});
-
-test("with the option off it is a plain toggle", () => {
-  let sel = changeSelection(new Set(), 1, "6-9", false);
-  sel = changeSelection(sel, 3, "6-9", false);
-  sel = changeSelection(sel, 3, "18-21", false);
-  assert.deepEqual([...sel].sort(), [slotKey(1, "6-9"), slotKey(3, "18-21"), slotKey(3, "6-9")].sort());
+  const filled = changeSelection(partial, 4, "6-9");
+  assert.equal([...filled].filter((k) => k.endsWith("6-9")).length, 7);
 });
 
 // ---- the three availability scenarios

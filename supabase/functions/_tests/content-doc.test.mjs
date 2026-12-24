@@ -138,7 +138,7 @@ test("page 2: Step 2 of 3, the course page and the schedule use the document's w
   assert.match(sel, /Most popular/);
   assert.match(sel, /Already driving\? Fix just the one thing that scares you\./);
   const prefs = read("src/components/booking/LearnerOnboardingPreferences.jsx");
-  for (const t of ["When do you want to start?", "When are you free?", "Tick every time that works. More ticks, earlier start.", "I'm free any time", "Same times every day", "Show my schedule", "Greyed-out dates are booked or kept free so we can assign your instructor."]) assert.ok(prefs.includes(t), t);
+  for (const t of ["When do you want to start?", "When are you free?", "Tick every time that works. More ticks, earlier start.", "I'm free any time", "Show my schedule", "Greyed-out dates are booked or kept free so we can assign your instructor."]) assert.ok(prefs.includes(t), t);
   const plan = read("src/components/booking/CoursePlanList.jsx");
   for (const t of ["One lesson per day, with at most one day off between lessons.", "Tap Change to see available alternatives.", "We'll confirm the final schedule with you after booking.", "Use this time", "\"times\"} free"]) assert.ok(plan.includes(t), t);
   assert.match(read("src/components/booking/HoldTimer.jsx"), /Your lessons are held for/);

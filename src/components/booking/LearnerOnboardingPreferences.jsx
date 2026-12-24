@@ -46,8 +46,6 @@ export default function LearnerOnboardingPreferences({ value, onChange, onSubmit
   const flexible = prefs.flexible;
   // The first selectable date: the operational window keeps the next few days for our Operations team.
   const earliest = earliestStartISO();
-  // "Same times on every day": picking a time on one day picks it on all seven days.
-  const [applyToAll, setApplyToAll] = useState(true);
   // The date picker opens on the FIRST AVAILABLE date and that is the default: nothing to click before the times.
   useEffect(() => {
     if (!prefs.startDate || prefs.startDate < earliest) set({ startDate: earliest });
@@ -106,13 +104,6 @@ export default function LearnerOnboardingPreferences({ value, onChange, onSubmit
         </label>
       </div>
 
-      <div className="px-5 pt-3">
-        <label htmlFor="apply-all" className="inline-flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-lane-ink">
-          <input type="checkbox" id="apply-all" checked={applyToAll} disabled={loading || flexible} onChange={() => setApplyToAll((v) => !v)} className="h-4 w-4 accent-lane-ink" data-testid="apply-all-toggle" />
-          Same times every day
-        </label>
-      </div>
-
       <div className="px-2 py-4">
         <div className="grid grid-cols-[80px,1fr] sm:grid-cols-[128px,1fr]">
           {/* Fixed time slots column */}
@@ -149,7 +140,7 @@ export default function LearnerOnboardingPreferences({ value, onChange, onSubmit
                             aria-label={`${dayName}, ${TIME_SLOT_LABELS[slot]}`}
                             data-testid={`cell-${index}-${slot}`}
                             onClick={() => {
-                              const next = changeSelection(selection, index, slot, applyToAll);
+                              const next = changeSelection(selection, index, slot);
                               set({ selection: [...next] });
                               trackJourneyEvent("time_preference_changed", { slot_count: next.size, flexible: false });
                             }}
