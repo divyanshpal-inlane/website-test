@@ -7,7 +7,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { execSync } from "node:child_process";
 
 import { LL_SELF_ARRANGE_ENABLED, OPERATIONAL_WINDOW_DAYS, SHOW_INSTRUCTOR_NAMES, earliestStartISO, visibleInstructorName } from "../../../src/config/journey.js";
-import { changeSelection, validateLearnerPrefs } from "../../../src/utils/learnerPreferences.js";
+import { changeSelection, toggleTimeRow, validateLearnerPrefs } from "../../../src/utils/learnerPreferences.js";
 import { slotKey, TIME_SLOTS, TIME_SLOT_LABELS } from "../../../src/utils/priorityHoldPreferences.js";
 import { availabilityScenario, SCENARIOS } from "../../../src/utils/availabilityScenario.js";
 import { selectionRows } from "../../../src/utils/selectionRows.js";
@@ -190,4 +190,16 @@ test("journey presentation helpers stay independent of payment and OTP", () => {
     assert.doesNotMatch(read(f), f.endsWith("config/journey.js") ? /razorpay|gst|otp/i : /razorpay|gst|down payment|otp/i, `${f} must not touch payment or OTP`);
   }
   assert.doesNotMatch(read("src/utils/availabilityScenario.js") + read("src/utils/selectionRows.js"), /razorpay|gst|otp/i);
+});
+
+test("tapping a time's name picks it for every day, and again takes it off every day", () => {
+  let sel = toggleTimeRow(new Set(), "9-12");
+  assert.equal(sel.size, 7);
+  sel = toggleTimeRow(sel, "18-21");
+  assert.equal(sel.size, 14);
+  sel = toggleTimeRow(sel, "9-12");
+  assert.equal(sel.size, 7);
+  assert.ok([...sel].every((key) => key.endsWith("18-21")));
+  const partial = new Set([slotKey(1, "6-9")]);
+  assert.equal(toggleTimeRow(partial, "6-9").size, 7, "a partly picked time fills the row");
 });

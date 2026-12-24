@@ -71,3 +71,15 @@ export function changeSelection(selection, dayIndex, slot) {
   for (let day = 0; day < 7; day++) next.add(slotKey(day, slot));
   return next;
 }
+
+/** Tapping a time's name: pick it for every day, or, when it is already on every day, take it off every day. */
+export function toggleTimeRow(selection, slot) {
+  const keys = [0, 1, 2, 3, 4, 5, 6].map((day) => slotKey(day, slot));
+  const next = new Set(selection);
+  const allOn = keys.every((key) => next.has(key));
+  for (const key of keys) {
+    if (allOn) next.delete(key);
+    else next.add(key);
+  }
+  return next;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Check, Loader2, Moon, Sun, Sunrise, Sunset } from "lucide-react";
 import MiniCalendar, { formatLongDate } from "./MiniCalendar";
 import { OPERATIONAL_WINDOW_DAYS, earliestStartISO } from "../../config/journey";
 import { trackJourneyEvent } from "../../utils/journeyEvents";
@@ -12,11 +12,14 @@ import {
 } from "../../utils/priorityHoldPreferences";
 import {
   changeSelection,
+  toggleTimeRow,
   emptyLearnerPrefs,
   selectionSet,
   maxStartISO,
   validateLearnerPrefs,
 } from "../../utils/learnerPreferences";
+
+const SLOT_ICONS = { "6-9": Sunrise, "9-12": Sun, "12-15": Sun, "15-18": Sunset, "18-21": Sunset, "21-23": Moon };
 
 function StepNumber({ n }) {
   return (
@@ -104,64 +107,83 @@ export default function LearnerOnboardingPreferences({ value, onChange, onSubmit
         </label>
       </div>
 
-      <div className="px-2 py-4">
-        <div className="grid grid-cols-[80px,1fr] sm:grid-cols-[128px,1fr]">
-          {/* Fixed time slots column */}
-          <div className="relative z-10">
-            <div className="h-8" />
-            <div className="mt-4 space-y-3">
-              {TIME_SLOTS.map((slot) => (
-                <div key={slot} className="flex h-10 items-center justify-end whitespace-nowrap pr-2 text-right text-[11px] font-medium leading-none tracking-[-0.1px] text-neutral-600 sm:h-12 sm:pr-4 sm:text-[13px] sm:tracking-normal">
-                  {TIME_SLOT_LABELS[slot].replace(" - ", " – ")}
+      <div className="px-3 pb-4 pt-3 sm:px-5" data-testid="time-grid">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <p className="lane-meta" data-testid="grid-hint">
+            Tap a time to pick it for every day. Tap a tick to remove just that day.
+          </p>
+          <p
+            className={`text-[12px] font-bold ${flexible || selection.size ? "text-lane-ink" : "text-lane-grey"}`}
+            aria-live="polite"
+            data-testid="grid-summary"
+          >
+            {flexible ? "Free any time" : selection.size ? `${selection.size} slot${selection.size === 1 ? "" : "s"} picked` : "Nothing picked yet"}
+          </p>
+        </div>
+
+        <div className={`space-y-1.5 transition-opacity ${flexible ? "opacity-50" : ""}`}>
+          <div className="flex items-end gap-2">
+            <div className="w-[92px] shrink-0 sm:w-[148px]" />
+            <div className="grid flex-1 grid-cols-7 gap-1 sm:gap-2">
+              {DAYS_OF_WEEK.map((day) => (
+                <div key={day} className="text-center text-[11px] font-bold uppercase tracking-wide text-lane-grey sm:text-[12px]">
+                  {day.slice(0, 3)}
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Scrollable days */}
-          <div className="relative overflow-hidden sm:pr-8">
-            <div className="w-full sm:overflow-x-auto">
-              <div className="sm:min-w-[560px]">
-                <div className="grid h-8 grid-cols-7 items-center gap-1 sm:gap-4">
-                  {DAYS_OF_WEEK.map((day) => (
-                    <div key={day} className="truncate text-center text-[11px] font-semibold text-lane-ink sm:text-[13px]">{day.slice(0, 3)}</div>
-                  ))}
-                </div>
-                <div className="mt-4 space-y-3">
-                  {TIME_SLOTS.map((slot) => (
-                    <div key={slot} className="grid grid-cols-7 gap-1 sm:gap-4">
-                      {DAYS_OF_WEEK.map((dayName, index) => {
-                        const isSelected = flexible || selection.has(slotKey(index, slot));
-                        return (
-                          <button
-                            type="button"
-                            key={`${index}-${slot}`}
-                            aria-pressed={isSelected}
-                            aria-label={`${dayName}, ${TIME_SLOT_LABELS[slot]}`}
-                            data-testid={`cell-${index}-${slot}`}
-                            onClick={() => {
-                              const next = changeSelection(selection, index, slot);
-                              set({ selection: [...next] });
-                              trackJourneyEvent("time_preference_changed", { slot_count: next.size, flexible: false });
-                            }}
-                            disabled={loading || flexible}
-                            className={`h-10 rounded-[8px] border-[1.5px] text-[13px] font-bold transition sm:h-12 sm:rounded-[10px] ${
-                              isSelected
-                                ? "border-lane-ink bg-lane-green text-white"
-                                : "border-lane-hairline bg-white text-lane-ink hover:border-lane-ink"
-                            }`}
-                          >
-                            {isSelected ? "✓" : ""}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))}
+          {TIME_SLOTS.map((slot) => {
+            const Icon = SLOT_ICONS[slot];
+            const rowFull = [0, 1, 2, 3, 4, 5, 6].every((d) => flexible || selection.has(slotKey(d, slot)));
+            return (
+              <div key={slot} className="flex items-center gap-2 rounded-[14px] bg-lane-inset/60 p-1 sm:p-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = toggleTimeRow(selection, slot);
+                    set({ selection: [...next] });
+                    trackJourneyEvent("time_preference_changed", { slot_count: next.size, flexible: false });
+                  }}
+                  disabled={loading || flexible}
+                  aria-pressed={rowFull}
+                  aria-label={`${TIME_SLOT_LABELS[slot]}, every day`}
+                  data-testid={`row-${slot}`}
+                  className="flex h-10 w-[92px] shrink-0 items-center gap-1.5 rounded-[10px] px-1.5 text-left text-[11px] font-bold leading-tight text-lane-ink transition hover:bg-white disabled:cursor-not-allowed sm:h-12 sm:w-[148px] sm:gap-2 sm:px-2.5 sm:text-[13px]"
+                >
+                  <Icon className="h-4 w-4 shrink-0 text-lane-grey" aria-hidden="true" />
+                  <span>{TIME_SLOT_LABELS[slot]}</span>
+                </button>
+                <div className="grid flex-1 grid-cols-7 gap-1 sm:gap-2">
+                  {DAYS_OF_WEEK.map((dayName, index) => {
+                    const isSelected = flexible || selection.has(slotKey(index, slot));
+                    return (
+                      <button
+                        type="button"
+                        key={`${index}-${slot}`}
+                        aria-pressed={isSelected}
+                        aria-label={`${dayName}, ${TIME_SLOT_LABELS[slot]}`}
+                        data-testid={`cell-${index}-${slot}`}
+                        onClick={() => {
+                          const next = changeSelection(selection, index, slot);
+                          set({ selection: [...next] });
+                          trackJourneyEvent("time_preference_changed", { slot_count: next.size, flexible: false });
+                        }}
+                        disabled={loading || flexible}
+                        className={`grid h-10 place-items-center rounded-[10px] border-[1.5px] transition active:scale-95 sm:h-12 ${
+                          isSelected
+                            ? "border-lane-ink bg-lane-green text-white shadow-sticker-sm"
+                            : "border-lane-hairline bg-white text-transparent hover:border-lane-ink"
+                        }`}
+                      >
+                        <Check className="h-4 w-4" strokeWidth={3} aria-hidden="true" />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-            </div>
-            <div className="pointer-events-none absolute right-0 top-0 hidden h-full w-16 bg-gradient-to-l from-white to-transparent sm:block" />
-          </div>
+            );
+          })}
         </div>
       </div>
 
