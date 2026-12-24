@@ -9,13 +9,13 @@ const require = createRequire(import.meta.url);
 const { build } = createRequire(require.resolve("vite"))("esbuild");
 const mocks = {
   react: `export const useEffect=(fn,deps)=>globalThis.reviewWorld.effects.push({fn,deps}), useRef=()=>({current:false}), useState=(x)=>[x,v=>globalThis.reviewWorld.messages.push(v)];`,
-  "react-router-dom": `export const Navigate='Navigate',useNavigate=()=> (...args)=>globalThis.reviewWorld.navigation.push(args);`,
+  "react-router-dom": `export const Navigate='Navigate',useLocation=()=>({state:globalThis.reviewWorld.reviewEntry}),useNavigate=()=> (...args)=>globalThis.reviewWorld.navigation.push(args);`,
   "lucide-react": `export const ArrowLeft='ArrowLeft';`,
   BookingContext: `export const useBooking=()=>({...globalThis.reviewWorld, setForm:patch=>{Object.assign(globalThis.reviewWorld.form,patch);},setCustomer:()=>{},setBookingResult:r=>{const w=globalThis.reviewWorld;w.bookingResult=typeof r==='function'?r(w.bookingResult):r;}});`,
   useBookingConfig: `export const useBookingConfig=()=>({config:globalThis.reviewWorld.config,loading:false});`,
   useCreateBooking: `export const useCreateBooking=()=>({creating:false,resetKey:()=>{},create:async payload=>{globalThis.reviewWorld.creates++;globalThis.reviewWorld.lastCreate=payload;return globalThis.reviewWorld.created;}});`,
   useRazorpayCheckout: `export const useRazorpayCheckout=()=>({openCheckout:async options=>{globalThis.reviewWorld.checkouts.push(options);if(globalThis.reviewWorld.checkoutError)throw globalThis.reviewWorld.checkoutError;return {};}});`,
-  useRtoQuote: `export const useRtoQuote=()=>({quote:globalThis.reviewWorld.quote,loading:globalThis.reviewWorld.quoteLoading,error:null});`,
+  useRtoQuote: `export const useRtoQuote=({initialQuote})=>{const w=globalThis.reviewWorld;return {quote:initialQuote?.quote ?? w.quote,loading:!initialQuote && w.quoteLoading,error:null};};`,
   bookingApi: `export const checkFunnelPurchase=async()=>{},extendBookingHold=async()=>({}),getBookingHoldStatus=async (...args)=>{const w=globalThis.reviewWorld;w.holdStatusCalls.push(args);return w.holdStatus;},confirmBooking=async()=>({success:true}),verifyRazorpayPayment=async()=>{},approveBookingPayment=async()=>{globalThis.reviewWorld.approvals++;return {};},sendBookingOnboardingEmail=async()=>{},getSoftHoldStatus=async()=>{},isSlotConflict=()=>false,isHoldExpired=()=>false,isHoldInvalid=()=>false;
     export const createRazorpayOrder=async (payload)=>{const w=globalThis.reviewWorld; w.orders++;w.lastOrder=payload;if(w.orderError)throw w.orderError;return w.order;};
     export const changeHeldBookingPaymentPlan=async (...args)=>{const w=globalThis.reviewWorld;w.planChanges.push(args);if(w.planError)throw w.planError;return w.savedPlan;};`,
@@ -66,6 +66,31 @@ beforeEach(() => {
     mode: "gateway_test", direct: false, creates: 0, orders: 0, approvals: 0,
     messages: [], checkouts: [], navigation: [], planChanges: [], effects: [], holdStatusCalls: [],
   };
+});
+
+test("the updated hold opens with Hold my lessons ready without waiting for a second quote", async () => {
+  const w = globalThis.reviewWorld;
+  w.direct = true;
+  w.quoteLoading = true;
+  w.form.softHold.holdGroup = "new-hold";
+  w.form.planPreview = { ok: true, lessons: [{ date: "2027-02-24", start_time: "09:00", end_time: "10:00" }] };
+  w.reviewEntry = { holdGroup: "new-hold", reviewQuote: { quote: w.quote } };
+  const payment = section(Page());
+  assert.equal(payment.payLabel, "Hold my lessons");
+  assert.equal(payment.disabled, false);
+  assert.equal(w.creates, 0, "Review must not hold or charge automatically");
+  await payment.onPay();
+  assert.equal(w.lastCreate.softHoldGroup, "new-hold");
+  assert.equal(w.lastCreate.slots[0].date, "2027-02-24");
+  assert.equal(w.orders, 0, "holding lessons must not open checkout");
+});
+
+test("a price handed off for the old hold does not enable the new hold", () => {
+  const w = globalThis.reviewWorld;
+  w.direct = true;
+  w.quoteLoading = true;
+  w.reviewEntry = { holdGroup: "old-hold", reviewQuote: { quote: w.quote } };
+  assert.equal(section(Page()).disabled, true);
 });
 
 test("checkout accepts a valid email without OTP when the required phone is verified", async () => {

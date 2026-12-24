@@ -182,7 +182,7 @@ export default function PaymentSection({
       >
         {paying ? (
           <>
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Processing…
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {payLabel ? "Holding your lessons…" : "Processing…"}
           </>
         ) : (
           <>

@@ -91,7 +91,7 @@ export default function SchedulePage() {
 
   // The server's quote: which RTO services apply, which are mandatory, and every price.
   const quoteCourseId = wantsClasses ? form.courseId || null : null;
-  const { quote, loading: quoteLoading, error: quoteError, retry: retryQuote } = useRtoQuote({
+  const { quote, loading: quoteLoading, error: quoteError, retry: retryQuote, readyQuote } = useRtoQuote({
     qualification: hasInputs ? qualification : null,
     selected: form.rtoSelected || [],
     courseId: quoteCourseId,
@@ -339,6 +339,7 @@ export default function SchedulePage() {
         },
         softHold: data.softHold || null,
       });
+      discardUnpaidBooking();
       closeEdit();
     } catch (e) {
       setCandidateError({ code: e?.code, message: e?.message || "We couldn't change that lesson. Please pick another time." });
@@ -476,7 +477,9 @@ export default function SchedulePage() {
   // "Continue to Review": when the customer can't be scheduled (no instructor / the course doesn't fit), this is where the down payment is offered.
   const goToReview = () => {
     if (activeDpOffer) setDpOffer(activeDpOffer);
-    else navigate("/book/review");
+    else navigate("/book/review", {
+      state: direct && holdLive ? { reviewQuote: readyQuote, holdGroup: softHold.holdGroup } : null,
+    });
   };
 
   const headline = licenceFirst
@@ -499,7 +502,7 @@ export default function SchedulePage() {
     (shortageOnly
       ? !form.courseId || !form.dpOffer
       : direct
-      ? !form.courseId || loading || planLoading || (!shortfallDp && (!planReady || !holdLive))
+      ? !form.courseId || loading || planLoading || candidateLoading || (!isStaleUnpaidBooking(bookingResult) && !shortfallDp && (!planReady || !holdLive))
       : wantsClasses
         ? !form.courseId
         : !rtoOnlyReady);
@@ -514,7 +517,9 @@ export default function SchedulePage() {
       : direct
         ? !form.courseId
           ? "Pick a course to see your lesson times"
-          : loading || planLoading
+          : candidateLoading
+            ? "Updating your lesson times…"
+            : loading || planLoading
             ? "Finding lesson times that fit you…"
             : !planReady
               ? "Set your start date and when you're free, then tap Show my schedule."
@@ -614,6 +619,7 @@ export default function SchedulePage() {
               value={Boolean(form.femalePreference)}
               onChange={(value) => {
                 releaseHeld();
+                discardUnpaidBooking();
                 setForm({ femalePreference: value, startDate: null, preferredSlots: [], planPreview: null, softHold: null });
               }}
             />

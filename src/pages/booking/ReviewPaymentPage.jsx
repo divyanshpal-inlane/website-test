@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { useBooking } from "../../context/BookingContext";
 import { useBookingConfig } from "../../hooks/useBookingConfig";
@@ -48,6 +48,7 @@ export default function ReviewPaymentPage() {
   const { create, creating, resetKey } = useCreateBooking();
   const { openCheckout } = useRazorpayCheckout();
   const navigate = useNavigate();
+  const { state: reviewEntry } = useLocation();
   const [paying, setPaying] = useState(false);
   const [reserving, setReserving] = useState(false);
   const [savingPaymentPlan, setSavingPaymentPlan] = useState(false);
@@ -70,7 +71,13 @@ export default function ReviewPaymentPage() {
   const wantsClasses = includesClasses(form);
   const heldLicence = wantsClasses ? heldCarLicenceLabel(form) : null;
   const qualification = serviceFlow ? buildQualification(form) : null;
-  const { quote, loading: quoteLoading, error: quoteError } = useRtoQuote({ qualification, selected: form.rtoSelected || [], courseId: wantsClasses ? form.courseId || null : null });
+  const { quote, loading: quoteLoading, error: quoteError, retry: retryQuote } = useRtoQuote({
+    qualification,
+    selected: form.rtoSelected || [],
+    courseId: wantsClasses ? form.courseId || null : null,
+    initialQuote: form.softHold?.holdGroup && form.softHold.holdGroup === reviewEntry?.holdGroup
+      ? reviewEntry.reviewQuote : null,
+  });
   // What the success page needs to say (the form is reset when it opens).
   const journeyState = { rtoOnly: form.service === "RTO_ONLY", licenceFirst: needsLicenceFirst(form), ownLL: qualification?.ownLicence === true };
   const serviceFields = () => ({
@@ -659,7 +666,9 @@ export default function ReviewPaymentPage() {
         <p className="lane-body mt-2 max-w-2xl">
           {needsLicenceFirst(form)
             ? "Check your plan, add your details and pay. We'll start on your licence right away."
-            : "Check your plan, add your details and pay to lock your lessons."}
+            : isDirect && !booking
+              ? "Check your details and hold your lesson times first. You'll pay in the next step."
+              : "Check your plan, add your details and pay to lock your lessons."}
         </p>
       </header>
 
@@ -674,6 +683,12 @@ export default function ReviewPaymentPage() {
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
       </button>
+
+      {!booking && quoteError && (
+        <button type="button" onClick={retryQuote} className="lane-btn-secondary mb-5">
+          Retry loading price
+        </button>
+      )}
 
       {bookingResult?.booking?.replay === true && (
         <p className="lane-note-warn mb-5">
