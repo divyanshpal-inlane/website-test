@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft, BadgeCheck, MapPin } from "lucide-react";
 import { useBooking } from "../../context/BookingContext";
+import { clearBookingIdempotencyKey } from "../../hooks/useCreateBooking";
+import { isStaleUnpaidBooking } from "../../utils/unpaidBooking";
 import { useBookingConfig } from "../../hooks/useBookingConfig";
 import { useBookingSlots } from "../../hooks/useBookingSlots";
 import {
@@ -54,7 +56,7 @@ import PreferredSlotCallback from "../../components/booking/PreferredSlotCallbac
 export default function SchedulePage() {
   const navigate = useNavigate();
   const { config, loading: configLoading } = useBookingConfig();
-  const { form, setForm, setCustomer } = useBooking();
+  const { form, setForm, setCustomer, bookingResult, setBookingResult } = useBooking();
   const location = useLocation();
   const notice = location.state?.notice;
   const [holdSheetOpen, setHoldSheetOpen] = useState(false);
@@ -223,10 +225,18 @@ export default function SchedulePage() {
     if (group) releaseSoftHold(group).catch(() => {});
   };
 
+  // A booking that was already made (but not paid) from the old plan must go too, or Review & pay shows the old lessons.
+  const discardUnpaidBooking = () => {
+    if (!isStaleUnpaidBooking(bookingResult)) return;
+    setBookingResult(null);
+    clearBookingIdempotencyKey();
+  };
+
   // Changing the course invalidates any plan or hold made for the old one.
   const handleCourse = (course) => {
     if (String(course.id) === String(form.courseId)) return;
     releaseHeld();
+    discardUnpaidBooking();
     setShortfallDp(null);
     setPlanError(null);
     setForm({
@@ -246,6 +256,7 @@ export default function SchedulePage() {
   // that was built from the old ones.
   const changePrefs = (next) => {
     releaseHeld();
+    discardUnpaidBooking();
     setShortfallDp(null);
     closeEdit();
     setPlanError(null);
@@ -339,6 +350,7 @@ export default function SchedulePage() {
 
   const buildSchedule = async () => {
     closeEdit();
+    discardUnpaidBooking();
     const prefs = form.learnerPrefs || emptyLearnerPrefs();
     const problem = validateLearnerPrefs(prefs);
     if (problem) {

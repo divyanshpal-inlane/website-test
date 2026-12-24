@@ -35,6 +35,10 @@ function saveKey(key) {
   }
 }
 
+export function clearBookingIdempotencyKey() {
+  clearKey();
+}
+
 function clearKey() {
   try {
     sessionStorage.removeItem(IDEM_KEY);
